@@ -297,7 +297,8 @@ class FCompiler
 		if (V.Kind == K::String)
 		{
 			const int Id = Field(Schema, std::string_view(V.String));
-			if (Id < 0) At = V.Span;
+			if (Id < 0) RefuseAt(V, "This data stream has no field" +
+			    (IsId(V.String) ? " \"" + V.String + "\"" : std::string{}) + ".");
 			return Id;
 		}
 		RefuseAt(V, "expected a field name");
@@ -577,14 +578,22 @@ class FCompiler
 	{
 		FStream S;
 		std::string From;
-		if (!Shape(V, {"id","from","scope","steps"}) || !String(V.Find("id"), S.Id, true) ||
-		    !String(V.Find("from"), From, true) || Stream(S.Id) >= 0) return false;
+		if (!Shape(V, {"id","from","scope","steps"})) return false;
+		const auto* Id = V.Find("id");
+		const auto* FromKey = V.Find("from");
+		if (!String(Id, S.Id, true))
+			return RefuseAt(Id ? *Id : V, "Give this data stream a short name in \"id\".");
+		if (!String(FromKey, From, true))
+			return RefuseAt(FromKey ? *FromKey : V, "Set \"from\" to the source or earlier data stream to use.");
+		if (Stream(S.Id) >= 0)
+			return RefuseAt(*Id, "The data name \"" + S.Id + "\" is already in use in this graph.");
 		Where += " (" + S.Id + ")";
 		bool Builtin = false;
 		for (int I = 0; I <= static_cast<int>(ESource::One); ++I)
 		{
 			const auto Source = static_cast<ESource>(I);
-			if (SourceName(Source) == S.Id) return false;
+			if (SourceName(Source) == S.Id)
+				return RefuseAt(*Id, "\"" + S.Id + "\" can’t be used as a data name because the game uses it.");
 			if (SourceName(Source) == From) { Builtin = true; S.Source = Source; }
 		}
 		const J* Scope = V.Find("scope");
@@ -826,7 +835,9 @@ public:
 		if (Why != EError::Ok && Info)
 		{
 			Info->Bytes = At;
-			Info->Reason = Why == EError::Invalid ? (Reason.empty() ? "unsupported field or value" : Reason) : Message(Why);
+			Info->Reason = Why == EError::Invalid ? (Reason.empty() ?
+			    (Where.empty() ? "This graph has a setting the game doesn’t recognize." :
+			                     "Check the settings in " + Where + ". The game can’t use one of them.") : Reason) : Message(Why);
 		}
 		return Why;
 	}

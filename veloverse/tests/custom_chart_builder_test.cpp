@@ -1,3 +1,4 @@
+#include "CustomCharts/Live.h"
 #include "CustomCharts/Builder.h"
 #include "CustomCharts/RideSources.h"
 #include "CustomCharts/Layout.h"
@@ -175,12 +176,15 @@ static void Locations()
 	assert(Check("{\"version\":1,\"title\":\"côte\", \"nope\":true}", 1, 30, "unknown key nope") == "\"nope\"");
 
 	const std::string Prefix = "{\"version\":1,\"title\":\"test\",\n\"data\":[{\"id\":\"hist\",\"from\":\"rides\",\"steps\":[\n";
+	const auto Reserved = std::string("{\"version\":1,\"title\":\"test\",\n\"data\":[{\"id\":\"rides\",\"from\":\"rides\"}],\"views\":[{}]}");
+	assert(Check(Reserved, 2, 15, "\"rides\" can’t be used as a data name because the game uses it.") == "\"rides\"");
+
 	const std::string Views = R"("views":[{"x":["linear","raw","X"],"y":["linear","W","Y"],"layers":[)";
 	const std::string Layer = "{\"data\":\"hist\",\"mark\":\"point\",\"x\":\"start\",\"y\":";
 	assert(Check(Prefix + "[\"formula\",\"value\",\"$powre\"]] }],\n" + Views + Layer + "\"load\"}]}]}",
 	             3, 20, "unknown field $powre") == "\"$powre\"");
 	assert(Check(Prefix + "] }],\n" + Views + "\n" + Layer + "\"powre\"}]}]}",
-	             5, Layer.size() + 1, "unknown field $powre") == "\"powre\"");
+	             5, Layer.size() + 1, "This data stream has no field \"powre\".") == "\"powre\"");
 	assert(Check(Prefix + "] }],\n" + Views + "\n" + Layer + "\"route\"}]}]}",
 	             5, Layer.size() + 1, "this axis needs a numeric field") == "\"route\"");
 }
@@ -275,11 +279,47 @@ static void EvaluateSettings()
 	assert(Missing(Out.Get(0, "value", 0)) && Out.Get(0, "value", 1) == 140 && Out.Get(0, "value", 2) == 140);
 }
 
+static void LiveUpdates()
+{
+	using namespace Live;
+	FWorkGate Gate;
+	const auto First = Gate.Start(false);
+	Gate.Invalidate(); // editing the same setting again must not resurrect this result
+	assert(First->load() && !Gate.Accept());
+	const auto Latest = Gate.Start(false);
+	assert(!Latest->load() && Gate.Accept() && First->load());
+	const auto Save = Gate.Start(true);
+	Gate.Invalidate(); // leaving Stats cancels reads, never a dispatched write
+	assert(Latest->load() && !Save->load() && Gate.Accept());
+
+	const auto Base = *B::Write(B::FSettings{});
+	auto Settings = B::FSettings{};
+	Settings.CustomName = "A rider's unsaved draft";
+	const auto Draft = *B::Write(Settings);
+	Settings.CustomName = "Changed on disk";
+	const auto Edited = *B::Write(Settings);
+	assert(CompareOriginal(Base, Base) == EOriginal::Current);
+	assert(CompareOriginal(Base, Edited) == EOriginal::Changed);
+	assert(CompareOriginal(Base, std::nullopt) == EOriginal::Missing);
+	assert(B::FDocument::Open(Draft)->Compiled().Title == "A rider's unsaved draft");
+
+	assert(PreviewState(false, false, false) == EPreview::Loading);
+	assert(PreviewState(true, true, false) == EPreview::NoRides);
+	assert(PreviewState(true, false, false) == EPreview::NoMatches);
+	assert(PreviewState(true, true, true) == EPreview::Plot);
+
+	FChart Chart;
+	assert(Parse(Base, Chart) == EError::Ok);
+	const auto Empty = Evaluate(Chart, {}, FRideSources{});
+	assert(Empty.Error == EError::Ok && !Empty.HasData);
+}
+
 int main()
 {
 	RoundTrips();
 	Shipped();
 	Locations();
 	EvaluateSettings();
+	LiveUpdates();
 	std::cout << "chart builder tests passed\n";
 }

@@ -3,6 +3,7 @@
 
 #include "Async/Async.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/PlatformApplicationMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/Paths.h"
 #include "RidePawn.h"
@@ -12,6 +13,7 @@
 #endif
 
 #include "CustomCharts/Layout.h"
+#include "CustomCharts/Live.h"
 #include "CustomCharts/RideIndex.h"
 #include "CustomCharts/Store.h"
 
@@ -22,6 +24,7 @@ namespace
 namespace Ch = Veloverse::Charts;
 namespace B = Ch::Builder;
 namespace Fs = Ch::Store;
+namespace Live = Ch::Live;
 using namespace VeloverseMenu;
 struct FBuiltIn { const char* File; const char* Title; };
 constexpr FBuiltIn BuiltIns[] = {
@@ -117,7 +120,7 @@ struct FQuery
 	uint64 Done = 0;
 	int Today = 0;
 	int Width = 0, Height = 0;
-	bool Imperial = false, Arrange = false;
+	bool Imperial = false, Arrange = false, PreviewPanel = false;
 	bool operator==(const FQuery&) const = default;
 };
 struct FBatch
@@ -354,6 +357,7 @@ struct FWorker
 					DataKey.Width = Hit->Key.Width;
 					DataKey.Height = Hit->Key.Height;
 					DataKey.Arrange = Hit->Key.Arrange;
+					DataKey.PreviewPanel = Hit->Key.PreviewPanel;
 					DataKey.Imperial = Hit->Key.Imperial;
 					if (Hit->Key != DataKey) continue;
 					ReusableData = Hit->Card;
@@ -427,10 +431,18 @@ struct FWorker
 				Card->ControlsHeight = (!Card->Chart.Inputs.empty() ? Ch::ChartInputRow : 0.f) +
 				    (!Card->Choices.empty() ? 33.f : 0.f) + (!Card->Readouts.empty() ? 25.f : 0.f);
 				const auto MakeLayout=[&] {
-					Card->Plot = Ch::Layout(Card->Chart,Card->Data,{12,0,static_cast<float>(Q.Width-24),
-					    (Q.Height > 0 ? Q.Height : Ch::ChartCardHeight)-57-Card->ControlsHeight-Card->LegendHeight-
-					    (Card->Skipped ? 22.f : 0.f)-(Q.Arrange ? 26.f : 0.f)-
-					    (Q.Height == 0 && ChartPeriod(Card->Chart)!=EPeriodNote::None ? 22.f : 0.f)},Q.Imperial,Stop);
+					const bool HasNote = ChartPeriod(Card->Chart) != EPeriodNote::None;
+					float Height = Ch::ChartCardHeight - 57 - Card->ControlsHeight - Card->LegendHeight -
+					    (Card->Skipped ? 22.f : 0.f) - (HasNote ? 22.f : 0.f);
+					if (Q.Arrange)
+						Height = Q.Height - 103 - (HasNote ? 29.f : 12.f);
+					else if (Q.PreviewPanel)
+						Height = Q.Height - 86 - (Card->Choices.empty() ? 0.f : 50.f) -
+						    (Card->Chart.Inputs.empty() ? 0.f : 50.f) -
+						    22.f * std::min<std::size_t>(3,Card->Readouts.size()) - Card->LegendHeight -
+						    (HasNote ? 38.f : 12.f);
+					Card->Plot = Ch::Layout(Card->Chart,Card->Data,{12,0,static_cast<float>(Q.Width-24),Height},
+					    Q.Imperial,Stop);
 				};
 				MakeLayout();
 				float LegendWidth=0;
@@ -522,7 +534,7 @@ FString PickerKey(int Id) { return FString::Printf(TEXT("graph_pick_%d"), Id); }
 struct FCustomChartMenu
 {
 	std::shared_ptr<FWorker> Worker;
-	std::shared_ptr<std::atomic_bool> Cancel;
+	Live::FWorkGate WorkGate;
 	TFuture<FBatch> Work;
 	FQuery Pending, Current;
 	FAction NextAction;
@@ -548,11 +560,14 @@ struct FCustomChartMenu
 	std::string Preview;
 	int Pick = -1, Undo = -1;
 	bool Typing = false, SelectName = false, Location = false, ScrollToFocus = true;
-	bool SavedLocation = false, OriginalMissing = false;
+	bool SavedLocation = false;
+	Live::EOriginal OriginalState = Live::EOriginal::Current;
+	std::shared_ptr<const FCard> LastPreview;
+	double PreviewAt = 0.;
+	FString DeferredFocus;
 	float ArrangeScroll = 0, HiddenScroll = 0, PickerScroll = 0, OptionsScroll = 0;
 	float EditorScrollMax = 0, OptionScrollMax = 0;
 	float SavedStatsScroll = 0;
-	~FCustomChartMenu() { if (Cancel && !ActionRunning) Cancel->store(true); }
 
 	bool Busy() const { return ActionRunning || NextAction.Kind != EAction::None; }
 	bool ArrangeAllowed() const
@@ -567,7 +582,7 @@ struct FCustomChartMenu
 	}
 	void Pause()
 	{
-		if (Cancel && !ActionRunning) Cancel->store(true);
+		WorkGate.Invalidate();
 		Visible = false;
 		Inspect = -1;
 		Shown.Cards.clear();
@@ -575,15 +590,37 @@ struct FCustomChartMenu
 	}
 	void RefreshDraft()
 	{
-		if (auto Bytes = Draft.Encode()) Preview = std::move(*Bytes);
-		else Preview.clear();
+		auto Bytes = Draft.Encode().value_or(std::string{});
+		if (Bytes != Preview)
+		{
+			WorkGate.Invalidate();
+			Preview = std::move(Bytes);
+			PreviewAt = FPlatformTime::Seconds();
+		}
 		Message.Reset();
+	}
+	void ClosePreview()
+	{
+		WorkGate.Invalidate();
+		Preview.clear();
+		LastPreview.reset();
+	}
+	void CheckOriginal()
+	{
+		OriginalState = Live::EOriginal::Current;
+		if (Page != EChartPage::Builder || Draft.NewFile()) return;
+		const auto* OnDisk = File(Draft.Id());
+		OriginalState = Live::CompareOriginal(Draft.Original->Bytes(),
+		    OnDisk ? std::optional(OnDisk->Bytes()) : std::nullopt);
 	}
 	void Open(int Id, bool Copy, EChartPage From, const FString& FromFocus)
 	{
 		ReturnPage = From;
 		ReturnFocus = FromFocus;
-		OriginalMissing = false;
+		ClosePreview();
+		OriginalState = Live::EOriginal::Current;
+		Draft = {};
+		Draft.Copy = Copy;
 		Message.Reset();
 		Location = false;
 		Typing = false;
@@ -596,8 +633,6 @@ struct FCustomChartMenu
 			Broken = Shown.Files.at(Id);
 			return;
 		}
-		Draft = {};
-		Draft.Copy = Copy;
 		if (Id >= 0 && File(Id))
 		{
 			Draft.Original = Shown.Files.at(Id);
@@ -618,6 +653,7 @@ struct FCustomChartMenu
 	void Queue(EAction Kind, int Id, std::string Bytes = {}, std::string Expected = {})
 	{
 		if (Busy()) return;
+		WorkGate.Invalidate();
 		NextAction = {Kind, Id, std::move(Bytes), std::move(Expected)};
 		Message.Reset();
 	}
@@ -626,10 +662,23 @@ struct FCustomChartMenu
 		if (!Work.IsValid() || !Work.IsReady()) return {};
 		auto Done = Work.Get();
 		Work = {};
-		const bool Accepted = !Cancel->load();
+		const bool Accepted = WorkGate.Accept();
+		const bool Reading = !ActionRunning;
 		ActionRunning = false;
 		if (!Accepted) return {};
+		if (Reading && Page == EChartPage::Builder && Pending.Preview == Preview)
+			if (const auto Result = Done.Cards.find(PreviewId); Result != Done.Cards.end())
+			{
+				LastPreview = Result->second;
+				if (PreviewAt > 0.)
+				{
+					UE_LOG(LogTemp, Display, TEXT("RIDE graph preview: %.1f ms from edit"),
+					       1000.*(FPlatformTime::Seconds()-PreviewAt));
+					PreviewAt = 0.;
+				}
+			}
 		Shown = std::move(Done);
+		CheckOriginal();
 		Current = Pending;
 		Hover.clear();
 		LastMouse = {-1,-1};
@@ -641,22 +690,21 @@ struct FCustomChartMenu
 		Visible = true;
 		if (Work.IsValid())
 		{
-			if (!ActionRunning && (Pending != Next || NextAction.Kind != EAction::None)) Cancel->store(true);
+			if (Pending != Next || NextAction.Kind != EAction::None) WorkGate.Invalidate();
 			return;
 		}
 		const bool DoAction = NextAction.Kind != EAction::None;
 		if (!DoAction && Next == Current && Now - LastRead < 2.) return;
 		LastRead = Now;
 		for (auto It = Shown.Cards.begin(); It != Shown.Cards.end();)
-			if (std::find(Next.Visible.begin(), Next.Visible.end(), It->first) == Next.Visible.end() ||
-			    (It->first == PreviewId && Current.Preview != Next.Preview))
+			if (std::find(Next.Visible.begin(), Next.Visible.end(), It->first) == Next.Visible.end())
 				It = Shown.Cards.erase(It);
 			else ++It;
 		Pending = Next;
-		Cancel = std::make_shared<std::atomic_bool>(false);
+		auto Cancel = WorkGate.Start(DoAction);
 		ActionRunning = DoAction;
 		auto Action = std::exchange(NextAction, {});
-		Work = Async(EAsyncExecution::ThreadPool, [Worker = Worker, Cancel = Cancel, Next = std::move(Next),
+		Work = Async(EAsyncExecution::ThreadPool, [Worker = Worker, Cancel = std::move(Cancel), Next = std::move(Next),
 		                                          Action = std::move(Action)] {
 			return Worker->Read(Next, Action, [&] { return Cancel->load(); });
 		});
@@ -745,7 +793,7 @@ void ChartPlot(const FPainter& P, const FCard& Card, float X, float Y, const FLi
 				End = X + T.At + W/2 + 7;
 				P.Text(X + T.At, Top + R.H + 16, Label, Font, Soft, EAlign::Centre);
 			}
-			P.Text(Left + R.W/2, Top + R.H + 33, P.Fit(ToText(Panel.XLabel), Font, R.W), Font, Muted, EAlign::Centre);
+			P.Text(Left + R.W/2, Top + R.H + 40, P.Fit(ToText(Panel.XLabel), Font, R.W), Font, Muted, EAlign::Centre);
 			if (Panel.Name.empty())
 				P.Text(Left, Top - 9, P.Fit(ToText(Panel.YLabel), Font, R.W), Font, Muted);
 		}
@@ -1151,9 +1199,16 @@ FCustomChartMenu& URideMenu::ChartMenu()
 
 void URideMenu::ChartFocus(const FString& Key)
 {
+	auto& S = ChartMenu();
+	if (Current != ERideMenuPage::Stats || !bStatsAdvanced)
+	{
+		S.DeferredFocus = Key;
+		return;
+	}
+	S.DeferredFocus.Reset();
 	Focus = Key;
 	bKeys = true;
-	ChartMenu().ScrollToFocus = true;
+	S.ScrollToFocus = true;
 	Invalidate(EInvalidateWidgetReason::Paint);
 }
 
@@ -1221,7 +1276,7 @@ void URideMenu::BackChartEditor()
 	}
 	S.Page = S.ReturnPage;
 	S.Draft = {};
-	S.Preview.clear();
+	S.ClosePreview();
 	S.Broken.reset();
 	ChartFocus(S.ReturnFocus);
 }
@@ -1238,8 +1293,8 @@ void URideMenu::FinishChartAction()
 		if (!S.File(Id))
 		{
 			S.Dialog = EChartDialog::None;
-			S.OriginalMissing = true;
-			S.Message = TEXT("The file is missing. You can still save a copy.");
+			S.OriginalState = Live::EOriginal::Missing;
+			S.Message = TEXT("The original is gone. Your draft is still here.");
 			ChartFocus(TEXT("graph_save_copy"));
 			return;
 		}
@@ -1273,7 +1328,7 @@ void URideMenu::FinishChartAction()
 		S.SavedLocation = true;
 		S.Pick = Id;
 		S.Draft = {};
-		S.Preview.clear();
+		S.ClosePreview();
 		S.Undo = -1;
 		S.Message = LayoutFailed ? TEXT("Graph saved. The layout could not be updated.") : TEXT("Graph saved.");
 		ChartFocus(S.Page == EChartPage::Arrange && S.ArrangeAllowed()
@@ -1405,6 +1460,11 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 		P.Round(X,Top+(H-Grip)*Scroll/Max,4,Grip,2,InkA(.38f));
 	};
 	const auto GoBackInCharts = [M]{ M->BackChartEditor(); };
+	const auto Guide = [&](const TCHAR* Url)
+	{
+		Button(TEXT("graph_guide"),R-152,145,152,TEXT("Graph guide"),EButton::Outline,
+		       [Url]{FPlatformProcess::LaunchURL(Url,nullptr,nullptr);},!Busy);
+	};
 	C.BackButton(GoBackInCharts);
 	const FString Title = Arranging ? TEXT("Stats") : Hidden ? TEXT("Hidden graphs") : Start ? TEXT("Start from") :
 	                      Broken ? TEXT("Graph file problem") : Partial ? (S.Draft.Copy ? TEXT("Copy graph") : TEXT("Edit graph")) :
@@ -1457,25 +1517,31 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 	{
 		C.Panel(X,Y,Width,H);
 		const auto At = S.Shown.Cards.find(Id);
-		const FCard* Card = At == S.Shown.Cards.end() || (ForDraft && S.Current.Preview != S.Preview) ? nullptr : At->second.get();
+		const auto Picture = ForDraft ? S.LastPreview : At == S.Shown.Cards.end() ? nullptr : At->second;
+		const auto* Card = Picture.get();
 		P.Text(X+27,Y+45,P.Fit(Header,Section,Width-212),Section,Ink);
 		P.Text(X+Width-27,Y+43,ForDraft ? TEXT("Live preview") : TEXT("Original graph"),Body,Muted,EAlign::Right);
-		if (!Card || !Card->Problem.empty() || !Card->Data.HasData || Card->Plot.Shapes.empty())
+		const auto State = Live::PreviewState(Card != nullptr,S.Shown.NoRides,
+		    Card && Card->Data.HasData && !Card->Plot.Shapes.empty());
+		if (State != Live::EPreview::Plot || (Card && !Card->Problem.empty()))
 		{
-			const auto Text = !Card ? (ForDraft && S.Preview.empty() ? TEXT("Enter a valid graph name to see the preview.") :
-			                           TEXT("Loading preview…")) :
-			                  !Card->Problem.empty() ? ToText(Card->Problem) :
-			                  Card->Chart.Empty.empty() ? FString(TEXT("No rides match this graph.")) : ToText(Card->Chart.Empty);
+			const FString Text = Card && !Card->Problem.empty() ? ToText(Card->Problem) :
+			    State == Live::EPreview::NoRides ? TEXT("No rides yet. Save a ride to see it here.") :
+			    State == Live::EPreview::Loading ? TEXT("Loading preview…") :
+			    !Card->Chart.Empty.empty() ? ToText(Card->Chart.Empty) :
+			    ForDraft ? TEXT("No rides match. Try a wider date range or another filter.") :
+			    TEXT("No rides match this graph.");
 			P.Text(X+Width/2,Y+H/2,P.Fit(Text,Body,Width-56),Body,Muted,EAlign::Centre);
 			return;
 		}
 		float Cy = Y+62;
 		if (!Card->Choices.empty())
 		{
-			const auto Change = [M,&S,Id,Card=At->second](int Dir)
+			const auto Change = [M,&S,Id,Card=Picture](int Dir)
 			{
 				const int Row = std::clamp(Card->Pick+Dir,0,static_cast<int>(Card->Choices.size()-1));
 				S.Selection[Id] = Card->Choices[Row].Id;
+				S.WorkGate.Invalidate();
 				M->Invalidate(EInvalidateWidgetReason::Paint);
 			};
 			const auto& Ride = Card->Choices[Card->Pick];
@@ -1500,6 +1566,7 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 					const double Step = Input.DayScope || (Ch::Whole(Input.Min) && Ch::Whole(Input.Max) && Ch::Whole(Input.Default))
 						? 1. : (Input.Max-Input.Min)/48.;
 					S.Inputs[Id][Input.Id] = std::clamp(Value+Dir*Step,Input.Min,Input.Max);
+					S.WorkGate.Invalidate();
 				};
 				Button(Base+TEXT("_minus"),AtX,Cy,42,TEXT("−"),EButton::Outline,[Change]{Change(-1);});
 				P.Text(AtX+49,Cy+27,P.Fit(ToText(Input.Label)+FString::Printf(TEXT("  %.4g"),Value),Body,Cell-99),Body,Soft);
@@ -1528,7 +1595,7 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 			Lx += Span;
 		}
 		const float PlotY = Ly+8;
-		PushClip(X,Y+54,Width,H-108);
+		PushClip(X,Y+54,Width,H-54-(ChartPeriod(Card->Chart)!=EPeriodNote::None ? 37.f : 10.f));
 		ChartPlot(P,*Card,X,PlotY,C.Accent,FMath::Max(.1f,P.S*PixelScale));
 		P.Out.PopClip();
 		const auto* Info = S.File(Id);
@@ -1571,7 +1638,7 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 		Scroll = FMath::Clamp(Scroll,0.f,S.EditorScrollMax);
 		const float Col = (W-24)*.5f;
 		Q.Width = FMath::FloorToInt(Col);
-		Q.Height = static_cast<int>(CardH)-49;
+		Q.Height = static_cast<int>(CardH);
 		Q.Arrange = true;
 		const int FirstHit = Hits.Num();
 		PushClip(L-6,Top,W+12,Bottom-Top);
@@ -1591,7 +1658,7 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 				if (InView) Button(HitKey,X0,Y+19,Width,Text,EButton::Outline,std::move(F),Enabled);
 				else if (Enabled) C.Hit(HitKey,X0,Y+19,Width,46).OnClick = std::move(F);
 			};
-			const float EditW = !Info->Doc ? 91 : Local ? 65 : 118;
+			const float EditW = !Info->Doc ? 91 : Local ? 65 : 136;
 			const float ActionW = (Hidden ? 84 : 82+73+61) + EditW+8 + (Local ? 83 : 0);
 			float Btn = X+Col-ActionW-21;
 			if (InView)
@@ -1627,8 +1694,8 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 			if (It == S.Shown.Cards.end() || !It->second->Problem.empty() || !It->second->Data.HasData)
 			{
 				const auto Text = !Info->Doc ? TEXT("This graph file has a problem.") :
-				                  It == S.Shown.Cards.end() ? (S.Shown.NoRides ? TEXT("No rides yet.") : TEXT("Loading graph…")) :
-				                  It->second->Problem.empty() ? TEXT("No rides match this graph.") : ToText(It->second->Problem);
+				                  It == S.Shown.Cards.end() ? (S.Shown.NoRides ? TEXT("No rides yet. Save a ride to see it here.") : TEXT("Loading graph…")) :
+				                  It->second->Problem.empty() ? (S.Shown.NoRides ? TEXT("No rides yet. Save a ride to see it here.") : TEXT("No rides match this graph.")) : ToText(It->second->Problem);
 				P.Text(X+Col*.5f,Y+190,P.Fit(Text,Body,Col-54),Body,Muted,EAlign::Centre);
 			}
 			else
@@ -1683,7 +1750,7 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 		const auto Row = [&](int Id, const FString& Text)
 		{
 			const auto Key = PickerKey(Id);
-			const auto Select = [M,&S,Id,Key]{ S.Pick=Id; M->ChartFocus(Key); };
+			const auto Select = [M,&S,Id,Key]{ S.WorkGate.Invalidate(); S.Pick=Id; M->ChartFocus(Key); };
 			if (Ry+47>Top && Ry<Bottom)
 				Button(Key,L+26,Ry,427,P.Fit(Text,Body,393),S.Pick==Id ? EButton::Primary : EButton::Outline,Select);
 			else C.Hit(Key,L+26,Ry,427,46).OnClick = Select;
@@ -1708,15 +1775,17 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 			       TEXT("Start with weekly distance, then choose what you want to see."),Body,Soft);
 		}
 		Q.Width = FMath::FloorToInt(Width);
-		Q.Height = static_cast<int>(H)-121;
+		Q.Height = static_cast<int>(H);
+		Q.PreviewPanel = true;
 		Button(TEXT("graph_cancel"),R-334,997,111,TEXT("Cancel"),EButton::Outline,GoBackInCharts);
 		Button(TEXT("graph_use"),R-205,997,205,!Info ? TEXT("Build graph") : Info->Doc ? TEXT("Use a copy") : TEXT("See file error"),
 		       EButton::Primary,[Open,Id=S.Pick]{ Open(Id,Id>=0,EChartPage::Start,PickerKey(Id)); });
 	}
 	else if (Building)
 	{
+		Guide(TEXT("https://veloverse.app/charts.html"));
 		const float FormW = 519, Px = L+FormW+25, Pw = R-Px;
-		const float Top = Partial ? 342 : 232, H = Partial ? 574 : 640;
+		const float Top = Partial ? 342 : 232, H = Partial ? 567 : 677;
 		P.Text(L,163,Partial ? (S.Draft.Copy ? TEXT("Edit a copy") : TEXT("Edit a graph")) : TEXT("Build a graph"),Section,Ink);
 		P.Text(L,191,Partial ? FString(TEXT("From “"))+ToText(S.Draft.Original->Title)+TEXT("”") :
 		       TEXT("Pick what to see. The preview updates as you go."),Body,Soft);
@@ -1728,7 +1797,7 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 			       Section,C.Accent);
 			P.Text(L+22,295,TEXT("The rest of this graph stays as it is. You can edit its setup in the file after saving."),Body,Soft);
 		}
-		C.Panel(L,Top,FormW,Partial ? 488 : 677);
+		C.Panel(L,Top,FormW,H);
 		P.Text(L+27,Top+45,TEXT("Graph settings"),Section,Ink);
 		float Ry = Top+70;
 		const auto Field = [&](const FString& Key,const FString& Name,const FString& Value,TFunction<void()> Click,bool Arrow)
@@ -1736,7 +1805,11 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 			P.Text(L+27,Ry+15,Name,Label,Soft);
 			P.Round(L+27,Ry+25,FormW-54,46,10,InkA(.035f));
 			P.Border(L+27,Ry+25,FormW-54,46,10,InkA(C.Hot(Key) ? .45f : .26f));
-			P.Text(L+46,Ry+54,P.Fit(Value,Body,FormW-118),Body,Ink);
+			const auto Display = P.Fit(Value,Body,FormW-118);
+			const bool Selected = Key==TEXT("graph_name") && S.Typing && S.SelectName;
+			if (Selected)
+				P.Round(L+42,Ry+32,P.Width(Display,Body)+8,32,4,C.Accent.CopyWithNewOpacity(.35f));
+			P.Text(L+46,Ry+54,Display,Body,Ink);
 			if (Arrow) P.Text(L+FormW-44,Ry+55,TEXT("›"),Section,Soft,EAlign::Right);
 			C.Ring(Key,L+27,Ry+25,FormW-54,46,10);
 			if (!Busy) C.Hit(Key,L+27,Ry+25,FormW-54,46).OnClick=std::move(Click);
@@ -1747,7 +1820,7 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 			S.List = List; S.ListFocus=Key; S.OptionsScroll=0; S.Typing=false;
 			M->ChartFocus(OptionKey(Selected));
 		};
-		Field(TEXT("graph_name"),TEXT("Graph name"),S.Typing ? (S.Draft.Name+TEXT("│")) : S.Draft.Title(),[M,&S]{
+		Field(TEXT("graph_name"),TEXT("Graph name"),S.Typing && !S.SelectName ? (S.Draft.Name+TEXT("│")) : S.Draft.Title(),[M,&S]{
 			S.Typing=true; S.SelectName=false; M->ChartFocus(TEXT("graph_name"));
 		},false);
 		if (S.Draft.Simple)
@@ -1791,33 +1864,48 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 			Q.Visible.push_back(PreviewId);
 		}
 		Q.Width=FMath::FloorToInt(Pw);
-		Q.Height=static_cast<int>(H)-137;
+		Q.Height=static_cast<int>(H);
+		Q.PreviewPanel = true;
 		DrawPreview(PreviewId,Px,Top,Pw,H,S.Draft.Title(),true);
-		Footer(Busy ? TEXT("Saving…") : S.Message.IsEmpty() ? (S.Typing ? (Partial ? TEXT("Type a name for this graph.") : TEXT("Type a name, or leave it blank for an automatic name.")) :
-		       S.Preview.empty() ? TEXT("Enter a nonblank graph name of at most 80 UTF-8 bytes.") : FString()) : S.Message);
+		Footer(Busy ? TEXT("Saving…") : !S.Message.IsEmpty() ? S.Message : S.OriginalState == Live::EOriginal::Missing ?
+		       TEXT("The original file is gone. You can save your draft as a new graph.") :
+		       S.OriginalState == Live::EOriginal::Changed ?
+		       TEXT("The file changed outside the game. Your draft is still here.") :
+		       S.Typing ? (Partial ? TEXT("Type a name for this graph.") : TEXT("Type a name, or leave it blank for an automatic name.")) :
+		       S.Preview.empty() ? TEXT("Choose a short name for this graph.") : FString());
 		Button(TEXT("graph_cancel"),R-297,997,110,TEXT("Cancel"),EButton::Outline,GoBackInCharts,!Busy);
-		if (!S.OriginalMissing) Button(TEXT("graph_save"),R-174,997,174,S.Draft.Copy ? TEXT("Save copy") : TEXT("Save graph"),EButton::Primary,[&S]{
+		if (S.OriginalState == Live::EOriginal::Current) Button(TEXT("graph_save"),R-174,997,174,S.Draft.Copy ? TEXT("Save copy") : TEXT("Save graph"),EButton::Primary,[&S]{
 			S.Typing=false;
 			S.Queue(S.Draft.NewFile() ? EAction::Create : EAction::Replace,S.Draft.Id(),S.Preview,
 			        S.Draft.Original ? std::string(S.Draft.Original->Bytes()) : std::string{});
-		},!Busy && !S.Preview.empty() && !S.OriginalMissing);
-		if (S.OriginalMissing)
+		},!Busy && !S.Preview.empty());
+		if (S.OriginalState != Live::EOriginal::Current)
+		{
 			Button(TEXT("graph_save_copy"),R-174,997,174,TEXT("Save a copy"),EButton::Primary,
 			       [&S]{S.Typing=false; S.Queue(EAction::Create,S.Draft.Id(),S.Preview);},!Busy && !S.Preview.empty());
+			if (S.OriginalState == Live::EOriginal::Changed)
+				Button(TEXT("graph_review_change"),R-476,997,161,TEXT("Review change"),EButton::Outline,[M,&S]{
+					S.Typing=false; S.Dialog=EChartDialog::Conflict;
+					S.DialogFocus=TEXT("graph_review_change"); M->ChartFocus(TEXT("graph_confirm"));
+				},!Busy);
+		}
 	}
 	else if (Broken && S.Broken)
 	{
-		const auto& File = *S.Broken;
+		Guide(TEXT("https://veloverse.app/charts.html#file-problems"));
+		const auto* Found = S.File(S.Broken->Id);
+		const auto& File = Found ? *Found : *S.Broken;
 		Footer({});
-		P.Text(L,163,TEXT("This graph needs a change in its file."),Section,Ink);
+		P.Text(L,163,!Found ? TEXT("This graph file was removed.") :
+		       File.Doc ? TEXT("This graph file is ready to open.") : TEXT("This graph needs a change in its file."),Section,Ink);
 		P.Text(L,191,TEXT("The game hasn’t changed the file."),Body,Soft);
 		C.Panel(L,232,W,428);
 		P.Text(L+27,281,P.Fit(ToText(File.Name),Section,W-54),Section,Ink);
-		if (File.Error.Line)
+		if (Found && File.Error.Line)
 			P.Text(L+27,327,FString::Printf(TEXT("Line %d, column %d"),static_cast<int>(File.Error.Line),
 			       static_cast<int>(File.Error.Column)),Label,C.Accent);
-		P.Wrap(L+27,366,W-54,24,ToText(File.Error.Reason),Body,Ink);
-		const auto Source = Excerpt(File);
+		if (Found) P.Wrap(L+27,366,W-54,24,ToText(File.Error.Reason),Body,Ink);
+		const auto Source = Found ? Excerpt(File) : FString();
 		if (!Source.IsEmpty())
 		{
 			P.Round(L+27,411,W-54,55,10,InkA(.045f));
@@ -1825,6 +1913,9 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 		}
 		Button(TEXT("graph_file"),L+27,507,224,TEXT("Show file location"),EButton::Primary,
 		       [ShowLocation,Built=File.BuiltIn]{ShowLocation(Built);});
+		if (Found && File.Doc)
+			Button(TEXT("graph_reopen"),L+271,507,174,TEXT("Open graph"),EButton::Outline,
+			       [Open,Id=File.Id,Copy=S.Draft.Copy,From=S.ReturnPage,Return=S.ReturnFocus]{Open(Id,Copy,From,Return);});
 		if (S.Location) P.Wrap(L+27,594,W-54,23,FilePath(File),Body,Soft);
 		Button(TEXT("graph_cancel"),R-126,997,126,TEXT("Back"),EButton::Outline,GoBackInCharts);
 	}
@@ -1841,7 +1932,7 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 		P.Text(X+27,Y+52,Removing ? TEXT("Delete graph?") : Conflict ? TEXT("Graph changed outside the game") :
 		       TEXT("Discard changes?"),P.Font("Bold",29),Ink);
 		const auto Detail = Removing && S.DeleteFile ? P.Fit(ToText(S.DeleteFile->Title),Body,645)+TEXT("\nMove this file to Charts / Deleted?") :
-		                    Conflict ? FString(TEXT("Reload the current file, or save this draft as a new graph.")) :
+		                    Conflict ? FString(TEXT("Reload discards your draft and opens the current file. Save a copy keeps both.")) :
 		                    FString(TEXT("Your changes haven’t been saved."));
 		P.Wrap(X+27,Y+91,646,25,Detail,Body,Soft);
 		Button(Conflict ? TEXT("graph_reload") : TEXT("graph_keep"),X+289,Y+178,184,
@@ -1854,9 +1945,9 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 			else if (Conflict) S.Queue(EAction::Create,S.Draft.Id(),S.Preview);
 			else
 			{
-				S.Dialog=EChartDialog::None; S.Page=S.ReturnPage; S.Preview.clear(); S.Draft={}; M->ChartFocus(S.ReturnFocus);
+				S.Dialog=EChartDialog::None; S.Page=S.ReturnPage; S.ClosePreview(); S.Draft={}; M->ChartFocus(S.ReturnFocus);
 			}
-		},!Busy);
+		},!Busy && (!Conflict || !S.Preview.empty()));
 	}
 	else if (S.List != EChartList::None)
 	{
@@ -2002,17 +2093,24 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 }
 void URideMenu::TickCustomCharts(float DeltaTime)
 {
+	const bool OnStats = Current == ERideMenuPage::Stats && bStatsAdvanced;
+	if (!OnStats && CustomCharts && CustomCharts->Visible) CustomCharts->Pause();
 	if (CustomCharts && CustomCharts->Work.IsValid() && CustomCharts->Work.IsReady())
 	{
 		FinishChartAction();
 		Invalidate(EInvalidateWidgetReason::Paint);
 	}
-	if (Current != ERideMenuPage::Stats || !bStatsAdvanced)
+	if (!OnStats)
 	{
-		if (CustomCharts && CustomCharts->Visible) CustomCharts->Pause();
+		// A click can queue a save just before the menu is switched, before it
+		// paints again. Dispatch that action even though its preview is gone.
+		if (CustomCharts && CustomCharts->NextAction.Kind != EAction::None && !CustomCharts->Work.IsValid())
+			CustomCharts->Request({}, FPlatformTime::Seconds());
 		ChartsOpened = 0;
 		return;
 	}
+	if (CustomCharts && !CustomCharts->DeferredFocus.IsEmpty())
+		ChartFocus(FString(CustomCharts->DeferredFocus));
 	if (ChartsOpened == 0)
 	{
 		ChartsOpened = FPlatformTime::Seconds();
@@ -2103,8 +2201,9 @@ bool URideMenu::CustomChartChar(TCHAR Character)
 			S.SelectName=false;
 			S.Draft.Name=std::move(Name);
 			S.RefreshDraft();
-			Invalidate(EInvalidateWidgetReason::Paint);
 		}
+		else S.Message = TEXT("That name is too long. Try a shorter one.");
+		Invalidate(EInvalidateWidgetReason::Paint);
 	}
 	return true;
 }
@@ -2141,9 +2240,15 @@ bool URideMenu::CustomChartKey(const FKeyEvent& Event)
 			else if (Event.IsControlDown() && Key==EKeys::V)
 			{
 				auto Text=S.SelectName ? FString() : S.Draft.Name;
-				PasteText(Text);
-				if (ToUtf8(Text).size()<=80) {S.Draft.Name=std::move(Text); S.RefreshDraft();}
-				S.SelectName=false;
+				FString Clipboard;
+				FPlatformApplicationMisc::ClipboardPaste(Clipboard);
+				for (const TCHAR Ch : Clipboard.TrimStartAndEnd())
+					if (Ch>=32 && !FChar::IsControl(Ch) && Ch!=127) Text.AppendChar(Ch);
+				if (ToUtf8(Text).size()<=80)
+				{
+					S.Draft.Name=std::move(Text); S.SelectName=false; S.RefreshDraft();
+				}
+				else S.Message=TEXT("That pasted name is too long. Try a shorter one.");
 			}
 			else if (bBack || Pressed || Up || Down || Key==EKeys::Tab)
 			{

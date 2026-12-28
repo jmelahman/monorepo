@@ -474,7 +474,7 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 	{
 		const float X0 = Area.X + (I % Columns) * Width, Y0 = Area.Y + (I / Columns) * Height;
 		const auto Gutter=Width<420 ? 72.f : AxisGutter;
-		FPanel P{{X0+Gutter,Y0+26.f,Width-Gutter-AxisEndGutter,Height-63.f},
+		FPanel P{{X0+Gutter,Y0+26.f,Width-Gutter-AxisEndGutter,Height-(V.Polar ? 63.f : 76.f)},
 		         Bins.empty() ? X.Ticks(Width < 500 ? 3 : 6, Imperial) : Bins,Y.Ticks(Height < 195 ? 3 : 5, Imperial),
 		         Facets.size()>1 ? CellLabel(C,R,FacetField,Facets[I]) : "",V.X.Label,V.Y.Label,V.Polar};
 		if (V.Polar)
