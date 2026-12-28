@@ -2,12 +2,18 @@
 # Builds and runs the engine-free tests of the ride's C++ (physics) with the system compiler,
 # then the shell tests (*_test.sh).
 set -eu
+ulimit -c 0
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
+# Opt in to ASan/UBSan on the chart evaluator, index, builder and file tests.
 for test in "$here"/*_test.cpp; do
+	flags=()
+	if [[ ${OC_CHART_SANITIZERS:-0} == 1 && ${test##*/} == custom_chart*_test.cpp ]]; then
+		flags=(-g "-fsanitize=address,undefined" -fno-omit-frame-pointer -fno-sanitize-recover=all)
+	fi
 	echo "== $(basename "$test")"
-	${CXX:-g++} -std=c++20 -Wall -Wextra -Werror -I"$here/../Veloverse/Source/Veloverse/Public" \
+	${CXX:-g++} -std=c++20 -Wall -Wextra -Werror "${flags[@]}" -I"$here/../Veloverse/Source/Veloverse/Public" \
 		"$test" -o "$out/test"
 	"$out/test"
 done
