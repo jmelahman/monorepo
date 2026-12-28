@@ -1,5 +1,5 @@
 #include "CustomCharts/RideSources.h"
-#include "CustomCharts/Units.h"
+#include "CustomCharts/Layout.h"
 
 #include <cassert>
 #include <filesystem>
@@ -131,6 +131,25 @@ static void Examples()
 		assert(Doc.find("```json\n" + File(Name) + "```") != std::string::npos);
 		auto R = Run(Name, C, S);
 		assert(R.HasData);
+		const auto Chart = Compile(File(Name));
+		for (float Width : {800.f, 1450.f})
+		{
+			const auto Plot = Layout(Chart, R, {0,0,Width,590});
+			assert(!Plot.Small && !Plot.Panels.empty() && !Plot.Shapes.empty());
+			assert(!Plot.Hits.empty() && Plot.Navigate(-1, 1, 0, 0) == 0);
+			assert(Plot.Hit(Plot.Hits.front().At) >= 0);
+			assert(!Tooltip(Chart, R, Plot, 0).empty());
+			for (const auto& Panel : Plot.Panels)
+			{
+				assert(Panel.Plot.W > 0 && Panel.Plot.H > 0);
+				const auto Sorted = [](const std::vector<FTick>& Ticks) {
+					return std::is_sorted(Ticks.begin(),Ticks.end(), [](const auto& A,const auto& B){ return A.At < B.At; }) ||
+					       std::is_sorted(Ticks.rbegin(),Ticks.rend(), [](const auto& A,const auto& B){ return A.At < B.At; });
+				};
+				assert(Sorted(Panel.X) && Sorted(Panel.Y));
+			}
+		}
+		assert(Layout(Chart,R,{0,0,180,90}).Small);
 		FRideSources Empty;
 		assert(!Run(Name, C, Empty).HasData);
 		assert(Run(Name, C, Source(std::span(Rides).last(1))).HasData);
