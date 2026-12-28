@@ -1021,9 +1021,11 @@ func (h *handlers) workerUsageLimitStop(ctx context.Context, sess *db.Session, r
 	msgEndedOnBanner := agyBannerEndsText(msgText, false)
 
 	var screenRaw []byte
+	model := sess.Model
 	screenEndedOnBanner := false
 	if h.sessions != nil {
-		if raw, cols, rows, err := h.sessions.AgentScreenSize(sess.ID); err == nil && len(raw) > 0 {
+		if raw, cols, rows, launched, err := h.sessions.AgentScreenModel(sess.ID); err == nil {
+			model = launched
 			rendered := vtscreen.Render(raw, int(cols), int(rows))
 			if agyBannerEndsText(rendered, true) {
 				screenRaw = raw
@@ -1036,22 +1038,20 @@ func (h *handlers) workerUsageLimitStop(ctx context.Context, sess *db.Session, r
 	}
 
 	now := h.quotaNow()
-	var screens [][]byte
+	raw := screenRaw
 	// Prefer the live screen so MergeAgyScreenTracked sees the banner's Error ID
 	// instead of first recording a hash-only entry for a substring message.
-	if screenEndedOnBanner {
-		screens = [][]byte{screenRaw}
-	} else {
-		screens = [][]byte{[]byte(msgText)}
+	if !screenEndedOnBanner {
+		raw = []byte(msgText)
 	}
-	plan := h.agyScreenPlan(screens, nil, now)
+	plan := h.agyScreenPlan([]agyScreen{{raw: raw, model: model}}, nil, now)
 	// Force the next usageLimits call to re-read the updated screen cache
 	// without blocking under activityMu.
 	h.quotas.mu.Lock()
 	h.quotas.sampled = time.Time{}
 	h.quotas.mu.Unlock()
 
-	lim := plan.LimitAt(now)
+	lim := plan.LimitAt(now).ForModel(model)
 	if lim.Until.IsZero() {
 		// Never synthesize a new limit from an expired or stale banner.
 		return nil
@@ -1061,6 +1061,9 @@ func (h *handlers) workerUsageLimitStop(ctx context.Context, sess *db.Session, r
 
 func formatUsageLimitNotice(l usage.Limit) string {
 	var parts []string
+	if l.Group != "" {
+		parts = append(parts, l.Group.Label()+" models")
+	}
 	switch l.Window {
 	case "weekly", "monthly":
 		parts = append(parts, l.Window+" limit")

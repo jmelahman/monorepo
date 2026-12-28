@@ -155,7 +155,7 @@ func formatSlot(hs HarnessSlot) string {
 	}
 	switch {
 	case hs.LimitedUntil != nil:
-		if strings.HasPrefix(hs.UsageStatus, "limited until ") {
+		if strings.Contains(hs.UsageStatus, "limited until ") {
 			s += " " + hs.UsageStatus
 		} else {
 			s += " limited until " + hs.LimitedUntil.UTC().Format("2006-01-02 15:04:05Z")

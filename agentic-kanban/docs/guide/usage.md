@@ -178,8 +178,17 @@ Antigravity's plan quota comes from the installed CLI's local
 `agy usage --json` command (resolved like any harness binary, so
 `KANBAN_AGENTS_BIN` / `[agents].bin_dir` pinning applies). Kanban reads each
 enabled quota group bucket's remaining fraction, window (`weekly` / `5h`) and
-reset time, converts it to a used percentage, and reports the fullest window
-across groups. Disabled buckets are skipped: Antigravity disables the 5-hour
+reset time and converts it to a used percentage. Gemini models and Gemini
+orchestrators share one quota pool; Claude and GPT models share another.
+Worker dispatch checks the model it will launch: the requested model, the
+session override, or the configured `agy_worker_model`. This also applies
+when restarting a running worker on a different model. Unknown models and
+unclassified quota buckets keep the conservative harness-wide check.
+Queue and director slot counts use the configured worker model and note an
+exhausted alternate pool without closing those slots. The usage widget shows a
+measured pool with quota left rather than a spent pool when one can still run.
+
+Disabled buckets are skipped: Antigravity disables the 5-hour
 bucket while its weekly limit is exhausted, so a hit weekly limit shows as
 100% with its reset. The CLI result is cached for a minute; if a later run
 fails transiently, the last successful reading is kept instead of erasing a
@@ -188,23 +197,25 @@ detected limit before its reset.
 A running worker screen showing `Individual quota reached ... Resets in ...`
 is also read as a 100% limit with its reset and cached in
 `<data-dir>/usage-agy-screen.json`, so the limit survives the screen scrolling
-away or the worker stopping. It is a weekly, 5-hour or monthly limit only when
+away or the worker stopping. It applies to the worker’s model pool (or to all
+pools if its model is unknown). It is a weekly, 5-hour or monthly limit only when
 the banner says so, and otherwise an unnamed quota limit. The banner text and observed screen are remembered
 so an unchanged idle screen does not roll its countdown forward before or after
 the reset; only a new banner occurrence re-arms the limit. A reached limit with
-a known reset outranks a newer OK reading (from the CLI or another quota group)
-until that reset passes.
+a known reset outranks a newer reading in the same pool until that reset passes.
 
 An exhausted weekly or 5-hour bucket that `agy usage --json` reports with a
 reset time is saved in the same file and holds until that reset, even if a later
 reading disables or omits the window, shows a percent or so left, or the server
-restarts.
+restarts. A complete newer CLI reading showing both pools replaces legacy
+harness-wide CLI holds with the reported per-pool limits.
 
-The one exception is an early usage reset. A successful `agy usage --json` run
+The other exception is an early usage reset. A successful `agy usage --json` run
 taken after the limit was seen lifts a weekly, 5-hour or unnamed limit when it
-shows at least 5% left in the weekly and 5-hour windows of every model group
-(Gemini, and Claude and GPT). A missing, disabled or exhausted window, or a
-failed run, lifts nothing. A banner is remembered as cleared, so a screen still
+reports both pools and shows at least 5% left in every window of the affected
+pool, including its weekly and 5-hour windows. An unclassified screen limit
+requires that headroom in both pools. A partial or failed reading does not
+lift a hold. A banner is remembered as cleared, so a screen still
 showing it doesn't bring the limit back, while a new banner does.
 `kanban harness clear` removes only limits set with `kanban harness limit`.
 

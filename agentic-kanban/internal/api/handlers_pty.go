@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"path/filepath"
@@ -72,7 +73,7 @@ func (h *handlers) wsPTY(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// startCappedAgent starts the session's agent when a global worker cap is set
+// startCappedAgent checks Antigravity quota and starts the session's agent when a global worker cap is set
 // and has room, so that AttachAgent then joins it. AttachAgent would start it
 // too, but only returns on disconnect, and the budget lock has to be held from
 // the check until the agent counts. With no global cap it does nothing and
@@ -80,6 +81,11 @@ func (h *handlers) wsPTY(w http.ResponseWriter, r *http.Request) {
 func (h *handlers) startCappedAgent(ctx context.Context, sess *db.Session, harnessID string, cmd []string) (int, error) {
 	h.budget.Lock()
 	defer h.budget.Unlock()
+	if harnessID == "agy" {
+		if code, err := h.checkAgyQuota(ctx, harness.AgyCommandModel(cmd)); err != nil {
+			return code, err
+		}
+	}
 	caps, err := h.store.WorkerCaps(ctx)
 	if err != nil {
 		return http.StatusInternalServerError, err
@@ -92,6 +98,18 @@ func (h *handlers) startCappedAgent(ctx context.Context, sess *db.Session, harne
 	}
 	if _, err := h.sessions.StartAgent(ctx, sess, harnessID, cmd, sess.WorkspaceDir()); err != nil {
 		return http.StatusInternalServerError, err
+	}
+	return 0, nil
+}
+
+// checkAgyQuota is shared by the terminal start and its HTTP preflight.
+func (h *handlers) checkAgyQuota(ctx context.Context, model string) (int, error) {
+	quotas, err := h.usageLimits(ctx, true)
+	if err != nil {
+		return http.StatusInternalServerError, err
+	}
+	if l := quotas["agy"].ForModel(model); !l.Until.IsZero() {
+		return http.StatusTooManyRequests, fmt.Errorf("agy %s", l.Status())
 	}
 	return 0, nil
 }

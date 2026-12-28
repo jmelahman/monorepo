@@ -221,7 +221,12 @@ func (d *Director) notifyIdleCapacity(ctx context.Context, boardID, target int64
 	if err != nil {
 		return
 	}
-	limits := EffectiveLimits(d.Limits(ctx, boardID), d.usageLimits(ctx))
+	quotas := d.usageLimits(ctx)
+	if quotas["agy"].HasAgyGroups() {
+		b, _ := d.cfg.Store.GetBoard(ctx, boardID)
+		quotas = BoardUsageLimits(b, quotas)
+	}
+	limits := EffectiveLimits(d.Limits(ctx, boardID), quotas)
 	c := d.sampleCapacity(sample, limits)
 	free := c.freeCapacity(limits)
 	if c.queued != 0 || free == "" {

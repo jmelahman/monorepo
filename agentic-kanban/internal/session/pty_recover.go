@@ -99,6 +99,7 @@ func (m *Manager) recoverPTYs(ctx context.Context) (recovered int, live []ptyhol
 			client,
 			meta.Harness,
 			meta.Marker,
+			meta.Model,
 			replay,
 			cols,
 			rows,

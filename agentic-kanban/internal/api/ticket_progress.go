@@ -313,8 +313,18 @@ func (h *handlers) buildWorkerProgress(
 		if info.LastOutputAt != nil {
 			wp.LastOutputAt = info.LastOutputAt.Unix()
 		}
-		if l, ok := quotas[harnessID]; ok && l.Until.After(now) {
-			wp.LimitedUntil = l.Until.Unix()
+		limit := quotas[harnessID]
+		if harnessID == "agy" {
+			quotaModel := model
+			if h.sessions != nil {
+				if launched, running := h.sessions.AgentModel(sess.ID); running {
+					quotaModel = launched
+				}
+			}
+			limit = limit.ForModel(quotaModel)
+		}
+		if limit.Until.After(now) {
+			wp.LimitedUntil = limit.Until.Unix()
 		}
 		workers[sess.TicketID] = wp
 	}

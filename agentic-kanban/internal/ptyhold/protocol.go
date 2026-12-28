@@ -42,6 +42,7 @@ type Meta struct {
 	SandboxID        string `json:"sandbox_id"`
 	Harness          string `json:"harness,omitempty"`
 	Marker           string `json:"marker"`
+	Model            string `json:"model,omitempty"`
 	HolderPID        int    `json:"holder_pid"`
 	HolderStartTicks uint64 `json:"holder_start_ticks,omitempty"`
 	ChildPID         int    `json:"child_pid"`

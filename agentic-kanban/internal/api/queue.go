@@ -289,7 +289,8 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 	}
 
 	repoPath := ""
-	if b, err := h.store.GetBoard(ctx, boardID); err == nil {
+	b, err := h.store.GetBoard(ctx, boardID)
+	if err == nil {
 		repoPath = b.RepoPath
 	}
 
@@ -342,6 +343,7 @@ func (h *handlers) computeQueueSummary(ctx context.Context, boardID int64) (Queu
 	if err != nil {
 		return QueueSummary{}, err
 	}
+	quotas = director.BoardUsageLimits(b, quotas)
 	limits = director.EffectiveLimits(limits, quotas)
 	caps, elsewhere, err := h.globalWorkerCaps(ctx, sessions)
 	if err != nil {
@@ -373,10 +375,10 @@ func (summary *QueueSummary) addUsage(quotas map[string]usage.Limit) {
 		slot, exists := summary.HarnessSlots[id]
 		if !l.Until.IsZero() {
 			slot.LimitedUntil = new(l.Until.UTC())
-		} else if !exists && !l.HasWarning() {
+		} else if !exists && !l.HasWarning() && !l.HasAdvisory() {
 			continue
 		}
-		slot.UsageStatus = l.Status()
+		slot.UsageStatus = l.SlotStatus()
 		if summary.HarnessSlots == nil {
 			summary.HarnessSlots = make(map[string]HarnessSlot)
 		}

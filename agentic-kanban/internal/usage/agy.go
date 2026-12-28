@@ -158,11 +158,26 @@ func readAgyTokens(db *sql.DB, tok *Tokens) {
 }
 
 // MergeAgyPlans overlays Antigravity's quota and screen-limit readings while
-// keeping a detected 100% window with a known future reset in force. A newer
-// OK reading from the CLI or another quota group must not clear the reached
-// limit until its reset passes; expired windows are still dropped. Only
-// ClearAgyScreenLimits lifts a screen or held limit early.
-func MergeAgyPlans(base, overlay *PlanUsage, now time.Time) *PlanUsage {
+// keeping a detected 100% window with a known future reset in force in its
+// own quota group. Expired windows are still dropped.
+func MergeAgyPlans(reading, screen *PlanUsage, now time.Time) *PlanUsage {
+	raw := reading
+	if reading != nil && len(reading.AgyGroups) > 0 {
+		raw = reading.AgyGroups[""]
+	}
+	out := mergeAgyWindows(raw, mergeAgyWindows(screen, screen.agyGroup(""), now), now)
+	for _, group := range agyGroups {
+		if plan := mergeAgyWindows(reading.agyGroup(group), screen.agyGroup(group), now); plan != nil {
+			if out == nil {
+				out = &PlanUsage{Source: plan.Source}
+			}
+			out.setAgyGroup(group, plan)
+		}
+	}
+	return out
+}
+
+func mergeAgyWindows(base, overlay *PlanUsage, now time.Time) *PlanUsage {
 	out := MergePlans(base, overlay, now)
 	if out == nil {
 		return nil
@@ -761,75 +776,66 @@ func parseAgyUsage(data []byte, now time.Time) (*PlanUsage, bool) {
 		return nil, false
 	}
 	at := now.UTC()
-	best := map[string]Window{}
-	// Buckets with quota left, and whether any reported window lacks it.
-	free := map[string]bool{}
-	exhausted := false
+	plan := &PlanUsage{Source: "agy-usage", LastSeenAt: &at, agyCLI: true}
+	complete := map[AgyGroup]bool{}
+	allClear := true
 	for _, group := range out.Command.Data.Groups {
-		groupFree := map[string]bool{}
+		groupID := agyGroupName(group.Name)
+		// Bucket IDs are stable even when the CLI changes a display name.
+		reported := map[AgyGroup]map[string]bool{}
+		free := map[AgyGroup]map[string]bool{}
+		blockedForClear := map[AgyGroup]bool{}
 		for _, bucket := range group.Buckets {
-			if bucket.Disabled || bucket.RemainingFraction == nil {
-				exhausted = true
-				continue
+			id := agyBucketGroup(bucket.ID)
+			if id == "" {
+				id = groupID
 			}
-			var kind string
-			switch strings.ToLower(strings.TrimSpace(bucket.Window)) {
-			case "weekly", "7d", "week":
-				kind = "weekly"
-			case "5h", "5-hour", "five-hour", "session", "hourly":
-				kind = "session"
-			case "monthly", "30d", "month":
-				kind = "monthly"
-			default:
-				continue
+			if reported[id] == nil {
+				reported[id], free[id] = map[string]bool{}, map[string]bool{}
 			}
-			used := (1 - *bucket.RemainingFraction) * 100
-			if used < 0 {
-				used = 0
-			}
-			if used > 100 {
-				used = 100
-			}
-			used = math.Round(used*100) / 100
-			if used <= 100-agyClearMinPercent {
-				free[bucket.ID] = true
-				groupFree[kind] = true
-			} else {
-				exhausted = true
-			}
-			var reset *time.Time
-			if bucket.ResetTime != "" {
-				if t, err := time.Parse(time.RFC3339Nano, bucket.ResetTime); err == nil {
-					t = t.UTC()
-					reset = &t
+			kind := agyWindowKind(bucket.Window)
+			if kind == "" || bucket.Disabled || bucket.RemainingFraction == nil {
+				if kind == "session" && bucket.Disabled {
+					reported[id]["disabled-session"] = true
 				}
-			}
-			cur := best[kind]
-			if cur.Percent != nil && used < *cur.Percent {
+				allClear = false
+				blockedForClear[id] = true
 				continue
 			}
-			if cur.Percent != nil && used == *cur.Percent && cur.ResetsAt != nil && reset == nil {
-				continue
+			reported[id][kind] = true
+			used := math.Round(min(max((1-*bucket.RemainingFraction)*100, 0), 100)*100) / 100
+			free[id][kind] = used <= 100-agyClearMinPercent
+			allClear = allClear && free[id][kind]
+			blockedForClear[id] = blockedForClear[id] || !free[id][kind]
+			var reset *time.Time
+			if t, err := time.Parse(time.RFC3339Nano, bucket.ResetTime); err == nil {
+				reset = new(t.UTC())
 			}
-			p := used
-			best[kind] = Window{Percent: &p, ResetsAt: reset, AsOf: &at, Source: "agy-usage"}
+			scoped := plan.agyGroup(id)
+			if scoped == nil {
+				scoped = &PlanUsage{Source: "agy-usage", LastSeenAt: &at}
+				plan.setAgyGroup(id, scoped)
+			}
+			w := Window{Percent: &used, ResetsAt: reset, AsOf: &at, Source: "agy-usage"}
+			agyKeepFullest(plan, kind, w)
+			agyKeepFullest(scoped, kind, w)
 		}
-		if !groupFree["weekly"] || !groupFree["session"] {
-			exhausted = true
+		for id, windows := range reported {
+			p := plan.agyGroup(id)
+			weeklyBlocked := p.window("weekly").blocked(now) && p.window("weekly").ResetsAt != nil
+			complete[id] = windows["weekly"] && (windows["session"] || (windows["disabled-session"] && weeklyBlocked))
+			if !blockedForClear[id] && free[id]["weekly"] && free[id]["session"] {
+				p.agyAllClearAt = at
+			}
 		}
 	}
-	if len(best) == 0 {
+	if len(plan.AgyGroups) == 0 {
 		return nil, true
 	}
-	plan := &PlanUsage{Source: "agy-usage", LastSeenAt: &at}
-	// Both known groups must be there: a reading that omits one says nothing
-	// about its limit.
-	if !exhausted && free["gemini-weekly"] && free["gemini-5h"] && free["3p-weekly"] && free["3p-5h"] {
-		plan.agyAllClearAt = at
-	}
-	for _, kind := range windowKinds {
-		if w, ok := best[kind]; ok {
-			plan.setWindow(kind, w)
+	if complete[AgyGemini] && complete[AgyClaudeGPT] && plan.agyGroup("") == nil {
+		plan.agyCompleteAt = at
+		if allClear {
+			plan.agyAllClearAt = at
 		}
 	}
 	return plan, true

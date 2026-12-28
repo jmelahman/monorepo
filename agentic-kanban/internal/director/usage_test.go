@@ -2,8 +2,11 @@ package director
 
 import (
 	"context"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -206,4 +209,49 @@ func TestEffectiveLimits(t *testing.T) {
 	plan.SessionStale = true
 	check(plan.LimitAt(now), 0)
 	check(plan.LimitAt(now).WithOverride(now, reset), 0)
+}
+
+func TestAgyLimitLiftNoticeUsesBoardWorkerPool(t *testing.T) {
+	store, err := db.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	t.Setenv("KANBAN_CONFIG", filepath.Join(t.TempDir(), "empty.toml"))
+	pty := newFakePTY()
+	d := New(Config{Store: store, AgentIO: pty, StateDir: t.TempDir()})
+	configure := func(name, model string) *db.Board {
+		t.Helper()
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, ".kanban.toml"), []byte(fmt.Sprintf("[harness]\nagy_worker_model=%q\n", model)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := capacityTestBoard(t, store, name, root, "", 1)
+		t.Cleanup(func() { d.notices.Clear(b.ID) })
+		pty.set(b.ID, session.AgentActivity{Running: true, UserTyping: true})
+		return b
+	}
+	gemini := configure("gemini", "gemini-helium-high")
+	claude := configure("claude", "claude-opus-4-5")
+	at := time.Date(2026, 12, 28, 20, 0, 0, 0, time.UTC)
+	geminiReset := at.Add(2 * time.Hour)
+	thirdPartyReset := at.Add(6 * 24 * time.Hour)
+	reading := usage.ParseAgyUsage(fmt.Appendf(nil, `{"status":"SUCCESS","command":{"data":{"groups":[
+		{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0,"reset_time":%q}]},
+		{"name":"Claude and GPT models","buckets":[{"window":"weekly","remaining_fraction":0,"reset_time":%q}]}
+	]}}}`, geminiReset.Format(time.RFC3339), thirdPartyReset.Format(time.RFC3339)), at)
+	observe := func(now time.Time) {
+		limits := map[string]usage.Limit{"agy": reading.LimitAt(now)}
+		d.ObserveLimits(t.Context(), limits)
+	}
+	observe(at)
+	observe(geminiReset)
+	geminiLines := pendingNoticeLines(d, gemini.ID)
+	claudeLines := pendingNoticeLines(d, claude.ID)
+	if len(geminiLines) != 2 || !strings.Contains(geminiLines[1], "Gemini models limit lifted; Claude and GPT models limited until") {
+		t.Fatalf("Gemini notices = %q", geminiLines)
+	}
+	if len(claudeLines) != 1 || !strings.Contains(claudeLines[0], "Claude and GPT models limited until") {
+		t.Fatalf("Claude notices = %q", claudeLines)
+	}
 }

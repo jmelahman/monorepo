@@ -73,7 +73,7 @@ type Manager struct {
 	onExit      func(sessionID int64)
 	// atLimit tells whether a harness is at its usage limit; see
 	// SetLimitReader.
-	atLimit func(harnessID string) bool
+	atLimit func(harnessID, model string) bool
 
 	// workerTurnMu guards the coalescing window for insights cache
 	// invalidations from persisted worker turns.
@@ -213,7 +213,7 @@ func (m *Manager) SetUsageNotifier(fn func(sessionID int64)) { m.onUsage = fn }
 // SetFinalScreenNotifier registers fn to be called with a worker's last
 // terminal output when its agent is stopped, replaced or exits. It runs before
 // the stop returns, so it must be quick.
-func (m *Manager) SetFinalScreenNotifier(fn func(sessionID int64, harnessID string, screen []byte)) {
+func (m *Manager) SetFinalScreenNotifier(fn func(sessionID int64, harnessID, model string, screen []byte)) {
 	m.brokers.onFinalScreen = fn
 }
 

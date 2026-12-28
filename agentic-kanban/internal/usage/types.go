@@ -68,6 +68,11 @@ type PlanUsage struct {
 	// model group and window; zero for any other reading. See
 	// ClearAgyScreenLimits.
 	agyAllClearAt time.Time
+	agyCompleteAt time.Time
+	agyCLI        bool
+	// AgyGroups keeps independent Antigravity windows and screen tombstones.
+	// The empty key, used in CLI readings, holds unrecognized buckets.
+	AgyGroups map[AgyGroup]*PlanUsage `json:"agy_groups,omitempty"`
 }
 
 // ClaudeLimit is one limit line parsed from a Claude worker's screen.

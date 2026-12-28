@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -258,4 +259,21 @@ func agyStepTurn(stepType int, payload []byte) (Turn, bool) {
 		return Turn{Role: "assistant", Text: text}, true
 	}
 	return Turn{}, false
+}
+
+// AgyCommandModel reads the model selected by CommandWithModel. A prompt's
+// value is data, never another flag.
+func AgyCommandModel(cmd []string) string {
+	if len(cmd) == 0 {
+		return ""
+	}
+	agy := Get("agy")
+	args := cmd[1:]
+	if i := slices.Index(args, agy.PromptFlag); i >= 0 {
+		args = args[:i]
+	}
+	if i := slices.Index(args, agy.ModelFlag); i >= 0 && i+1 < len(args) {
+		return args[i+1]
+	}
+	return ""
 }

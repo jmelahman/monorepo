@@ -96,7 +96,11 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, 500)
 		return
 	}
-	if l := quotas[want]; !l.Until.IsZero() {
+	l := quotas[want]
+	if want == "agy" {
+		l = l.ForModel(h.agyDispatchModel(b, own, req.Model))
+	}
+	if !l.Until.IsZero() {
 		h.httpError(w, fmt.Errorf("%s %s", want, l.Status()), http.StatusTooManyRequests)
 		return
 	}
@@ -141,6 +145,41 @@ func (h *handlers) runTicket(w http.ResponseWriter, r *http.Request) {
 	h.recordWorkerDispatch(b, t, want, dispatchedAt)
 	h.director.RecordWorkerStart(b.ID, time.Now())
 	writeJSON(w, 200, resp)
+}
+
+// agyDispatchModel follows the same override rules as agentCommand and
+// setSessionHarness. A prompt to an unchanged live agent uses its launch model.
+func (h *handlers) agyDispatchModel(b *db.Board, own []db.Session, requested string) string {
+	var override string
+	if len(own) > 0 {
+		s := &own[0]
+		previous := harness.ForSession(s.Harness, b.RepoPath).ID
+		if active, running := h.sessions.AgentHarness(s.ID); running {
+			previous = active
+		}
+		if previous == "agy" {
+			override = strings.TrimSpace(s.Model)
+			next := requested
+			if next == sessionModelDefault {
+				next = ""
+			}
+			if requested == "" || next == override {
+				if launched, running := h.sessions.AgentModel(s.ID); running {
+					return launched
+				}
+			}
+		}
+	}
+	switch requested {
+	case "":
+		if override != "" {
+			return override
+		}
+	case sessionModelDefault:
+	default:
+		return requested
+	}
+	return harness.ModelForFrom(b.RepoPath, boardProjectPath(b), "agy")
 }
 
 // dispatchTicketAgent sends prompt to an already-running worker agent (marking

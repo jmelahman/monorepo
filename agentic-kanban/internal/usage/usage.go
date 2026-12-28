@@ -105,6 +105,12 @@ func clonePlan(p *PlanUsage) *PlanUsage {
 		out.CodexSeen = make(map[string]string, len(p.CodexSeen))
 		maps.Copy(out.CodexSeen, p.CodexSeen)
 	}
+	if p.AgyGroups != nil {
+		out.AgyGroups = make(map[AgyGroup]*PlanUsage, len(p.AgyGroups))
+		for group, plan := range p.AgyGroups {
+			out.AgyGroups[group] = clonePlan(plan)
+		}
+	}
 	out.CostUSD = copyFloatPtr(p.CostUSD)
 	if p.Tokens != nil {
 		t := *p.Tokens
@@ -192,7 +198,7 @@ func readScreenCache(path, defaultSource string) *PlanUsage {
 		return nil
 	}
 	if p.WeeklyPercent == nil && p.SessionPercent == nil && p.MonthlyPercent == nil && p.QuotaPercent == nil &&
-		len(p.CodexSeen) == 0 && len(p.ReachedSeen) == 0 {
+		len(p.CodexSeen) == 0 && len(p.ReachedSeen) == 0 && len(p.AgyGroups) == 0 {
 		return nil
 	}
 	if p.Source == "" {

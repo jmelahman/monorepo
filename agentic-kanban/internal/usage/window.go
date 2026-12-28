@@ -160,6 +160,9 @@ func (p *PlanUsage) MarkStale(now, lastActivity time.Time) {
 		return
 	}
 	p.Stale = false
+	for _, scoped := range p.AgyGroups {
+		scoped.MarkStale(now, lastActivity)
+	}
 	for _, kind := range windowKinds {
 		w := p.window(kind)
 		if w.Percent == nil {

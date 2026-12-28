@@ -864,3 +864,105 @@ func TestAgyUsageLimitHoldsUntilReset(t *testing.T) {
 		}
 	}
 }
+
+func TestAgyDispatchUsesSelectedQuotaGroup(t *testing.T) {
+	now := time.Date(2026, 12, 28, 20, 0, 0, 0, time.UTC)
+	const reset = "2027-01-03T20:38:16Z"
+	const gemini = "gemini-helium-high"
+	const claude = "claude-opus-4-5"
+	for _, tc := range []struct {
+		name, configured, refused, label string
+		geminiLeft, thirdPartyLeft       float64
+	}{
+		{"gemini available", gemini, claude, "Claude and GPT", 0.99, 0},
+		{"third party available", claude, gemini, "Gemini", 0, 0.99},
+		{"both exhausted", gemini, claude, "Claude and GPT", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := t.TempDir()
+			t.Setenv("HOME", t.TempDir())
+			t.Setenv("KANBAN_AGENTS_BIN", bin)
+			t.Setenv("CODEX_HOME", t.TempDir())
+			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+			buckets := func(id string, left float64) string {
+				return fmt.Sprintf(`{"buckets":[{"id":%q,"window":"weekly","remaining_fraction":%g,"reset_time":%q},{"id":%q,"window":"5h","remaining_fraction":%g,"disabled":%t}]}`,
+					id+"-weekly", left, reset, id+"-5h", left, left == 0)
+			}
+			// The order is deliberate: the third-party group needn't follow Gemini.
+			raw := `{"status":"SUCCESS","command":{"data":{"groups":[` +
+				buckets("3p", tc.thirdPartyLeft) + "," + buckets("gemini", tc.geminiLeft) + `]}}}`
+			script := "#!/bin/sh\nif [ \"$1\" = usage ]; then\n  echo '" + raw + "'\nelse\n  exec sleep 60\nfi\n"
+			if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+
+			e := newEnvWith(t, kanbantest.Options{UsageNow: func() time.Time { return now }})
+			writeKanbanToml(t, e, "[harness]\nagy_worker_model = "+fmt.Sprintf("%q", tc.configured)+"\n")
+			b := e.seedBoard("Agy Groups")
+			e.initBoardFiles("Agy Groups", &board.Director{WorkerHarness: "agy", HarnessLimits: map[string]int{"agy": 2}})
+			ticket := e.seedTicket(b, "Run Agy")
+			base := fmt.Sprintf("/api/boards/%d/", b.ID)
+			isFull := tc.geminiLeft == 0 && tc.thirdPartyLeft == 0
+			waitFor(t, 5*time.Second, "grouped quota from agy usage", func() bool {
+				slot := decodeJSON[api.QueueSummary](t, e.get(base+"queue")).HarnessSlots["agy"]
+				if slot.Limit == nil || !strings.Contains(slot.UsageStatus, tc.label+" models limited until") {
+					return false
+				}
+				if isFull {
+					return *slot.Limit == 0 && slot.LimitedUntil != nil
+				}
+				return *slot.Limit == 2 && slot.LimitedUntil == nil
+			})
+			for _, h := range decodeJSON[api.UsageResponse](t, e.get("/api/usage")).Harnesses {
+				if h.ID != "agy" {
+					continue
+				}
+				want := 1.0
+				if isFull {
+					want = 100
+				}
+				if h.Plan == nil || h.Plan.WeeklyPercent == nil || *h.Plan.WeeklyPercent != want || h.Limit == nil || (*h.Limit == 0) != isFull {
+					t.Fatalf("usage widget = %+v, plan = %+v", h, h.Plan)
+				}
+			}
+
+			run := func(model string) *http.Response {
+				return e.post(base+"run", map[string]string{"ticket": ticket.Slug, "prompt": "go", "model": model})
+			}
+			refuse := func(model, label string) {
+				t.Helper()
+				resp := run(model)
+				assertStatus(t, resp, 429)
+				if body := string(readBody(t, resp)); !strings.Contains(body, label+" models limited until 2027-01-03 20:38:16Z (weekly)") {
+					t.Fatal(body)
+				}
+			}
+			refuse(tc.refused, tc.label)
+			if isFull {
+				refuse("", "Gemini")
+				return
+			}
+			sess, err := e.sessions.Ensure(t.Context(), b, ticket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = e.sessions.Stop(context.Background(), sess.ID) })
+			if err := e.store.UpdateSessionHarness(t.Context(), sess.ID, "agy"); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.store.UpdateSessionModel(t.Context(), sess.ID, tc.refused); err != nil {
+				t.Fatal(err)
+			}
+			refuse("", tc.label)   // persisted override outranks the board default
+			resp := run("default") // clearing the override falls back to the free pool
+			assertStatus(t, resp, 200)
+			if !decodeJSON[struct{ Started bool }](t, resp).Started {
+				t.Fatal("worker did not start")
+			}
+			refuse(tc.refused, tc.label) // refused switch leaves the live agent alone
+			if model, running := e.sessions.AgentModel(sess.ID); !running || model != tc.configured {
+				t.Fatalf("after refused switch: model=%q running=%v", model, running)
+			}
+		})
+	}
+}

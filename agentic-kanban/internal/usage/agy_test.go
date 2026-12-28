@@ -824,3 +824,76 @@ func TestClearAgyScreenLimitsAfterFailedRun(t *testing.T) {
 		t.Fatalf("failed run cleared the limit: %+v", plan)
 	}
 }
+
+func TestAgyScopedHoldsAndLegacyMigration(t *testing.T) {
+	now := time.Date(2026, 12, 28, 20, 0, 0, 0, time.UTC)
+	reset := time.Date(2027, 1, 3, 20, 38, 16, 0, time.UTC)
+	reading := func(at time.Time, gemini, thirdParty string) *PlanUsage {
+		return ParseAgyUsage([]byte(`{"status":"SUCCESS","command":{"data":{"groups":[`+
+			strings.Trim(strings.Join([]string{gemini, thirdParty}, ","), ",")+`]}}}`), at)
+	}
+	freeGemini := `{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.99},{"window":"5h","remaining_fraction":0.99}]}`
+	spentThirdParty := `{"buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2027-01-03T20:38:16Z"},{"id":"3p-5h","window":"5h","disabled":true}]}`
+	flickerThirdParty := `{"name":"Claude and GPT models","buckets":[{"window":"weekly","remaining_fraction":0.01},{"window":"5h","remaining_fraction":0.99}]}`
+	old := reading(now.Add(-time.Hour), spentThirdParty, "")
+	legacy, _ := HoldAgyLimits(nil, old, now)
+	path := filepath.Join(t.TempDir(), "agy-screen.json")
+	if err := WriteAgyScreenCache(path, legacy); err != nil {
+		t.Fatal(err)
+	}
+	legacy = ReadAgyScreenCache(path)
+	if legacy == nil {
+		t.Fatal("legacy cache was not read")
+	}
+
+	check := func(cache, r *PlanUsage, at time.Time, group AgyGroup, want time.Time) {
+		t.Helper()
+		l := MergeAgyPlans(r, cache, at).LimitAt(at).ForAgyGroup(group)
+		if !l.Until.Equal(want) {
+			t.Fatalf("pool %s at %v: limit=%+v want %v", group, at, l, want)
+		}
+	}
+	partial := reading(now, freeGemini, "")
+	cache, _ := UpdateAgyScreenCache(legacy, partial, nil, now)
+	check(cache, partial, now, AgyGemini, reset) // a partial read cannot migrate the old hold
+	full := reading(now.Add(time.Minute), freeGemini, spentThirdParty)
+	cache, _ = UpdateAgyScreenCache(cache, full, nil, now.Add(time.Minute))
+	check(cache, full, now, AgyGemini, time.Time{})
+	check(cache, full, now, AgyClaudeGPT, reset)
+	check(cache, full, now, "", reset) // unrecognized model is conservative
+
+	// The migrated hold persists by group across a restart and a later partial
+	// or flickering CLI read. Neither can clear a held limit.
+	if err := WriteAgyScreenCache(path, cache); err != nil {
+		t.Fatal(err)
+	}
+	cache = ReadAgyScreenCache(path)
+	later := now.Add(2 * time.Minute)
+	for _, r := range []*PlanUsage{nil, reading(later, freeGemini, ""), reading(later, freeGemini, flickerThirdParty)} {
+		cache, _ = UpdateAgyScreenCache(cache, r, nil, later)
+		check(cache, r, later, AgyGemini, time.Time{})
+		check(cache, r, later, AgyClaudeGPT, reset)
+	}
+
+	banner := ParseAgyScreen("Individual quota reached. Resets in 1h.")
+	screenOnly, _ := UpdateAgyScreenCache(nil, nil, map[AgyGroup][]AgyLimit{AgyGemini: banner}, later)
+	check(screenOnly, nil, later, AgyGemini, later.Add(time.Hour))
+	check(screenOnly, nil, later, AgyClaudeGPT, time.Time{})
+	cache, _ = UpdateAgyScreenCache(cache, nil, map[AgyGroup][]AgyLimit{AgyGemini: banner}, later)
+	check(cache, nil, later, AgyGemini, later.Add(time.Hour))
+	check(cache, nil, later, AgyClaudeGPT, reset)
+	check(cache, nil, later.Add(time.Hour), AgyGemini, time.Time{})
+	cache, _ = UpdateAgyScreenCache(cache, nil, map[AgyGroup][]AgyLimit{AgyGemini: banner}, later.Add(time.Hour+time.Minute))
+	check(cache, nil, later.Add(time.Hour+time.Minute), AgyGemini, time.Time{})
+}
+
+func TestAgyModelGroup(t *testing.T) {
+	for model, want := range map[string]AgyGroup{
+		"gemini-helium-high": AgyGemini, "orchestrator": AgyGemini, "orchestrator-fast": AgyGemini,
+		"claude-opus-4-5": AgyClaudeGPT, "gpt-oss-120b": AgyClaudeGPT, "other": "", "": "",
+	} {
+		if got := AgyModelGroup(model); got != want {
+			t.Errorf("model %q: group %q, want %q", model, got, want)
+		}
+	}
+}

@@ -679,7 +679,7 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 		return
 	}
 	quotas := d.usageLimits(ctx)
-	d.checkDisk(ctx, d.diskTargets(ctx, boards, quotas), now)
+	d.checkDisk(ctx, d.diskTargets(ctx, boards), now)
 	dueCheckin := false
 	var targetOrder []int64
 	byTarget := map[int64][]pendingCheckin{}
@@ -695,7 +695,8 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 			d.resetCheckinBoard(b.ID, true)
 			continue
 		}
-		lim := EffectiveLimits(d.Limits(ctx, b.ID), quotas)
+		boardQuotas := BoardUsageLimits(&b, quotas)
+		lim := EffectiveLimits(d.Limits(ctx, b.ID), boardQuotas)
 		interval := lim.CheckinInterval()
 		if interval <= 0 {
 			d.checkins.readyStallAge(b.ID, now, false, time.Time{})
@@ -728,7 +729,7 @@ func (d *Director) checkinTick(ctx context.Context, now time.Time) {
 			continue
 		}
 		dueCheckin = true
-		c := d.buildCheckin(ctx, b.ID, now, lim, quotas, tickets, capacity, free, stallAfter, stallAge, fSince)
+		c := d.buildCheckin(ctx, b.ID, now, lim, boardQuotas, tickets, capacity, free, stallAfter, stallAge, fSince)
 		if c.Empty() {
 			continue
 		}
@@ -1008,7 +1009,7 @@ func (d *Director) flushCheckins(targetOrder []int64, byTarget map[int64][]pendi
 
 // diskTargets lists each running director that receives a check-in, once,
 // for the disk free-space warning.
-func (d *Director) diskTargets(ctx context.Context, boards []db.Board, quotas map[string]usage.Limit) []int64 {
+func (d *Director) diskTargets(ctx context.Context, boards []db.Board) []int64 {
 	var targets []int64
 	seen := map[int64]bool{}
 	for _, b := range boards {
@@ -1016,7 +1017,7 @@ func (d *Director) diskTargets(ctx context.Context, boards []db.Board, quotas ma
 			return targets
 		}
 		target := d.notifyTarget(ctx, b.ID)
-		if target == 0 || EffectiveLimits(d.Limits(ctx, b.ID), quotas).CheckinInterval() <= 0 {
+		if target == 0 || d.Limits(ctx, b.ID).CheckinInterval() <= 0 {
 			continue
 		}
 		if !seen[target] {

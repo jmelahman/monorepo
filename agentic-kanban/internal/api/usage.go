@@ -61,7 +61,12 @@ func (h *handlers) usage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i, p := range resp.Harnesses {
-		if !limits[p.ID].Until.IsZero() {
+		limit := limits[p.ID]
+		if p.ID == "agy" {
+			resp.Harnesses[i].Plan = p.Plan.AgyDisplayPlan(resp.GeneratedAt)
+			limit = limit.WidgetLimit()
+		}
+		if !limit.Until.IsZero() {
 			resp.Harnesses[i].Limit = new(int)
 		}
 	}
@@ -103,7 +108,8 @@ func (h *handlers) collectUsage(ctx context.Context, now time.Time, quotasOnly b
 	used := map[string]int{}
 	lastActivity := map[string]time.Time{}
 	workers := []UsageWorker{}
-	var claudeScreens, opencodeScreens, codexScreens, agyScreens [][]byte
+	var claudeScreens, opencodeScreens, codexScreens [][]byte
+	var agyScreens []agyScreen
 
 	for _, b := range boards {
 		if !quotasOnly {
@@ -274,8 +280,15 @@ func workerActivityAt(lastOutputAt *time.Time, startedAt *int64, now time.Time) 
 	return now
 }
 
-func (h *handlers) collectAgentScreen(harnessID string, sessionID int64, claudeScreens, opencodeScreens, codexScreens, agyScreens *[][]byte) {
-	if harnessID != "claude" && harnessID != "opencode" && harnessID != "codex" && harnessID != "agy" {
+func (h *handlers) collectAgentScreen(harnessID string, sessionID int64, claudeScreens, opencodeScreens, codexScreens *[][]byte, agyScreens *[]agyScreen) {
+	if harnessID == "agy" {
+		raw, _, _, model, err := h.sessions.AgentScreenModel(sessionID)
+		if err == nil && len(raw) > 0 {
+			*agyScreens = append(*agyScreens, agyScreen{raw: raw, model: model})
+		}
+		return
+	}
+	if harnessID != "claude" && harnessID != "opencode" && harnessID != "codex" {
 		return
 	}
 	raw, err := h.sessions.AgentScreen(sessionID)
@@ -289,15 +302,13 @@ func (h *handlers) collectAgentScreen(harnessID string, sessionID int64, claudeS
 		*opencodeScreens = append(*opencodeScreens, raw)
 	case "codex":
 		*codexScreens = append(*codexScreens, raw)
-	case "agy":
-		*agyScreens = append(*agyScreens, raw)
 	}
 }
 
 // recordFinalScreen saves any limit banner on an ending worker's screen.
 // Sampling reads only running agents, so a banner printed since the last
 // sample would otherwise be lost and dispatch would use a spent harness.
-func (h *handlers) recordFinalScreen(_ int64, harnessID string, raw []byte) {
+func (h *handlers) recordFinalScreen(_ int64, harnessID, model string, raw []byte) {
 	screens := [][]byte{raw}
 	now := h.quotaNow()
 	switch harnessID {
@@ -309,7 +320,7 @@ func (h *handlers) recordFinalScreen(_ int64, harnessID string, raw []byte) {
 		home, _ := os.UserHomeDir()
 		h.opencodeScreenPlan(home, screens, now)
 	case "agy":
-		h.agyScreenPlan(screens, nil, now)
+		h.agyScreenPlan([]agyScreen{{raw: raw, model: model}}, nil, now)
 	default:
 		return
 	}
@@ -527,19 +538,35 @@ func (h *handlers) opencodeScreenPlan(home string, screens [][]byte, now time.Ti
 // account quota (from `agy usage --json`) and any quota-limit banner on a
 // worker screen. The conversation context pair is a compaction gauge, not
 // plan usage, so it is never reported as a percentage.
-func (h *handlers) agyPlan(home string, screens [][]byte, now time.Time) *usage.PlanUsage {
+type agyScreen struct {
+	raw   []byte
+	model string
+}
+
+func (h *handlers) agyPlan(home string, screens []agyScreen, now time.Time) *usage.PlanUsage {
 	var dbPlan *usage.PlanUsage
 	if plan, err := usage.ReadAgyDBs(usage.AgyConversationsDir(home), now, 7); err == nil {
 		dbPlan = plan
 	}
-	return usage.MergePlans(dbPlan, h.agyQuotaPlan(screens, now), now)
+	plan := h.agyQuotaPlan(screens, now)
+	if plan == nil {
+		return dbPlan
+	}
+	if dbPlan != nil {
+		plan.Tokens, plan.WindowDays = dbPlan.Tokens, dbPlan.WindowDays
+		plan.Source = dbPlan.Source
+		if plan.LastSeenAt == nil || dbPlan.LastSeenAt.After(*plan.LastSeenAt) {
+			plan.LastSeenAt = dbPlan.LastSeenAt
+		}
+	}
+	return plan
 }
 
 // agyQuotaPlan combines Antigravity's subscription quota from `agy usage
 // --json` with any quota-limit banner on worker screens and the persisted
 // screen cache. It carries no token totals, so quotasOnly responses include
 // it too. It never waits for `agy usage --json` inline.
-func (h *handlers) agyQuotaPlan(screens [][]byte, now time.Time) *usage.PlanUsage {
+func (h *handlers) agyQuotaPlan(screens []agyScreen, now time.Time) *usage.PlanUsage {
 	var quota *usage.PlanUsage
 	if bin, err := harness.ResolveBinary("agy"); err == nil {
 		quota = h.cachedUsageCmd("agy-usage:"+bin, now, true, func(ctx context.Context, at time.Time) *usage.PlanUsage {
@@ -554,10 +581,13 @@ func (h *handlers) agyQuotaPlan(screens [][]byte, now time.Time) *usage.PlanUsag
 // persisted screen cache, so a limit survives the screen scrolling away, the
 // worker stopping or a restart, and holds until its reset, or until quota
 // shows the usage was reset early.
-func (h *handlers) agyScreenPlan(screens [][]byte, quota *usage.PlanUsage, now time.Time) *usage.PlanUsage {
-	limits := make([]usage.AgyLimit, 0, len(screens))
-	for _, raw := range screens {
-		limits = append(limits, usage.ParseAgyScreen(plainText(raw))...)
+func (h *handlers) agyScreenPlan(screens []agyScreen, quota *usage.PlanUsage, now time.Time) *usage.PlanUsage {
+	limits := map[usage.AgyGroup][]usage.AgyLimit{}
+	for _, screen := range screens {
+		if observed := usage.ParseAgyScreen(plainText(screen.raw)); len(observed) > 0 {
+			group := usage.AgyModelGroup(screen.model)
+			limits[group] = append(limits[group], observed...)
+		}
 	}
 	cachePath := ""
 	if h.config != nil && h.config.DataDir != "" {
@@ -569,13 +599,7 @@ func (h *handlers) agyScreenPlan(screens [][]byte, quota *usage.PlanUsage, now t
 		defer h.usageMu.Unlock()
 		existing = usage.ReadAgyScreenCache(cachePath)
 	}
-	merged, changed := usage.MergeAgyScreenTracked(existing, limits, now)
-	merged, held := usage.HoldAgyLimits(merged, quota, now)
-	changed = changed || held
-	// After the merge, so banners on these screens are cleared with the rest.
-	if usage.ClearAgyScreenLimits(merged, quota, now) {
-		changed = true
-	}
+	merged, changed := usage.UpdateAgyScreenCache(existing, quota, limits, now)
 	if changed && cachePath != "" {
 		_ = usage.WriteAgyScreenCache(cachePath, merged)
 	}

@@ -130,6 +130,7 @@ func (d *Director) resumedBoard(ctx context.Context, b db.Board, quotas map[stri
 		rb.TopQueued = &resumed.Ticket{ID: t.ID, Slug: t.Slug, Title: t.Title}
 	}
 
+	quotas = BoardUsageLimits(&b, quotas)
 	limits := EffectiveLimits(d.Limits(ctx, b.ID), quotas)
 	slots := board.NewWorkerSlots(limits.MaxSessions, limits.HarnessLimits)
 	caps, err := d.cfg.Store.WorkerCaps(ctx)
@@ -185,11 +186,11 @@ func (d *Director) resumedBoard(ctx context.Context, b db.Board, quotas map[stri
 		if !q.Until.IsZero() {
 			until := q.Until.UTC()
 			slot.LimitedUntil = &until
-			slot.UsageStatus = q.Status()
-		} else if !exists && !q.HasWarning() {
+			slot.UsageStatus = q.SlotStatus()
+		} else if !exists && !q.HasWarning() && !q.HasAdvisory() {
 			continue
 		} else {
-			slot.UsageStatus = q.Status()
+			slot.UsageStatus = q.SlotStatus()
 		}
 		if byHarness == nil {
 			byHarness = map[string]board.HarnessSlot{}

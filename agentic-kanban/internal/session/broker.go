@@ -164,6 +164,7 @@ type sessionPTY struct {
 	// kinds). marker is the process's unique $KANBAN_PTY_ID, so hooks and
 	// logs can tell which PTY a process belongs to.
 	harness string
+	model   string // agy launch model; empty when the CLI default or unknown
 	marker  string
 
 	// readyMarker is the harness's ReadyMarker, waited for before typing
@@ -239,7 +240,7 @@ type brokerSet struct {
 	onRunEnd   func(sessionID int64, marker string, code *int)
 	// onFinalScreen gets a worker agent's terminal output as its broker
 	// closes, the last chance to read it.
-	onFinalScreen func(sessionID int64, harnessID string, screen []byte)
+	onFinalScreen func(sessionID int64, harnessID, model string, screen []byte)
 }
 
 func newBrokerSet() *brokerSet {
@@ -250,7 +251,7 @@ func newBrokerSet() *brokerSet {
 // broker's marker.
 const ptyMarkerEnv = "KANBAN_PTY_ID"
 
-func (s *brokerSet) tryRejoinHolder(ptyDir, sbID string, sessionID int64, kind, harnessID string) (proc ptyProc, replay []byte, gotHarness, gotMarker string, cols, rows uint, rejoined bool, err error) {
+func (s *brokerSet) tryRejoinHolder(ptyDir, sbID string, sessionID int64, kind, harnessID string) (proc ptyProc, replay []byte, meta ptyhold.Meta, cols, rows uint, rejoined bool, err error) {
 	sockPath := ptyhold.SocketPath(ptyDir, sessionID, kind)
 	metaPath := ptyhold.MetaPath(ptyDir, sessionID, kind)
 	meta, hasMeta := ptyhold.ReadMeta(metaPath)
@@ -262,24 +263,24 @@ func (s *brokerSet) tryRejoinHolder(ptyDir, sbID string, sessionID int64, kind, 
 		if _, ok := errors.AsType[*ptyhold.ExitedError](dialErr); !ptyhold.IsNotRunningError(dialErr) && !ok {
 			err = fmt.Errorf("live %s pty holder unreachable: %w", kind, dialErr)
 			log.Printf("session %d: refused to replace live %s pty holder: %v", sessionID, kind, err)
-			return nil, nil, "", "", 0, 0, false, err
+			return nil, nil, meta, 0, 0, false, err
 		}
-		return nil, nil, "", "", 0, 0, false, nil
+		return nil, nil, meta, 0, 0, false, nil
 	}
 	if meta.SandboxID != "" && meta.SandboxID != sbID {
 		existing.Close()
 		err = fmt.Errorf("session %d already has a live %s pty holder for sandbox %s (pid %d)", sessionID, kind, meta.SandboxID, existing.Pid())
 		log.Printf("session %d: refused to replace live %s pty holder: %v", sessionID, kind, err)
-		return nil, nil, "", "", 0, 0, false, err
+		return nil, nil, meta, 0, 0, false, err
 	}
 	if meta.Harness != "" && harnessID != "" && meta.Harness != harnessID {
 		existing.Close()
 		err = fmt.Errorf("session %d already has a live %s pty holder running %s (pid %d); stop it before starting %s", sessionID, kind, meta.Harness, existing.Pid(), harnessID)
 		log.Printf("session %d: refused to replace live %s pty holder: %v", sessionID, kind, err)
-		return nil, nil, "", "", 0, 0, false, err
+		return nil, nil, meta, 0, 0, false, err
 	}
 	cols, rows = existing.Size()
-	return existing, existingReplay, meta.Harness, meta.Marker, cols, rows, true, nil
+	return existing, existingReplay, meta, cols, rows, true, nil
 }
 
 // rejoin attaches to an already-running broker or live detached holder for
@@ -299,26 +300,26 @@ func (s *brokerSet) rejoin(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		s.mu.Unlock()
 		return nil, false, nil
 	}
-	proc, replay, gotHarness, gotMarker, cols, rows, rejoined, err := s.tryRejoinHolder(ptyDir, sb.ID, sessionID, kind, harnessID)
+	proc, replay, meta, cols, rows, rejoined, err := s.tryRejoinHolder(ptyDir, sb.ID, sessionID, kind, harnessID)
 	if err != nil || !rejoined {
 		s.mu.Unlock()
 		return nil, false, err
 	}
-	if gotHarness != "" {
-		harnessID = gotHarness
+	if meta.Harness != "" {
+		harnessID = meta.Harness
 	}
-	if gotMarker == "" {
-		gotMarker = kind + "-" + rand.Text()
+	if meta.Marker == "" {
+		meta.Marker = kind + "-" + rand.Text()
 	}
 	if cols == 0 || rows == 0 {
 		cols, rows = 120, 40
 	}
-	b := s.registerBrokerLocked(key, proc, harnessID, gotMarker, replay, cols, rows, true, false)
+	b := s.registerBrokerLocked(key, proc, harnessID, meta.Marker, meta.Model, replay, cols, rows, true, false)
 	onPermission := s.onPermission
 	onActivity := s.onActivity
 	onTurns := s.turnNotifierLocked(sessionID)
 	s.mu.Unlock()
-	log.Printf("session %d: rejoined %s pty (pid %d, holder pid %d, marker %s)", sessionID, kind, procPID(proc), procHolderPID(proc), gotMarker)
+	log.Printf("session %d: rejoined %s pty (pid %d, holder pid %d, marker %s)", sessionID, kind, procPID(proc), procHolderPID(proc), meta.Marker)
 	go b.readLoop()
 	if onPermission != nil && watchesPermission(key.kind, harnessID) {
 		go b.watchPermission(onPermission, permissionPoll, PromptBlockedGrace)
@@ -337,7 +338,7 @@ func (s *brokerSet) turnNotifierLocked(sessionID int64) TurnNotifier {
 	return nil
 }
 
-func (s *brokerSet) registerBrokerLocked(key brokerKey, proc ptyProc, harnessID, marker string, replay []byte, cols, rows uint, rejoined, waitModelReady bool) *sessionPTY {
+func (s *brokerSet) registerBrokerLocked(key brokerKey, proc ptyProc, harnessID, marker, model string, replay []byte, cols, rows uint, rejoined, waitModelReady bool) *sessionPTY {
 	buf := newRingBuffer(replayBufferSize)
 	if len(replay) > 0 {
 		buf.Write(replay)
@@ -352,6 +353,7 @@ func (s *brokerSet) registerBrokerLocked(key brokerKey, proc ptyProc, harnessID,
 		proc:           proc,
 		set:            s,
 		harness:        harnessID,
+		model:          model,
 		marker:         marker,
 		readyMarker:    readyMarker,
 		waitModelReady: waitModelReady,
@@ -386,6 +388,10 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 	ptyDir := s.ptyDir
 	holderCmd := s.holderCmd
 	marker := kind + "-" + rand.Text()
+	model := ""
+	if kind == "agent" && harnessID == "agy" {
+		model = harness.AgyCommandModel(cmd)
+	}
 	var (
 		proc     ptyProc
 		replay   []byte
@@ -402,19 +408,20 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		codexSince  time.Time
 	)
 	if ptyDir != "" && sessionID > 0 {
-		var gotHarness, gotMarker string
+		var meta ptyhold.Meta
 		var cols, rows uint
-		proc, replay, gotHarness, gotMarker, cols, rows, rejoined, err = s.tryRejoinHolder(ptyDir, sb.ID, sessionID, kind, harnessID)
+		proc, replay, meta, cols, rows, rejoined, err = s.tryRejoinHolder(ptyDir, sb.ID, sessionID, kind, harnessID)
 		if err != nil {
 			s.mu.Unlock()
 			return nil, false, err
 		}
 		if rejoined {
-			if gotHarness != "" {
-				harnessID = gotHarness
+			model = meta.Model
+			if meta.Harness != "" {
+				harnessID = meta.Harness
 			}
-			if gotMarker != "" {
-				marker = gotMarker
+			if meta.Marker != "" {
+				marker = meta.Marker
 			}
 			if cols > 0 && rows > 0 {
 				initCols, initRows = cols, rows
@@ -451,6 +458,7 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 					Kind:      kind,
 					SandboxID: sb.ID,
 					Harness:   harnessID,
+					Model:     model,
 					Marker:    marker,
 				},
 			})
@@ -463,7 +471,7 @@ func (s *brokerSet) attach(sb *sandbox.Sandbox, sessionID int64, kind, harnessID
 		}
 	}
 	waitModelReady := !rejoined && waitOpencodeModelReady(kind, harnessID, sb)
-	b := s.registerBrokerLocked(key, proc, harnessID, marker, replay, initCols, initRows, rejoined, waitModelReady)
+	b := s.registerBrokerLocked(key, proc, harnessID, marker, model, replay, initCols, initRows, rejoined, waitModelReady)
 	onPermission := s.onPermission
 	s.mu.Unlock()
 	if rejoined {
@@ -513,7 +521,7 @@ func (b *sessionPTY) startCodexWatcher(kind, harnessID string, onActivity Activi
 // attachExisting registers an already-running PTY (recovered from a detached
 // holder after a server restart) into the broker set and starts pumping its
 // output.
-func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marker string, replay []byte, cols, rows uint, spec sandbox.Spec, workDir string) *sessionPTY {
+func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marker, model string, replay []byte, cols, rows uint, spec sandbox.Spec, workDir string) *sessionPTY {
 	s.mu.Lock()
 	if b, ok := s.perSess[key]; ok {
 		s.mu.Unlock()
@@ -535,6 +543,7 @@ func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marke
 		proc:      proc,
 		set:       s,
 		harness:   harnessID,
+		model:     model,
 		marker:    marker,
 		started:   time.Now(),
 		ready:     true, // it was running before the server restarted
@@ -901,7 +910,7 @@ func (b *sessionPTY) shutdown() {
 	// Before the broker leaves the set, so whoever sees the agent gone also
 	// sees what its screen said.
 	if len(final) > 0 {
-		b.set.onFinalScreen(b.key.sessionID, b.harness, final)
+		b.set.onFinalScreen(b.key.sessionID, b.harness, b.model, final)
 	}
 
 	for ws := range clients {

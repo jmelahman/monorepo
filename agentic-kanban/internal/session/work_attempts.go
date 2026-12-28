@@ -23,7 +23,7 @@ const attemptWriteTimeout = 5 * time.Second
 
 // SetLimitReader registers fn to tell whether a harness is at its usage limit.
 // It is called while a run is being closed, so it must answer from memory.
-func (m *Manager) SetLimitReader(fn func(harnessID string) bool) { m.atLimit = fn }
+func (m *Manager) SetLimitReader(fn func(harnessID, model string) bool) { m.atLimit = fn }
 
 // attemptStarted opens the attempt of a new agent process.
 func (m *Manager) attemptStarted(sessionID int64, harnessID, marker string) {
@@ -83,7 +83,7 @@ func (m *Manager) closeAttempt(sessionID int64, marker, ending string, at time.T
 	if ending == db.AttemptStopped && sess != nil && m.workHandedIn(ctx, sess.TicketID) {
 		ending = db.AttemptFinished
 	}
-	if ending != db.AttemptFinished && m.atLimit != nil && m.atLimit(a.Harness) {
+	if ending != db.AttemptFinished && m.atLimit != nil && m.atLimit(a.Harness, a.RequestedModel) {
 		ending = db.AttemptLimit
 	}
 	if _, err := m.store.CloseAttempt(ctx, marker, ending, at); err != nil {

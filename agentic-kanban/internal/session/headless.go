@@ -99,6 +99,14 @@ func (m *Manager) AgentHarness(id int64) (string, bool) {
 	return b.harness, true
 }
 
+// AgentModel returns the launch model of a running Antigravity agent.
+func (m *Manager) AgentModel(id int64) (string, bool) {
+	if b := m.brokers.get(id, "agent"); b != nil && b.harness == "agy" {
+		return b.model, true
+	}
+	return "", false
+}
+
 // WorkersElsewhere returns the harness of every running worker agent except
 // those of the given sessions, for counting against the global worker caps.
 // Directors and staff agents have negative ids and aren't workers.
@@ -252,9 +260,16 @@ func (m *Manager) AgentScreen(id int64) ([]byte, error) {
 // PTY's current size, so callers can replay the stream through a terminal
 // emulator of the right dimensions. Raw output comes first.
 func (m *Manager) AgentScreenSize(id int64) ([]byte, uint, uint, error) {
+	raw, cols, rows, _, err := m.AgentScreenModel(id)
+	return raw, cols, rows, err
+}
+
+// AgentScreenModel captures a screen and the model of the same process,
+// even if a concurrent model switch replaces that process.
+func (m *Manager) AgentScreenModel(id int64) ([]byte, uint, uint, string, error) {
 	b := m.brokers.get(id, "agent")
 	if b == nil {
-		return nil, 0, 0, ErrAgentNotRunning
+		return nil, 0, 0, "", ErrAgentNotRunning
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -262,7 +277,7 @@ func (m *Manager) AgentScreenSize(id int64) ([]byte, uint, uint, error) {
 	if cols == 0 || rows == 0 {
 		cols, rows = 120, 40
 	}
-	return b.buf.Snapshot(), cols, rows, nil
+	return b.buf.Snapshot(), cols, rows, b.model, nil
 }
 
 // StopAgent ends the session's agent, if one is running.

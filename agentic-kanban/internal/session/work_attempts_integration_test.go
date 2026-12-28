@@ -179,7 +179,7 @@ func TestAttemptEndings(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			e := newAttemptEnv(t)
 			m := e.manager()
-			m.SetLimitReader(func(id string) bool { return c.limit && id == "agy" })
+			m.SetLimitReader(func(id, _ string) bool { return c.limit && id == "agy" })
 			b := e.start(m, "agy")
 			e.want("")
 			c.end(t, m, b, e)

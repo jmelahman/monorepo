@@ -153,8 +153,8 @@ func (h *handlers) setWorkerLimits(w http.ResponseWriter, r *http.Request) {
 	h.writeWorkerLimits(r.Context(), w)
 }
 
-// agentStartCheck answers 204 when the global caps have room for the session's
-// agent and otherwise the 429 its terminal socket would get: a browser can't
+// agentStartCheck answers 204 when the session can start its agent,
+// otherwise the 429 its terminal socket would get: a browser can't
 // read why a socket was refused. The socket still decides.
 func (h *handlers) agentStartCheck(w http.ResponseWriter, r *http.Request) {
 	sess, err := h.store.GetSession(r.Context(), pathID(r))
@@ -162,12 +162,22 @@ func (h *handlers) agentStartCheck(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, err, http.StatusNotFound)
 		return
 	}
-	repoPath := ""
+	repoPath, projectPath := "", ""
 	if b, err := h.boardForSession(r.Context(), sess); err == nil && b != nil {
-		repoPath = b.RepoPath
+		repoPath, projectPath = b.RepoPath, boardProjectPath(b)
 	}
 	if !h.sessions.AgentRunning(sess.ID) {
 		want := harness.ForSession(sess.Harness, repoPath).ID
+		if want == "agy" {
+			model := strings.TrimSpace(sess.Model)
+			if model == "" {
+				model = harness.ModelForFrom(repoPath, projectPath, want)
+			}
+			if code, err := h.checkAgyQuota(r.Context(), model); err != nil {
+				h.httpError(w, err, code)
+				return
+			}
+		}
 		if err := h.checkWorkerCaps(r.Context(), []db.Session{*sess}, want); err != nil {
 			h.httpError(w, err, workerCapsStatus(err))
 			return

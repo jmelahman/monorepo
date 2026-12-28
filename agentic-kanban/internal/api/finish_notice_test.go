@@ -939,7 +939,7 @@ func TestAgyUsageLimitDoesNotSwallowRealFinish(t *testing.T) {
 			t.Fatalf("ticket column = %q, want Review", col)
 		}
 		// Must not arm a global limit from quoted prose.
-		if f.h.atUsageLimit("agy") {
+		if f.h.atUsageLimit("agy", "") {
 			t.Fatal("quoted banner armed global agy usage limit")
 		}
 	})
