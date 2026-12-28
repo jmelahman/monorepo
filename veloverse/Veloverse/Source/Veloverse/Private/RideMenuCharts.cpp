@@ -2210,10 +2210,25 @@ bool URideMenu::CustomChartKey(const FKeyEvent& Event)
 	return true;
 }
 
+int32 URideMenu::FindLocalChartForTour(const char* Name) const
+{
+	if (CustomCharts)
+		for (const auto& [Id, File] : CustomCharts->Shown.Files)
+			if (!File->BuiltIn && File->Name == Name) return Id;
+	return INDEX_NONE;
+}
+
 bool URideMenu::PlaceChartForTour(int32 Id)
 {
 	if (ChartsTop < 0 || StatsScrollMax <= 0.f) return false;
-	ScrollStatsForTour(ChartsTop + (Id/2)*Ch::ChartCardPitch);
+	int32 Slot = Id;
+	if (CustomCharts && CustomCharts->Shown.Ready)
+	{
+		const auto& Order = CustomCharts->Shown.Order;
+		if (const auto At = std::find(Order.begin(), Order.end(), Id); At != Order.end())
+			Slot = static_cast<int32>(At - Order.begin());
+	}
+	ScrollStatsForTour(ChartsTop + (Slot/2)*Ch::ChartCardPitch);
 	return true;
 }
 
@@ -2248,13 +2263,8 @@ bool URideMenu::DriveChartEditorForTour(FStringView Step)
 		Press(Key);
 		return true;
 	};
-	const auto FindName=[&S](std::string_view Name)
-	{
-		for (const auto& [Id, File] : S.Shown.Files) if (File->Name==Name) return Id;
-		return -1;
-	};
-	const int Fixture=FindName("weekly_fixture.chart.json");
-	const int Generated=FindName("training_load_by_ride.chart.json");
+	const int Fixture=FindLocalChartForTour("weekly_fixture.chart.json");
+	const int Generated=FindLocalChartForTour("training_load_by_ride.chart.json");
 	if (Step==TEXT("normal")) return S.Page==EChartPage::Stats && S.Shown.Cards.contains(0);
 	if (Step==TEXT("arrange")) return Do(TEXT("graph_arrange"));
 	if (Step==TEXT("edit-graphs")) return S.Page==EChartPage::Arrange && S.Current.Arrange && !S.Shown.Cards.empty();
@@ -2284,7 +2294,7 @@ bool URideMenu::DriveChartEditorForTour(FStringView Step)
 	if (Step==TEXT("zones")) return Do(PickerKey(2));
 	if (Step==TEXT("bad"))
 	{
-		const int Id=FindName("bad_example.chart.json");
+		const int Id=FindLocalChartForTour("bad_example.chart.json");
 		return Id>=0 && Do(PickerKey(Id));
 	}
 	if (Step==TEXT("broken-file")) return S.Page==EChartPage::Broken && S.Broken && S.Broken->Error.Line>0;

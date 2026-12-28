@@ -1237,7 +1237,13 @@ void ARidePlayerController::ChartTour()
 	if (Shot >= Count) { Quit(); return; }
 	const int32 Phase = (TourStep-1)%3;
 	const bool Tooltip = !Fixture && Shot == 8;
-	const int32 Id = Batch == TEXT("broken") ? 17 : Tooltip ? 1 : Shot == 7 ? 16 : 2*Shot;
+	const int32 Id = Batch == TEXT("broken") ? Menu->FindLocalChartForTour("broken.chart.json") :
+	                 Tooltip ? 1 : Shot == 7 ? 16 : 2*Shot;
+	if (Id == INDEX_NONE)
+	{
+		Menu->PlaceChartForTour(0); // Make the first cards visible to start discovery.
+		return;
+	}
 	if (Phase == 0)
 	{
 		if (!Menu->PlaceChartForTour(Id)) return;

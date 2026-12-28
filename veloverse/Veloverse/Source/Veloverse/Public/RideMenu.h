@@ -88,6 +88,7 @@ class VELOVERSE_API URideMenu : public UUserWidget
 public:
 	const FString& Focused() const { return Focus; } // for the tour's log
 	void Show(ERideMenuPage Page);
+	int32 FindLocalChartForTour(const char* Name) const;
 	bool PlaceChartForTour(int32 Id);
 	bool ChartReadyForTour(int32 Id) const;
 	void ScrollStatsForTour(float Offset);
