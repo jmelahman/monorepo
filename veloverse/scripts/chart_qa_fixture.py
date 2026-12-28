@@ -21,20 +21,27 @@ def prepare(home, mode):
     files = sorted(rides.glob("*.json"))
     if not files:
         raise SystemExit("Demo profile has no template rides")
+    profile_path = root / "profile.json"
+    profile = json.loads(profile_path.read_bytes())
     if mode == "single":
         for file in files[:-1]:
             file.unlink()
         files = files[-1:]
+        profile["xp"] = json.loads(files[0].read_bytes())["xp"]
+        write(root / "segments.json", {})
     elif mode == "empty":
         for file in files:
             file.unlink()
+        profile["xp"] = 0
+        write(profile_path, profile)
+        write(root / "segments.json", {})
         return
 
     enrollment = "fedcba98765432100123456789abcdef"
-    profile_path = root / "profile.json"
-    profile = json.loads(profile_path.read_bytes())
     profile.update(
-        active_plan="ftp_builder", active_plan_enrollment=enrollment, active_plan_mask=63
+        active_plan="ftp_builder",
+        active_plan_enrollment=enrollment,
+        active_plan_mask=1 if mode == "single" else 63,
     )
     write(profile_path, profile)
     for i, path in enumerate(files):
@@ -70,7 +77,7 @@ def prepare(home, mode):
             ride["plan_session"] = {
                 "plan": "ftp_builder",
                 "enrollment": enrollment,
-                "session": i - len(files) + 7,
+                "session": 1 if mode == "single" else i - len(files) + 7,
             }
         if sum(bpm[:halfway]) > 0 and sum(bpm[halfway:]) > 0 and sum(watts[:halfway]) > 0:
             first = sum(watts[:halfway]) / sum(bpm[:halfway])
