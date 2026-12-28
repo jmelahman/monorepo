@@ -274,6 +274,31 @@ Clamp diagnostics to 120 display bytes at a character boundary, strip controls,
 and never show a save path, raw JSON or stack trace. Numeric faults yield null,
 not a file failure. If all actual data are missing, guides alone don't count.
 
+## Engine-free QA
+
+`tests/run.sh` checks the built-in charts on hand-worked data. To measure
+parse through validated mark inputs on a separate demo HOME, run from
+`veloverse/` (set `D` to a scratch directory):
+
+```sh
+nix develop -c python3 scripts/make_demo_rides.py "$D/demo" --date 2026-12-28
+nix develop -c python3 scripts/chart_bench_index.py "$D/demo" "$D/index"
+g++ -std=c++20 -O3 -IVeloverse/Source/Veloverse/Public tests/custom_charts_bench.cpp -o "$D/bench"
+for chart in Veloverse/Content/Charts/*.chart.json; do
+    "$D/bench" "$chart" "$D/index/demo.index" "$D/demo/.config/Veloverse/Rides"
+done
+"$D/bench" Veloverse/Content/Charts/durability.chart.json "$D/index/endurance.index" "$D/index"
+```
+
+The output is chart, ride count, milliseconds, peak RSS (KiB), evaluator
+high-water bytes, used credits and whether the chart has data. The index uses
+1,000 dated instances of the demo ride templates; plan and interval metadata
+are explicit QA fixtures. The 20 h/week index supplies eight five-hour rides
+over 14 days. Each invocation is a fresh process, not a dropped disk cache.
+The 80 million credit cap leaves about 2× headroom over the durability
+workload at 990,000 samples. Benchmarks include loading the fixture index and
+reading projected sample columns, not building the game index, layout or paint.
+
 ## Drawing contract (renderer)
 
 Build an engine-free layout from measured text sizes and normalized coordinates;
