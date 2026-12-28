@@ -350,9 +350,10 @@ void URideMenu::PaintStart(FPaintContext& C) const
 				             P.Font("Medium", 14.f), Pw - 44.f),
 				       P.Font("Medium", 14.f), Muted);
 				const std::string TargetName = Next.Workout;
+				const FString PlanId = UTF8_TO_TCHAR(Pl->Id.c_str());
 				C.Button(TEXT("start_plan_wk"), Px + 22.f, Py + 96.f, Pw - 44.f, 38.f, TEXT("Start next workout"),
 				         EButton::Outline,
-				         [M, TargetName]
+				         [M, TargetName, PlanId, NextIdx]
 				         {
 					         ARidePawn* R = M->Rider();
 					         if (!R)
@@ -367,7 +368,7 @@ void URideMenu::PaintStart(FPaintContext& C) const
 							         R->WorkoutMode = ARidePawn::EWorkoutTrainerMode::Erg;
 							         R->bErg = true;
 							         R->Profile.bErg = true;
-							         R->StartWorkout(W);
+							         R->StartPlanWorkout(W, PlanId, NextIdx);
 							         R->WorkoutBias = 0.f;
 							         M->StartRide();
 							         return;
@@ -3871,9 +3872,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 				         {
 					         if (ARidePawn* R = M->Rider())
 					         {
-						         R->Profile.ActivePlanId = PlId;
-						         R->Profile.ActivePlanDone = 0;
-						         R->Profile.ActivePlanMask = 0;
+						         R->Profile.EnrollInPlan(PlId);
 						         R->Profile.Save();
 					         }
 				         },
@@ -3885,7 +3884,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 				{
 					const std::string NextWk = Pl.Sessions[NextIdx].Workout;
 					C.Button(TEXT("plan_ride_next"), Dx, BtnY, 260.f, 48.f, TEXT("Ride next workout"), EButton::Primary,
-					         [M, NextWk]
+					         [M, NextWk, PlId, NextIdx]
 					         {
 						         ARidePawn* R = M->Rider();
 						         if (!R)
@@ -3907,7 +3906,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 									         R->Profile.bErg = true;
 									         R->Profile.Save();
 								         }
-								         R->StartWorkout(W);
+								         R->StartPlanWorkout(W, PlId, NextIdx);
 								         R->WorkoutBias = 0.f;
 								         M->StartRide();
 								         return;
@@ -3931,9 +3930,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 				         {
 					         if (ARidePawn* R = M->Rider())
 					         {
-						         R->Profile.ActivePlanId.Reset();
-						         R->Profile.ActivePlanDone = 0;
-						         R->Profile.ActivePlanMask = 0;
+						         R->Profile.LeavePlan();
 						         R->Profile.Save();
 					         }
 				         },
@@ -3992,7 +3989,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 				const std::string SesWk = Ses.Workout;
 				C.Ring(RowKey, Sx + (bEnrolled ? 34.f : 0.f), Sy, ColW - (bEnrolled ? 34.f : 0.f), RowH - 6.f, 8.f);
 				C.Hit(RowKey, Sx + (bEnrolled ? 34.f : 0.f), Sy, ColW - (bEnrolled ? 34.f : 0.f), RowH - 6.f).OnClick =
-				    [M, SesWk, PlId, bEnrolled]
+				    [M, SesWk, PlId, bEnrolled, S]
 				{
 					ARidePawn* R = M->Rider();
 					if (!R)
@@ -4001,9 +3998,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 					}
 					if (!bEnrolled)
 					{
-						R->Profile.ActivePlanId = PlId;
-						R->Profile.ActivePlanDone = 0;
-						R->Profile.ActivePlanMask = 0;
+						R->Profile.EnrollInPlan(PlId);
 						R->Profile.Save();
 					}
 					if (M->Workouts.IsEmpty())
@@ -4021,7 +4016,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 								R->Profile.bErg = true;
 								R->Profile.Save();
 							}
-							R->StartWorkout(W);
+							R->StartPlanWorkout(W, PlId, S);
 							R->WorkoutBias = 0.f;
 							M->StartRide();
 							return;

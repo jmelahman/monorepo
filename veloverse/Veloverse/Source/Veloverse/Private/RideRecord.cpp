@@ -13,6 +13,7 @@
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Guid.h"
 #include "Misc/Paths.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
@@ -39,6 +40,101 @@ bool WriteJson(const FString& File, const TSharedRef<FJsonObject>& Object)
 	FString Text;
 	FJsonSerializer::Serialize(Object, TJsonWriterFactory<>::Create(&Text));
 	return FFileHelper::SaveStringToFile(Text, *File, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+}
+
+// Only the new metadata uses this strict, optional view. The existing ride loader
+// still reads its named summary and sample columns, independent of extra root keys.
+struct FTrainingJson
+{
+	const FJsonObject& Object;
+
+	std::optional<std::string> String(const char* Key) const
+	{
+		const auto Value = Object.TryGetField(UTF8_TO_TCHAR(Key));
+		if (!Value || Value->Type != EJson::String) return std::nullopt;
+		const FString Text = Value->AsString();
+		const FTCHARToUTF8 Utf8(*Text, Text.Len());
+		return std::string(Utf8.Get(), Utf8.Length());
+	}
+
+	std::optional<double> Number(const char* Key) const
+	{
+		const auto Value = Object.TryGetField(UTF8_TO_TCHAR(Key));
+		if (!Value || Value->Type != EJson::Number) return std::nullopt;
+		return Value->AsNumber();
+	}
+
+	bool IsNull(const char* Key) const
+	{
+		const auto Value = Object.TryGetField(UTF8_TO_TCHAR(Key));
+		return Value && Value->Type == EJson::Null;
+	}
+
+	std::optional<FTrainingJson> Child(const char* Key) const
+	{
+		const TSharedPtr<FJsonObject>* ChildObject = nullptr;
+		if (!Object.TryGetObjectField(UTF8_TO_TCHAR(Key), ChildObject) || !ChildObject->IsValid()) return std::nullopt;
+		return FTrainingJson{**ChildObject};
+	}
+
+	template <typename Visit>
+	void EachObject(const char* Key, Visit&& Visitor) const
+	{
+		const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
+		if (!Object.TryGetArrayField(UTF8_TO_TCHAR(Key), Values)) return;
+		for (const auto& Value : *Values)
+		{
+			const TSharedPtr<FJsonObject>* ChildObject = nullptr;
+			if (Value && Value->TryGetObject(ChildObject) && ChildObject->IsValid())
+			{
+				Visitor(FTrainingJson{**ChildObject});
+			}
+		}
+	}
+};
+
+void WriteRideTraining(FJsonObject& Root, const Veloverse::FRideTraining& Training)
+{
+	if (Training.PlanRide)
+	{
+		const auto& Link = *Training.PlanRide;
+		const auto O = MakeShared<FJsonObject>();
+		O->SetStringField(TEXT("plan"), UTF8_TO_TCHAR(Link.Plan.c_str()));
+		O->SetStringField(TEXT("enrollment"), UTF8_TO_TCHAR(Link.Enrollment.c_str()));
+		O->SetNumberField(TEXT("session"), Link.Session);
+		Root.SetObjectField(TEXT("plan_session"), O);
+	}
+	if (!Training.Workouts.empty())
+	{
+		TArray<TSharedPtr<FJsonValue>> Runs;
+		for (const auto& Run : Training.Workouts)
+		{
+			const auto O = MakeShared<FJsonObject>();
+			O->SetStringField(TEXT("name"), UTF8_TO_TCHAR(Run.Name.c_str()));
+			O->SetStringField(TEXT("revision"), UTF8_TO_TCHAR(Run.Revision.c_str()));
+			TArray<TSharedPtr<FJsonValue>> Intervals;
+			for (const auto& Interval : Run.Intervals)
+			{
+				const auto Row = MakeShared<FJsonObject>();
+				Row->SetNumberField(TEXT("step"), Interval.Step);
+				Row->SetStringField(TEXT("label"), UTF8_TO_TCHAR(Interval.Label.c_str()));
+				Row->SetNumberField(TEXT("seconds"), Interval.Seconds);
+				Row->SetNumberField(TEXT("actual_w"), Interval.ActualWatts);
+				if (Interval.PlannedWatts)
+				{
+					Row->SetNumberField(TEXT("planned_w"), *Interval.PlannedWatts);
+				}
+				else
+				{
+					Row->SetField(TEXT("planned_w"), MakeShared<FJsonValueNull>());
+				}
+				Intervals.Add(MakeShared<FJsonValueObject>(Row));
+			}
+			O->SetArrayField(TEXT("intervals"), Intervals);
+			Runs.Add(MakeShared<FJsonValueObject>(O));
+		}
+		Root.SetArrayField(TEXT("workouts"), Runs);
+	}
 }
 
 TSharedRef<FJsonObject> DeviceJson(const Veloverse::FProfileDevice& Device)
@@ -296,6 +392,11 @@ FRideProfile FRideProfile::Load()
 		}
 		O->TryGetBoolField(TEXT("pr_ghost"), Profile.bPrGhost);
 		O->TryGetStringField(TEXT("active_plan"), Profile.ActivePlanId);
+		const auto Enrollment = FTrainingJson{*O}.String("active_plan_enrollment");
+		if (!Profile.ActivePlanId.IsEmpty() && Enrollment && Veloverse::IsPlanEnrollmentId(*Enrollment))
+		{
+			Profile.ActivePlanEnrollment = UTF8_TO_TCHAR(Enrollment->c_str());
+		}
 		if (O->TryGetNumberField(TEXT("active_plan_done"), Value))
 		{
 			Profile.ActivePlanDone = FMath::Clamp(static_cast<int32>(Value), 0, 52);
@@ -378,6 +479,22 @@ FRideProfile FRideProfile::Load()
 	return Profile;
 }
 
+void FRideProfile::EnrollInPlan(const FString& PlanId)
+{
+	ActivePlanId = PlanId;
+	ActivePlanEnrollment = FGuid::NewGuid().ToString(EGuidFormats::Digits).ToLower();
+	ActivePlanDone = 0;
+	ActivePlanMask = 0;
+}
+
+void FRideProfile::LeavePlan()
+{
+	ActivePlanId.Reset();
+	ActivePlanEnrollment.Reset();
+	ActivePlanDone = 0;
+	ActivePlanMask = 0;
+}
+
 void FRideProfile::Save() const
 {
 	IFileManager::Get().MakeDirectory(*Folder(), true);
@@ -414,6 +531,10 @@ void FRideProfile::Save() const
 	O->SetNumberField(TEXT("race_wkg"), RaceWkg);
 	O->SetBoolField(TEXT("pr_ghost"), bPrGhost);
 	O->SetStringField(TEXT("active_plan"), ActivePlanId);
+	if (!ActivePlanEnrollment.IsEmpty())
+	{
+		O->SetStringField(TEXT("active_plan_enrollment"), ActivePlanEnrollment);
+	}
 	O->SetNumberField(TEXT("active_plan_done"), ActivePlanDone);
 	O->SetNumberField(TEXT("active_plan_mask"), static_cast<double>(ActivePlanMask));
 	O->SetStringField(TEXT("body"), Body);
@@ -498,7 +619,8 @@ void FRideRecorder::Tick(float Dt, double Metres, double InWatts, double InCaden
 
 FString FRideRecorder::Save(const FString& Route, float StartMetres, const FRideProfile& Profile,
                            const TArray<FRideClimb>& Climbs, int32 Xp, const FString& MapId, double OriginLat,
-                           double OriginLon, const FString& FirstRoute, const FString& WorkoutName) const
+                           double OriginLon, const FString& FirstRoute, const FString& WorkoutName,
+                           const Veloverse::FRideTraining& Training) const
 {
 	if (Recorded.empty() || Recorded.back().Seconds < MinSeconds)
 	{
@@ -514,6 +636,7 @@ FString FRideRecorder::Save(const FString& Route, float StartMetres, const FRide
 	// What Strava names the ride after: the route it began on, or the workout it did.
 	O->SetStringField(TEXT("first_route"), FirstRoute);
 	O->SetStringField(TEXT("workout"), WorkoutName);
+	WriteRideTraining(*O, Training);
 	O->SetNumberField(TEXT("start_m"), StartMetres);
 	O->SetNumberField(TEXT("ftp_w"), Profile.Ftp);
 	O->SetNumberField(TEXT("weight_kg"), Profile.WeightKg);
@@ -646,6 +769,7 @@ TArray<FRideEntry> FRideRecorder::History()
 				}
 			}
 		}
+		Entry.Training = Veloverse::ReadRideTraining(FTrainingJson{*O});
 		Out.Add(MoveTemp(Entry));
 	}
 	return Out;

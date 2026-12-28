@@ -904,9 +904,12 @@ public:
 			FWorkoutBlockStat& B = Stats[Index];
 			B.Seconds += Dt;
 			B.ActualSum += ActualWatts * Dt;
-			if (Tgt && *Tgt > 1.0)
+			if (Tgt)
 			{
 				B.TargetSum += (*Tgt) * Dt;
+			}
+			if (Tgt && *Tgt > 1.0)
+			{
 				if (std::abs(ActualWatts / (*Tgt) - 1.0) <= 0.04)
 				{
 					B.OnTargetSeconds += Dt;
@@ -924,6 +927,26 @@ public:
 			Trace10s.push_back(BucketWatts / BucketSeconds);
 			BucketWatts = 0.0;
 			BucketSeconds = 0.0;
+		}
+	}
+
+	// A frame can cross a step boundary. Attribute only each step's share of riding
+	// time to it, and don't attribute time after the workout's end to its last step.
+	void RideSample(double Dt, double ActualWatts, double Ftp, double Bias)
+	{
+		while (Step() && Dt > 0.0 && std::isfinite(Dt))
+		{
+			const double Span = std::min(Dt, StepLeft());
+			if (Span > 0.0)
+			{
+				RecordSample(Span, ActualWatts, Ftp, Bias);
+				Dt -= Span;
+				Tick(Span);
+			}
+			else
+			{
+				Skip();
+			}
 		}
 	}
 

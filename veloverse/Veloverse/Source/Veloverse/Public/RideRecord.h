@@ -12,6 +12,7 @@
 #include "RideGoal.h"
 #include "RideReview.h"
 #include "RideStats.h"
+#include "RideTraining.h"
 #include "RiderKit.h"
 #include "RiderSetup.h"
 
@@ -81,6 +82,9 @@ struct FRideProfile
 	float RaceWkg = 0.f;         // the field's W/kg; 0 follows the rider's own FTP and weight
 	bool bPrGhost = true;        // 3D HoloReplay ghost of your personal best on timed climbs
 	FString ActivePlanId;        // active multi-week TrainingPlan id (empty = none)
+	FString ActivePlanEnrollment; // unique to this enrollment, not to the plan definition
+	void EnrollInPlan(const FString& PlanId);
+	void LeavePlan();
 	int32 ActivePlanDone = 0;    // legacy count (synced with ActivePlanMask for backward compatibility)
 	uint64 ActivePlanMask = 0;   // bitmask of completed sessions (supports out-of-order completion)
 	bool IsPlanSessionDone(int32 Idx) const { return Idx >= 0 && Idx < 64 && ((ActivePlanMask & (uint64{1} << Idx)) != 0); }
@@ -163,6 +167,7 @@ struct FRideEntry
 	Veloverse::FSummary Summary;
 	Veloverse::FCurve Curve = {}; // over RideReview.h's CurveDurations; rides before it fill what Best has
 	TArray<FRideClimb> Climbs;
+	Veloverse::FRideTraining Training;
 };
 
 // Samples a ride once a second of riding and writes it out when it ends.
@@ -185,7 +190,8 @@ public:
 	FString Save(const FString& Route, float StartMetres, const FRideProfile& Profile,
 	             const TArray<FRideClimb>& Climbs = {}, int32 Xp = 0, const FString& MapId = FString(),
 	             double OriginLat = Veloverse::Geo::OriginLat, double OriginLon = Veloverse::Geo::OriginLon,
-	             const FString& FirstRoute = FString(), const FString& WorkoutName = FString()) const;
+	             const FString& FirstRoute = FString(), const FString& WorkoutName = FString(),
+	             const Veloverse::FRideTraining& Training = {}) const;
 	static constexpr double MinSeconds = 30.0;
 
 	// The saved rides, newest first.

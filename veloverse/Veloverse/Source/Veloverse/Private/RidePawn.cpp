@@ -1,5 +1,6 @@
 #include "RidePawn.h"
 #include "PowerPanel.h"
+#include "Misc/Guid.h"
 #include "Misc/App.h"
 #include "TrainingPlan.h"
 #include "UObject/Package.h"
@@ -1401,7 +1402,7 @@ FString ARidePawn::EndRide()
 		const FString FirstRoute = bChangedRoute ? RideFirstRoute : Route;
 		const FString WorkoutName = Workout.Active() ? FString(UTF8_TO_TCHAR(Workout.Workout().Name.c_str())) : FString();
 		SavedRide = Recorder.Save(Route, StartMetres, Used, Climbs, Earned.Total(), CurrentMapId(), Map.OriginLat,
-		                          Map.OriginLon, FirstRoute, WorkoutName);
+		                          Map.OriginLon, FirstRoute, WorkoutName, RideTraining.Snapshot(Workout));
 		Segments.Save(FDateTime::Now().ToIso8601());
 		if (!SavedRide.IsEmpty())
 		{
@@ -1933,6 +1934,8 @@ TOptional<double> ARidePawn::WorkoutTarget() const
 
 void ARidePawn::StartWorkout(const Veloverse::FWorkout& Chosen)
 {
+	RideTraining.ArchiveWorkout(Workout, bStarted);
+	RideTraining.SelectPlanSession(std::nullopt, bStarted);
 	Workout = Veloverse::FWorkoutPlayer(Chosen);
 	WorkoutBias = 0.f;
 	bWorkoutDoneShown = false;
@@ -1941,8 +1944,35 @@ void ARidePawn::StartWorkout(const Veloverse::FWorkout& Chosen)
 	       static_cast<int32>(Chosen.Steps.size()), Chosen.Seconds() / 60.0);
 }
 
+void ARidePawn::StartPlanWorkout(const Veloverse::FWorkout& Chosen, const FString& PlanId, int32 SessionIndex)
+{
+	StartWorkout(Chosen);
+	if (Profile.ActivePlanId != PlanId)
+	{
+		return;
+	}
+	const auto Plans = Veloverse::BuiltInPlans();
+	if (const auto* Plan = Veloverse::FindPlan(Plans, TCHAR_TO_UTF8(*PlanId)))
+	{
+		// Give a legacy enrollment its identity on its first explicit plan ride,
+		// leaving the old completion mask alone. No historical ride is linked.
+		const bool bNeedsId = Profile.ActivePlanEnrollment.IsEmpty();
+		const FString Id = bNeedsId ? FGuid::NewGuid().ToString(EGuidFormats::Digits).ToLower()
+		                            : Profile.ActivePlanEnrollment;
+		auto Link = Veloverse::MakePlanRide(*Plan, TCHAR_TO_UTF8(*Id), SessionIndex, Chosen.Name);
+		if (Link && bNeedsId)
+		{
+			Profile.ActivePlanEnrollment = Id;
+			Profile.Save();
+		}
+		RideTraining.SelectPlanSession(std::move(Link), bStarted);
+	}
+}
+
 void ARidePawn::EndWorkout()
 {
+	RideTraining.ArchiveWorkout(Workout, bStarted);
+	RideTraining.SelectPlanSession(std::nullopt, bStarted);
 	Workout = Veloverse::FWorkoutPlayer();
 	WorkoutBias = 0.f;
 	bWorkoutDoneShown = false;
@@ -1965,6 +1995,32 @@ void ARidePawn::FinishRampTestEarly()
 	{
 		Audio->PlayCue(ERideMusicCue::WorkoutDone);
 	}
+	CompletePlanWorkout();
+	ReleaseTrainer();
+	if (ARidePlayerController* Pc = Cast<ARidePlayerController>(GetController()))
+	{
+		Pc->ShowWorkoutDone();
+	}
+}
+
+void ARidePawn::CompletePlanWorkout()
+{
+	if (const auto& WorkoutPlanSession = RideTraining.CurrentPlanSession())
+	{
+		// Complete precisely the launched session, not another occurrence of the
+		// same workout, and never credit a different enrollment after a restart.
+		const int32 Index = WorkoutPlanSession->Session - 1;
+		if (WorkoutPlanSession->MatchesEnrollment(TCHAR_TO_UTF8(*Profile.ActivePlanId),
+		                                          TCHAR_TO_UTF8(*Profile.ActivePlanEnrollment)) &&
+		    !Profile.IsPlanSessionDone(Index))
+		{
+			Profile.SetPlanSessionDone(Index, true);
+			Profile.Save();
+		}
+		return;
+	}
+	// Preserve the existing checklist behavior for standalone workouts. It is
+	// not launch provenance, so it does not add a link to the saved ride.
 	if (!Profile.ActivePlanId.IsEmpty())
 	{
 		const std::vector<Veloverse::FTrainingPlan> Plans = Veloverse::BuiltInPlans();
@@ -1981,11 +2037,6 @@ void ARidePawn::FinishRampTestEarly()
 				}
 			}
 		}
-	}
-	ReleaseTrainer();
-	if (ARidePlayerController* Pc = Cast<ARidePlayerController>(GetController()))
-	{
-		Pc->ShowWorkoutDone();
 	}
 }
 
@@ -3170,11 +3221,7 @@ void ARidePawn::Ride(float Dt)
 	if (Workout.Active())
 	{
 		const bool bWasDone = Workout.Done();
-		if (!bWasDone)
-		{
-			Workout.RecordSample(Dt, Reading.Watts, Ftp, WorkoutBias);
-		}
-		Workout.Tick(Dt);
+		Workout.RideSample(Dt, Reading.Watts, Ftp, WorkoutBias);
 		const TOptional<double> Target =
 		    (bErg && WorkoutMode == EWorkoutTrainerMode::Erg) ? WorkoutTarget() : TOptional<double>();
 		if (Target != Trainer->TargetPower())
@@ -3188,24 +3235,7 @@ void ARidePawn::Ride(float Dt)
 			{
 				Audio->PlayCue(ERideMusicCue::WorkoutDone);
 			}
-			if (!Profile.ActivePlanId.IsEmpty())
-			{
-				const std::vector<Veloverse::FTrainingPlan> Plans = Veloverse::BuiltInPlans();
-				if (const Veloverse::FTrainingPlan* Pl =
-				        Veloverse::FindPlan(Plans, TCHAR_TO_UTF8(*Profile.ActivePlanId)))
-				{
-					// Out-of-order completion: check off the first undone session matching this workout.
-					for (int32 Idx = 0; Idx < static_cast<int32>(Pl->Sessions.size()); ++Idx)
-					{
-						if (!Profile.IsPlanSessionDone(Idx) && Pl->Sessions[Idx].Workout == Workout.Workout().Name)
-						{
-							Profile.SetPlanSessionDone(Idx, true);
-							Profile.Save();
-							break;
-						}
-					}
-				}
-			}
+			CompletePlanWorkout();
 			ReleaseTrainer();
 			if (ARidePlayerController* Pc = Cast<ARidePlayerController>(GetController()))
 			{

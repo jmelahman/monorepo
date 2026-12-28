@@ -441,6 +441,7 @@ public:
 	EWorkoutTrainerMode WorkoutMode = EWorkoutTrainerMode::Erg;
 	bool bWorkoutDoneShown = false;
 	void StartWorkout(const Veloverse::FWorkout& Chosen);
+	void StartPlanWorkout(const Veloverse::FWorkout& Chosen, const FString& PlanId, int32 SessionIndex);
 	void EndWorkout();
 	void FinishRampTestEarly();
 	TOptional<double> WorkoutTarget() const;
@@ -459,6 +460,9 @@ public:
 	static bool Automated();
 
 private:
+	Veloverse::FRideTrainingCapture RideTraining;
+	void CompletePlanWorkout();
+
 	TOptional<Veloverse::FRoadNetwork> Net;
 	uint64 NextCustomLocalId = 1;
 	void LoadCustomRoutes();
