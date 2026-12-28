@@ -47,6 +47,19 @@ inline bool ChartName(std::string_view Name)
 	const auto Stem = Name.substr(0, Name.size() - ChartSuffix.size());
 	return Detail::IsId(Stem) && !ReservedStem(Stem);
 }
+// Chart basenames and their collision keys are ASCII. Never ask filesystem to
+// transcode an unrelated directory entry (invalid UTF-16 can throw on Windows).
+template <typename Char>
+std::optional<std::string> AsciiBasename(std::basic_string_view<Char> Native)
+{
+	std::string Name;
+	for (const Char C : Native)
+	{
+		if (static_cast<unsigned>(C) >= 128) return {};
+		Name += static_cast<char>(C);
+	}
+	return Name;
+}
 inline std::string MakeStem(std::string_view Title)
 {
 	std::string Stem;
@@ -159,6 +172,13 @@ public:
 	{
 		const auto It = std::find(Ordered.begin(), Ordered.end(), Id);
 		return It != Ordered.end() && Hidden.insert(*It).second;
+	}
+	bool UndoHide(std::string_view Id)
+	{
+		const auto At = Hidden.find(Id);
+		if (At == Hidden.end()) return false;
+		Hidden.erase(At);
+		return true;
 	}
 
 	bool Restore(std::string_view Id)
@@ -280,8 +300,9 @@ public:
 		std::error_code Ec;
 		for (fs::directory_iterator It(Path, Ec); !Ec && It != fs::directory_iterator(); It.increment(Ec))
 		{
-			const auto Name = It->path().filename().u8string();
-			Names.emplace_back(Name.begin(), Name.end());
+			const auto Part = It->path().filename();
+			if (auto Name = AsciiBasename(std::basic_string_view<fs::path::value_type>(Part.native())))
+				Names.push_back(std::move(*Name));
 		}
 		return Ec ? EFile::Io : EFile::Ok;
 	}
@@ -449,6 +470,19 @@ class FStore
 
 public:
 	FStore(IFiles& Ops, fs::path Folder) : Files(Ops), Charts(std::move(Folder)) {}
+
+	EFile Discover(std::vector<std::string>& Out)
+	{
+		const auto Dir = Files.Directory(Charts, false);
+		if (Dir != EFile::Ok) return Dir;
+		std::vector<std::string> Names;
+		if (const auto Listed = Files.List(Charts, Names); Listed != EFile::Ok) return Listed;
+		std::sort(Names.begin(), Names.end());
+		std::set<std::string> Seen;
+		for (auto& Name : Names)
+			if (ChartName(Name) && Seen.insert(Lower(Name)).second) Out.push_back(std::move(Name));
+		return EFile::Ok;
+	}
 
 	FRead ReadChart(std::string_view Name)
 	{

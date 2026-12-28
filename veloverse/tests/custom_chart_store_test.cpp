@@ -105,6 +105,10 @@ static void Order()
 	assert(L.Order() == (std::vector{Shipped[0], Shipped[1], Shipped[2], Local[1], Local[0]}));
 	assert(!L.Swap(Shipped[0], -1, Available) && !L.Swap(Shipped[0], 0, Available));
 	assert(L.Hide(Shipped[1]) && !L.Hide(Shipped[1]));
+	const auto OriginalOrder = L.Order();
+	assert(L.UndoHide(Shipped[1]) && !L.UndoHide(Shipped[1]));
+	assert(L.Order() == OriginalOrder && L.Present(Available).size() == 5);
+	assert(L.Hide(Shipped[1]));
 	assert(L.Swap(Shipped[2], -1, Available));
 	assert(L.Present(Available) == (std::vector{Shipped[2], Shipped[0], Local[1], Local[0]}));
 	assert(L.Present(Available, true) == std::vector{Shipped[1]});
@@ -286,8 +290,27 @@ static void Native()
 #endif
 }
 
+static void Discovery()
+{
+	assert(AsciiBasename(std::wstring_view(L"chart.chart.json")) == "chart.chart.json");
+	constexpr wchar_t Surrogate[] = {static_cast<wchar_t>(0xd800), L'x'};
+	constexpr char Invalid[] = {static_cast<char>(0xff), 'x'};
+	assert(!AsciiBasename(std::wstring_view(Surrogate, 2)));
+	assert(!AsciiBasename(std::string_view(Invalid, 2)));
+	FMemoryFiles Files;
+	FStore Store(Files, Charts);
+	std::vector<std::string> Names;
+	Files.Folders.clear();
+	assert(Store.Discover(Names) == EFile::Missing);
+	assert(Files.Directory(Charts, true) == EFile::Ok);
+	for (const auto* N : {"b.chart.json", "C.chart.json", "c.chart.json", "notes.txt", "con.chart.json", "layout.json"})
+		Files.Content[Charts/N] = "fixture";
+	assert(Store.Discover(Names) == EFile::Ok && Names == (std::vector<std::string>{"C.chart.json", "b.chart.json"}));
+}
+
 int main()
 {
+	Discovery();
 	Order();
 	Recover();
 	FileTransactions();

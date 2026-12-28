@@ -947,7 +947,8 @@ FReply URideMenu::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Ev
 		Invalidate(EInvalidateWidgetReason::Paint);
 		return FReply::Handled();
 	}
-	if (CustomChartKey(Key)) return FReply::Handled();
+	if (CustomChartKey(Event)) return FReply::Handled();
+	if (ChartNameTyping()) return FReply::Unhandled();
 	if (Key == EKeys::Escape || Key == EKeys::P || Key == EKeys::Gamepad_Special_Right ||
 	    Key == EKeys::Gamepad_FaceButton_Right || Key == EKeys::BackSpace)
 	{
@@ -1023,6 +1024,7 @@ FReply URideMenu::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Ev
 
 FReply URideMenu::NativeOnKeyChar(const FGeometry& Geometry, const FCharacterEvent& Event)
 {
+	if (CustomChartChar(Event.GetCharacter())) return FReply::Handled();
 	FString* Text = Typing();
 	if (!Text)
 	{
@@ -1100,6 +1102,7 @@ FReply URideMenu::NativeOnMouseMove(const FGeometry& Geometry, const FPointerEve
 
 FReply URideMenu::NativeOnMouseWheel(const FGeometry& Geometry, const FPointerEvent& Event)
 {
+	if (CustomChartWheel(Event.GetWheelDelta())) return FReply::Handled();
 	if (bConfirmDelete)
 	{
 		return FReply::Handled();

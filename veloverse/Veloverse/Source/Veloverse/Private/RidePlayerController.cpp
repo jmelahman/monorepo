@@ -1165,6 +1165,54 @@ void ARidePlayerController::ChartTour()
 		++TourStep;
 		return;
 	}
+	if (Batch.StartsWith(TEXT("builder_")))
+	{
+		if (TourStep == 0)
+		{
+			Menu->Show(ERideMenuPage::Stats);
+			Menu->SetStatsAdvanced(true);
+			++TourStep;
+			return;
+		}
+		static constexpr const TCHAR* Review[] = {
+		    TEXT("place"),TEXT("@normal"),TEXT("arrange"),TEXT("@edit-graphs"),TEXT("hidden"),TEXT("@hidden-graphs"),
+		    TEXT("back"),TEXT("add"),TEXT("@start-from"),TEXT("new"),TEXT("use"),TEXT("metric"),TEXT("training"),
+		    TEXT("group"),TEXT("each-ride"),TEXT("filter"),TEXT("workouts"),TEXT("metric"),TEXT("@builder-list"),
+		    TEXT("list-back"),TEXT("@builder"),TEXT("cancel"),TEXT("discard"),TEXT("zones"),TEXT("use"),
+		    TEXT("@partly-editable"),TEXT("cancel"),TEXT("bad"),TEXT("use"),TEXT("@broken-file"),
+		    TEXT("file-back"),TEXT("cancel"),TEXT("delete-fixture"),TEXT("@delete-confirmation")
+		};
+		static constexpr const TCHAR* Create[] = {
+		    TEXT("place"),TEXT("normal"),TEXT("arrange"),TEXT("add"),TEXT("new"),TEXT("use"),
+		    TEXT("metric"),TEXT("training"),TEXT("group"),TEXT("each-ride"),TEXT("save"),TEXT("move-created"),TEXT("persisted-order")
+		};
+		static constexpr const TCHAR* Resume[] = {
+		    TEXT("place"),TEXT("normal"),TEXT("arrange"),TEXT("persisted-order"),TEXT("hide-created"),TEXT("check-hidden"),
+		    TEXT("hidden"),TEXT("delete-created"),TEXT("delete-confirmation"),TEXT("delete"),TEXT("check-deleted")
+		};
+		const bool Making=Batch==TEXT("builder_create"), Resuming=Batch==TEXT("builder_resume");
+		const int Limit=Making ? UE_ARRAY_COUNT(Create) : Resuming ? UE_ARRAY_COUNT(Resume) : UE_ARRAY_COUNT(Review);
+		if (TourStep>Limit)
+		{
+			UE_LOG(LogTemp, Display, TEXT("RIDE graph tour %s passed"), *Batch);
+			Quit();
+			return;
+		}
+		FStringView Step((Making ? Create : Resuming ? Resume : Review)[TourStep-1]);
+		const bool Shot=Step[0]==TEXT('@');
+		if (Shot) Step.RightChopInline(1);
+		if (!Menu->DriveChartEditorForTour(Step)) return;
+		UE_LOG(LogTemp, Display, TEXT("RIDE graph tour step %s"), *FString(Step));
+		if (Shot)
+		{
+			const FString File=TourDir/(FString(Step)+TEXT(".png"));
+			FScreenshotRequest::RequestScreenshot(File,true,false);
+			UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
+		}
+		++TourStep;
+		return;
+	}
+
 	if (TourStep == 0)
 	{
 		Menu->Show(ERideMenuPage::Stats);

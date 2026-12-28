@@ -2257,6 +2257,7 @@ void URideMenu::PaintStats(FPaintContext& C) const
 	URideMenu* M = &C.Menu;
 	const ARidePawn* Pawn = C.Pawn;
 	Shade(P, C.W, 0.66f);
+	if (bStatsAdvanced && PaintChartEditor(C)) return;
 	PaintHeader(C, TEXT("Stats"));
 	const float Margin = FMath::Clamp(C.W * 0.033f, 32.f, 64.f);
 	const float RightEdge = C.W - Margin;

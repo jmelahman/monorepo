@@ -92,6 +92,7 @@ public:
 	bool ChartReadyForTour(int32 Id) const;
 	void ScrollStatsForTour(float Offset);
 	void FocusChartForTour(int32 Id);
+	bool DriveChartEditorForTour(FStringView Step);
 	void SetTab(ERideSettingsTab Tab);
 	void SetKitTab(ERideKitTab Now); // scrolls the Kit page to that section
 	void ScrollKit(float By); // down the options, in frame units
@@ -502,7 +503,17 @@ private:
 	void TickCustomCharts(float DeltaTime);
 	int32 ChartBenchFrames = 0;
 	double ChartBenchSeconds = 0, ChartBenchPeak = 0;
-	bool CustomChartKey(const FKey& Key);
+	bool CustomChartKey(const FKeyEvent& Event);
+	bool CustomChartChar(TCHAR Character);
+	bool ChartNameTyping() const;
+	bool CustomChartWheel(float Wheel);
+	FCustomChartMenu& ChartMenu();
+	void ChartFocus(const FString& Key);
+	void OpenChartArrange();
+	void BackChartEditor();
+	void FinishChartAction();
+	bool PaintChartEditor(FPaintContext& C) const;
+	float* ChartEditorScroll() const;
 	void PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEdge, float TotalW, float ScrollTop,
 	                        float ScrollBottom, float ScrollH, float ScrollY) const;
 	void PaintPause(FPaintContext& C) const;
