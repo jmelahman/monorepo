@@ -4,7 +4,11 @@ One UTF-8 JSON object per `.chart.json`. Workshop ships data, not code. The
 engine-free `StrictJson.h` reader shares the Workshop route reader’s lexer.
 The existing Stats graphs stay. The 19 built-in files are in
 [`Veloverse/Content/Charts`](../Veloverse/Content/Charts); the engine-free
-suite checks that they match the examples below.
+suite checks that they match the examples below. Stats schedules each card only
+when it enters the scroll viewport. For local authoring, put files in
+`Charts` beside `Rides` under the rider profile folder. Use a filename such as
+`season_load.chart.json`: one identifier, then `.chart.json`. These files are
+local; this does not publish them to the Workshop.
 
 ## File fields
 
@@ -166,9 +170,10 @@ index plus the active plan/enrollment and a projected sample callback. The
 host supplies those snapshots from saved rides and profile; the worker
 preflights all source sizes before reading samples. Interval results and
 plan links belong in the same summary index. Current History parses the whole JSON including sample arrays.
-Build a small local summary index on save/import/delete; for older files do
-one bounded worker pass that skips sample tokens, without materializing them.
-Cold I/O still reads those files. Only `samples` reads each
+Reconcile the local summary index when charts are visible, including saves,
+imports, replacements and deletions. A missing or corrupt index is rebuilt on
+the worker. The first pass reads each file and skips sample tokens without
+materializing them. Ride files are read-only to this code. Only `samples` reads each
 selected ride's per-second payload, decoding only projected columns. Scatter
 and within-ride drift need one ride;
 durability needs each ride in its range, and W′ balance needs the selected

@@ -2570,7 +2570,6 @@ void URideMenu::PaintStats(FPaintContext& C) const
 		ClmY = IslY + BotH + Gap;
 		ContentBottomUnscrolled = (ClmY + ScrollY) + BotH + 16.f;
 	}
-	StatsScrollMax = FMath::Max(0.f, ContentBottomUnscrolled - ScrollBottom);
 
 	// Fitness, fatigue and form: the three numbers, then the 90 days.
 	C.Panel(FitX, FitY, FitW, BotH);
@@ -2707,6 +2706,8 @@ void URideMenu::PaintStats(FPaintContext& C) const
 		       P.Font("Medium", 17.f), Muted, EAlign::Centre);
 	}
 
+	ContentBottomUnscrolled = PaintCustomCharts(C, Margin, TotalW, ContentBottomUnscrolled, ScrollY, ScrollTop, ScrollBottom);
+	StatsScrollMax = FMath::Max(0.f, ContentBottomUnscrolled - ScrollBottom);
 	P.Out.PopClip();
 
 	// Thin scrollbar indicator on the right edge when content overflows vertically.
@@ -5003,7 +5004,8 @@ void URideMenu::PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEd
 		P.Text(Tx + 12.f, Mid(Ty + 15.f, 13.f), HoverTip, Tf, Ink);
 	}
 
-	const float ContentBottomUnscrolled = (R2RightY + ScrollY) + Row2H + 12.f;
+	const float ContentBottomUnscrolled = PaintCustomCharts(
+	    C, Margin, TotalW, (R2RightY + ScrollY) + Row2H + 12.f, ScrollY, ScrollTop, ScrollBottom);
 	StatsScrollMax = FMath::Max(0.f, ContentBottomUnscrolled - ScrollBottom);
 	P.Out.PopClip();
 

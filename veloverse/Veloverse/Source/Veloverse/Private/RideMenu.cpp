@@ -80,6 +80,7 @@ ARidePawn* URideMenu::Rider() const
 void URideMenu::NativeTick(const FGeometry& Geometry, float DeltaTime)
 {
 	Super::NativeTick(Geometry, DeltaTime);
+	TickCustomCharts(DeltaTime);
 	Freeze(DeltaTime);
 	MakeKitTiles();
 	if (Dragging != TEXT("kitview"))
@@ -946,6 +947,7 @@ FReply URideMenu::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Ev
 		Invalidate(EInvalidateWidgetReason::Paint);
 		return FReply::Handled();
 	}
+	if (CustomChartKey(Key)) return FReply::Handled();
 	if (Key == EKeys::Escape || Key == EKeys::P || Key == EKeys::Gamepad_Special_Right ||
 	    Key == EKeys::Gamepad_FaceButton_Right || Key == EKeys::BackSpace)
 	{

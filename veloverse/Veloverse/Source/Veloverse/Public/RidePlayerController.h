@@ -57,6 +57,7 @@ protected:
 private:
 	UPROPERTY(Transient) TObjectPtr<URideMenu> Menu;
 	FString TourDir;
+	FString ChartTourBatch;
 	int32 TourStep = 0;
 	int32 TourKeys = -1; // the next of -RideTourKit's arrow keys; -1 before its page opens
 	float TourRide = 40.f;
@@ -66,6 +67,7 @@ private:
 	bool bRestarting = false; // OnPossess from Restart: the menus only, not the first launch's setup
 	bool TourChangeRoute();
 	void Tour();
+	void ChartTour();
 	void KitTour();
 	void GoalTour();
 	void DeleteTour();

@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# QA only: render Stats cards inside an isolated demo home. Run via the Unreal queue.
+set -eu
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=ue_env.sh
+. "$here/ue_env.sh"
+ue_require_vv "$0" "$@"
+batch=${1:-full}
+case $batch in
+full | small | single | empty | broken | bench_on | bench_off) ;;
+*)
+	echo "unknown Stats capture batch: $batch" >&2
+	exit 2
+	;;
+esac
+out=$(python3 "$here/scratch.py" path "charts/$batch")
+mkdir -p -- "$out"
+ue_ddc
+ue_library
+demo=$(mktemp -d)
+cleanup() {
+	rm -rf -- "$demo"
+	ue_home_release
+}
+trap cleanup EXIT
+python3 "$here/make_demo_rides.py" "$demo"
+mode=demo
+case $batch in
+single | empty) mode=$batch ;;
+bench_*) mode=thousand ;;
+esac
+python3 "$here/chart_qa_fixture.py" "$demo" "$mode"
+conf=$demo/.config/Veloverse
+ue_private_home "$here" --profile "$conf/profile.json" --rides-dir "$conf/Rides"
+cp "$conf/segments.json" "$ue_home/.config/Veloverse/"
+if [ "$batch" = broken ]; then
+	mkdir -p "$ue_home/.config/Veloverse/Charts"
+	printf '{"version":1,"title":"Broken example","data":[}\n' >"$ue_home/.config/Veloverse/Charts/broken.chart.json"
+fi
+x=1920 y=1080
+if [ "$batch" = small ]; then x=1280 y=720; fi
+rm -f -- "$out"/*.png
+map=$(oc_map_level "${OC_MAP:-}")
+timeout "${OC_TIMEOUT:-360}" env HOME="$ue_home" XDG_CONFIG_HOME="$ue_home/.config" \
+	SDL_AUDIODRIVER=dummy SDL_AUDIO_DRIVER=dummy \
+	"$UE_ROOT/Engine/Binaries/Linux/UnrealEditor" "$UE_DIR/Veloverse/Veloverse.uproject" "$map" \
+	-game -RenderOffscreen -Unattended -NoLoadingScreen -windowed -ForceRes "-resx=$x" "-resy=$y" \
+	-nosplash -log -stdout -FullStdOutLogOutput -RideTrainer=sim \
+	"-RideTour=$out" "-RideTourCharts=$batch" -RideTourSettle=25 >"$out/editor.log" 2>&1 </dev/null
+grep -aE 'RIDE shot|RIDE Stats bench|Stats chart:' "$out/editor.log"
+case $batch in
+full) need=20 ;;
+small) need=8 ;;
+bench_*) need=0 ;;
+*) need=1 ;;
+esac
+if [ "$need" -gt 0 ]; then
+	shopt -s nullglob
+	frames=("$out"/*.png)
+	[ "${#frames[@]}" = "$need" ]
+fi

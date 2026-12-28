@@ -78,6 +78,8 @@ namespace VeloversePanel
 struct FPlace;
 }
 
+struct FCustomChartMenu;
+
 UCLASS()
 class VELOVERSE_API URideMenu : public UUserWidget
 {
@@ -86,6 +88,10 @@ class VELOVERSE_API URideMenu : public UUserWidget
 public:
 	const FString& Focused() const { return Focus; } // for the tour's log
 	void Show(ERideMenuPage Page);
+	bool PlaceChartForTour(int32 Id);
+	bool ChartReadyForTour(int32 Id) const;
+	void ScrollStatsForTour(float Offset);
+	void FocusChartForTour(int32 Id);
 	void SetTab(ERideSettingsTab Tab);
 	void SetKitTab(ERideKitTab Now); // scrolls the Kit page to that section
 	void ScrollKit(float By); // down the options, in frame units
@@ -489,6 +495,14 @@ private:
 	void PaintSensors(FPaintContext& C) const;
 	void PaintSettings(FPaintContext& C) const;
 	void PaintStats(FPaintContext& C) const;
+	mutable TSharedPtr<FCustomChartMenu> CustomCharts;
+	double ChartsOpened = 0;
+	mutable float ChartsTop = -1;
+	float PaintCustomCharts(FPaintContext& C, float X, float W, float Start, float Scroll, float Top, float Bottom) const;
+	void TickCustomCharts(float DeltaTime);
+	int32 ChartBenchFrames = 0;
+	double ChartBenchSeconds = 0, ChartBenchPeak = 0;
+	bool CustomChartKey(const FKey& Key);
 	void PaintStatsAdvanced(FPaintContext& C, float Margin, float RightEdge, float TotalW, float ScrollTop,
 	                        float ScrollBottom, float ScrollH, float ScrollY) const;
 	void PaintPause(FPaintContext& C) const;

@@ -385,6 +385,12 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 			P.Plot.X += (P.Plot.W - Side) / 2; P.Plot.Y += (P.Plot.H - Side) / 2;
 			P.Plot.W = P.Plot.H = Side;
 		}
+		if (!P.Polar)
+		{
+			for (auto& T : P.X) T.At = P.Plot.X + T.At * P.Plot.W;
+			for (auto& T : P.Y)
+				T.At = P.Plot.Y + (Y.Axis.Unit == "weekday" ? T.At : 1 - T.At) * P.Plot.H;
+		}
 		Out.Panels.push_back(std::move(P));
 	}
 	const auto Fraction = [](double N, double Low, double High)
@@ -398,7 +404,10 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 		const auto& L = V.Layers[D.Layer];
 		const FRect P = Out.Panels[PanelStart + D.Facet].Plot;
 		const auto PX = [&](double A) { return P.X + ClampPosition(X.Position(A))*P.W; };
-		const auto PY = [&](double A) { return P.Y + (1-ClampPosition(Y.Position(A)))*P.H; };
+		const auto PY = [&](double A) {
+			const float At = ClampPosition(Y.Position(A));
+			return P.Y + (Y.Axis.Unit == "weekday" ? At : 1-At)*P.H;
+		};
 		FGeometry G{};
 		G.Mark = L.Mark; G.Panel = PanelStart + D.Facet; G.View = Vi; G.Layer = D.Layer;
 		G.Group = D.Group; G.Legend = D.Legend; G.Row = D.Row;

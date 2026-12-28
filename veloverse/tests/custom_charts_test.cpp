@@ -147,6 +147,13 @@ static void Examples()
 					       std::is_sorted(Ticks.rbegin(),Ticks.rend(), [](const auto& A,const auto& B){ return A.At < B.At; });
 				};
 				assert(Sorted(Panel.X) && Sorted(Panel.Y));
+				if (!Panel.Polar)
+				{
+					for (const auto& Tick : Panel.X)
+						assert(Tick.At >= Panel.Plot.X-.01f && Tick.At <= Panel.Plot.X+Panel.Plot.W+.01f);
+					for (const auto& Tick : Panel.Y)
+						assert(Tick.At >= Panel.Plot.Y-.01f && Tick.At <= Panel.Plot.Y+Panel.Plot.H+.01f);
+				}
 			}
 		}
 		assert(Layout(Chart,R,{0,0,180,90}).Small);
@@ -515,6 +522,51 @@ static void Authoring()
 	Near(R.Get(0, "seconds", 0), 1);
 }
 
+static void LayoutContract()
+{
+	const auto Chart = Compile(R"({
+	    "version":1,"title":"Peaks",
+	    "data":[{"id":"t","from":"samples"}],
+	    "views":[{"x":["linear","s","Second"],"y":["linear","W","Power"],"layers":[
+	        {"data":"t","mark":"line","x":"second","y":"watts","label":"Power"}
+	    ]}]
+	})");
+	auto C = Context();
+	constexpr int Count = 15000;
+	FRideSummary Ride;
+	Ride.Id = std::string(C.SelectedRide);
+	Ride.SampleRows = Count;
+	FRideSources Source;
+	Source.Rides = {&Ride, 1};
+	Source.Samples = [](const auto&, std::span<const ESample> Fields, const FSampleRow& Emit,
+	                    const std::function<bool()>&)
+	{
+		assert(Fields.size() == 1 && Fields[0] == ESample::Watts);
+		for (int I = 0; I < Count; ++I)
+		{
+			const double N = I == 412 ? 380 : I == 854 ? 10 : I == 1000 ? Null : 120;
+			if (!Emit({&N,1})) return EError::Cancelled;
+		}
+		return EError::Ok;
+	};
+	const auto Result = Evaluate(Chart,C,Source);
+	assert(Result.HasData);
+	const auto Plot = Layout(Chart,Result,{0,0,500,300});
+	assert(Plot.Shapes.size() == 2); // null produces a real gap
+	assert(Plot.Hits.size() < 4 * 500);
+	bool Peak = false, Dip = false;
+	for (const auto& Shape : Plot.Shapes)
+		for (const auto& Vertex : Shape.Path)
+		{
+			Peak |= Vertex.Row == 412;
+			Dip |= Vertex.Row == 854;
+		}
+	assert(Peak && Dip); // per-pixel thinning keeps extrema in addition to edges
+	assert(Plot.Navigate(0,1,0,0) != 0);
+	assert(Plot.Hit({-1,-1}) == -1);
+	assert(Layout(Chart,Result,{0,0,500,300},false,[] { return true; }).Shapes.empty());
+}
+
 int main()
 {
 	Examples();
@@ -524,5 +576,6 @@ int main()
 	Projection();
 	SampleLimits();
 	Authoring();
+	LayoutContract();
 	std::cout << "custom charts: 19 worked examples and hostile inputs passed\n";
 }

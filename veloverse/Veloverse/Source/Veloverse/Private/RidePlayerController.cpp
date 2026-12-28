@@ -130,7 +130,9 @@ void ARidePlayerController::OnPossess(APawn* InPawn)
 	{
 		FParse::Value(FCommandLine::Get(), TEXT("RideTourRide="), TourRide);
 		FParse::Value(FCommandLine::Get(), TEXT("RideTourRoute="), TourRoute);
-		GetWorldTimerManager().SetTimer(TourTimer, this, &ARidePlayerController::Tour, 2.f, true);
+		const bool bCharts = FParse::Value(FCommandLine::Get(), TEXT("RideTourCharts="), ChartTourBatch);
+		const float Interval = bCharts && !ChartTourBatch.StartsWith(TEXT("bench")) ? .8f : 2.f;
+		GetWorldTimerManager().SetTimer(TourTimer, this, &ARidePlayerController::Tour, Interval, true);
 	}
 }
 
@@ -1135,8 +1137,77 @@ void ARidePlayerController::DeleteWorkoutTour()
 	++TourStep;
 }
 
+// Reuses the normal Stats card paint, input and scrolling; no bespoke screenshots.
+void ARidePlayerController::ChartTour()
+{
+	if (!Menu) { Quit(); return; }
+	float Settle = 0.f;
+	const TCHAR* Args = FCommandLine::Get();
+	FParse::Value(Args,TEXT("RideTourSettle="),Settle);
+	if (GetWorld()->GetRealTimeSeconds() < Settle) return;
+	const FString& Batch = ChartTourBatch;
+	if (Batch.StartsWith(TEXT("bench")))
+	{
+		const bool Enabled = Batch == TEXT("bench_on");
+		if (TourStep == 0)
+		{
+			IConsoleManager::Get().FindConsoleVariable(TEXT("ride.StatsCharts"))->Set(Enabled ? 1 : 0);
+			Menu->Show(ERideMenuPage::Stats);
+			Menu->ScrollStatsForTour(0);
+			UE_LOG(LogTemp, Display, TEXT("RIDE Stats bench %s stationary"), *Batch);
+		}
+		else if (TourStep == 7)
+		{
+			UE_LOG(LogTemp, Display, TEXT("RIDE Stats bench %s scroll"), *Batch);
+		}
+		else if (TourStep >= 21) { Quit(); return; }
+		++TourStep;
+		return;
+	}
+	if (TourStep == 0)
+	{
+		Menu->Show(ERideMenuPage::Stats);
+		++TourStep;
+		return;
+	}
+	const bool Fixture = Batch == TEXT("empty") || Batch == TEXT("single") || Batch == TEXT("broken");
+	const int32 Count = Fixture ? 1 : Batch == TEXT("small") ? 8 : 20;
+	const int32 Shot = (TourStep-1)/3;
+	if (Shot >= Count) { Quit(); return; }
+	const int32 Phase = (TourStep-1)%3;
+	const bool Tooltip = Shot == 19;
+	const int32 Id = Batch == TEXT("broken") ? 19 : Tooltip ? 3 : Shot;
+	if (Phase == 0)
+	{
+		if (!Menu->PlaceChartForTour(Id)) return;
+	}
+	else if (Phase == 1)
+	{
+		if (!Menu->ChartReadyForTour(Id)) return;
+		if (Tooltip)
+		{
+			Menu->FocusChartForTour(Id);
+			FSlateApplication::Get().ProcessKeyDownEvent(FKeyEvent(EKeys::Enter,FModifierKeysState(),0,false,0,0));
+			FSlateApplication::Get().ProcessKeyUpEvent(FKeyEvent(EKeys::Enter,FModifierKeysState(),0,false,0,0));
+		}
+	}
+	else
+	{
+		const FString Stem = Fixture ? Batch : Tooltip ? TEXT("keyboard-tooltip") : FString::Printf(TEXT("chart-%02d"),Id + 1);
+		const FString File = TourDir/(Stem + TEXT(".png"));
+		FScreenshotRequest::RequestScreenshot(File,true,false);
+		UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"),*File);
+	}
+	++TourStep;
+}
+
 void ARidePlayerController::Tour()
 {
+	if (!ChartTourBatch.IsEmpty())
+	{
+		ChartTour();
+		return;
+	}
 	if (FParse::Param(FCommandLine::Get(), TEXT("RideTourDeleteWorkout")))
 	{
 		DeleteWorkoutTour();
