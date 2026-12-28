@@ -11,6 +11,11 @@ name = 'Build Cop: monorepo'
 repo_path = '/home/jamison/code/monorepo'
 window_days = 3
 
+[decision]
+backend = 'kev'
+endpoint = 'http://127.0.0.1:8085/v1/systemone'
+sre_threshold = 0.0
+
 [dev_toolbar]
 enabled = true
 
