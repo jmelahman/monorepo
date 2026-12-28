@@ -24,10 +24,12 @@ struct FCoastRideStats
 	double AvgInFrame = 0.0;
 	double AvgLow = 0.0;
 	int MaxLowSeen = 0;
+	double MaxStepRatio = 0.0; // max visible single-frame 3D step / ((Airspeed + UrgentClimbRateMps) * Dt)
 };
 
 FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffsetM, bool bMidRideEntry,
-                                  bool bIntermittentHeadlands = false)
+                                  bool bIntermittentHeadlands = false, bool bSuddenObstacle = false,
+                                  bool bTightBends = false)
 {
 	const FQuality Q = Quality(Tier);
 	constexpr double WaterSide = -1.0;
@@ -38,9 +40,32 @@ FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffs
 		bool bVisible = false;
 		int Gen = 0;
 		double Wait = 0.0;
+		double CurrentZM = 0.0;
+		double SafeFloorZM = 0.0;
+		double SafeLeadSec = ObstacleLookaheadFarSec;
+		double LowCheckWait = 0.0;
+		int LookaheadPhase = 0;
+		bool bHasPrevPos = false;
+		FPoint3 PrevPos;
 	};
 	std::vector<FSimGull> Flock(Q.MaxGulls);
-	const FPoint2 Fwd{1.0, 0.0};
+
+	auto RoadPose = [&](double DistM, FPoint2& OutPos, FPoint2& OutFwd)
+	{
+		if (!bTightBends)
+		{
+			OutPos = {DistM, 0.0};
+			OutFwd = {1.0, 0.0};
+			return;
+		}
+		// S-curve coastal road with tight bends (radius ~28 m at peak curvature) over 5 km.
+		const double K = 2.0 * Pi / 320.0;
+		const double Amp = 28.0;
+		const double Y = Amp * std::sin(K * DistM);
+		const double Dy = Amp * K * std::cos(K * DistM);
+		OutPos = {DistM, Y};
+		OutFwd = Unit2({1.0, Dy});
+	};
 
 	auto IsOpenWaterAt = [&](FPoint2 Center) -> bool
 	{
@@ -61,7 +86,7 @@ FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffs
 		std::vector<FPoint2> Out;
 		for (int J = 0; J < Q.MaxGulls; ++J)
 		{
-			if (J != SkipIdx && Flock[J].bPlaced && Flock[J].Orbit.bLow)
+			if (J != SkipIdx && Flock[J].bPlaced && Flock[J].Orbit.bLow && Flock[J].SafeFloorZM < 20.0)
 			{
 				Out.push_back(Flock[J].Orbit.Center);
 			}
@@ -69,7 +94,18 @@ FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffs
 		return Out;
 	};
 
-	auto PlaceOrbit = [&](int Idx, bool bInitial, FPoint2 Rider)
+	auto InitGullState = [&](FSimGull& G, int Idx, double T)
+	{
+		G.SafeFloorZM = 0.0;
+		G.SafeLeadSec = ObstacleLookaheadFarSec;
+		G.LowCheckWait = 0.20 + (Idx % 4) * 0.07;
+		G.LookaheadPhase = Idx % 3;
+		const double Thermal = ThermalAmp(G.Orbit.bLow) * std::sin(T * 0.25 + Idx * 0.9);
+		G.CurrentZM = G.Orbit.AltitudeM + Thermal;
+		G.bHasPrevPos = false;
+	};
+
+	auto PlaceOrbit = [&](int Idx, bool bInitial, FPoint2 Rider, FPoint2 Fwd, double T)
 	{
 		const std::vector<FPoint2> LowCenters = ActiveLowCenters(Idx);
 		const bool bTryLow = CanUseLowLane(static_cast<int>(LowCenters.size()), Q) && (!bInitial || IsLowGull(Idx));
@@ -82,13 +118,17 @@ FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffs
 			if (Cand.bLow && IsLowLaneClear(Cand.Center, LowCenters, ClearM) && IsOpenWaterAt(Cand.Center))
 			{
 				Flock[Idx].Orbit = Cand;
+				InitGullState(Flock[Idx], Idx, T);
 				return;
 			}
 		}
 		Flock[Idx].Orbit =
 		    bInitial ? InitialOrbit(Idx, Rider, Fwd, Q, false) : RecentreOrbit(Idx, Gen, Rider, Fwd, Q, false);
+		InitGullState(Flock[Idx], Idx, T);
 	};
 
+	FPoint2 StartPos, StartFwd;
+	RoadPose(0.0, StartPos, StartFwd);
 	for (int I = 0; I < Q.MaxGulls; ++I)
 	{
 		if (bMidRideEntry)
@@ -97,25 +137,31 @@ FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffs
 		}
 		else
 		{
-			PlaceOrbit(I, true, {0.0, 0.0});
+			PlaceOrbit(I, true, StartPos, StartFwd, 0.0);
 			Flock[I].bPlaced = true;
 			Flock[I].bVisible = true;
 		}
 	}
 
-	constexpr double Dt = 0.5;
-	constexpr int Steps = 1000; // 500 s * 10 m/s = 5000 m
+	constexpr double Dt = 0.1; // 10 Hz over 500 s = 5000 m (fine enough to catch single-frame height jumps)
+	constexpr int Steps = 5000;
 	int Steps3At8 = 0;
 	int Steps1At25 = 0;
 	int Steps3Cull = 0;
 	double SumInFrame = 0.0;
 	double SumLow = 0.0;
 	FCoastRideStats Stats;
+	FPoint2 PrevCam2{StartPos.X - StartFwd.X * ChaseBackM, StartPos.Y - StartFwd.Y * ChaseBackM};
 
 	for (int Step = 1; Step <= Steps; ++Step)
 	{
 		const double T = Step * Dt;
-		const FPoint2 Rider{10.0 * T, 0.0};
+		FPoint2 Rider, Fwd;
+		RoadPose(10.0 * T, Rider, Fwd);
+		const FPoint3 CamPos{Rider.X - Fwd.X * ChaseBackM, Rider.Y - Fwd.Y * ChaseBackM, ChaseAimM + 0.186};
+		const FPoint2 CamVel{(CamPos.X - PrevCam2.X) / Dt, (CamPos.Y - PrevCam2.Y) / Dt};
+		PrevCam2 = {CamPos.X, CamPos.Y};
+
 		int InFrame8 = 0;
 		int InFrame25 = 0;
 		int WithinCull = 0;
@@ -131,22 +177,37 @@ FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffs
 				{
 					continue;
 				}
-				PlaceOrbit(I, false, Rider);
+				PlaceOrbit(I, false, Rider, Fwd, T);
 				G.bPlaced = true;
 			}
 			G.Orbit.AngleRad += G.Orbit.AngularSpeedRad * Dt;
 			const double Thermal = ThermalAmp(G.Orbit.bLow) * std::sin(T * 0.25 + I * 0.9);
-			double D = OrbitDistanceM(G.Orbit, Rider, Thermal);
+			const double NominalZ = G.Orbit.AltitudeM + Thermal;
+			if (G.bVisible)
+			{
+				G.CurrentZM = AdvanceAltitudeM(G.CurrentZM, NominalZ, G.SafeFloorZM, G.SafeLeadSec, G.Orbit, CamPos,
+				                               CamVel, Dt);
+				if (G.Orbit.bLow && G.SafeFloorZM > NominalZ && G.CurrentZM < G.SafeFloorZM)
+				{
+					G.SafeLeadSec = std::max(0.0, G.SafeLeadSec - Dt);
+				}
+			}
+			else
+			{
+				G.CurrentZM = NominalZ;
+			}
 			FPoint2 P = OrbitPos2(G.Orbit);
+			double D = std::hypot(std::hypot(P.X - Rider.X, P.Y - Rider.Y), G.CurrentZM);
 			FPoint2 To = Unit2({P.X - Rider.X, P.Y - Rider.Y});
 			double Ahead = To.X * Fwd.X + To.Y * Fwd.Y;
 
 			if (G.bVisible && (D > HideDistanceM(Q) || ShouldRecycleBehind(D, Ahead)))
 			{
 				G.bVisible = false;
-				PlaceOrbit(I, false, Rider);
-				D = OrbitDistanceM(G.Orbit, Rider, Thermal);
+				G.bHasPrevPos = false;
+				PlaceOrbit(I, false, Rider, Fwd, T);
 				P = OrbitPos2(G.Orbit);
+				D = std::hypot(std::hypot(P.X - Rider.X, P.Y - Rider.Y), G.CurrentZM);
 				To = Unit2({P.X - Rider.X, P.Y - Rider.Y});
 				Ahead = To.X * Fwd.X + To.Y * Fwd.Y;
 			}
@@ -154,9 +215,9 @@ FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffs
 			{
 				if (D > HideDistanceM(Q))
 				{
-					PlaceOrbit(I, false, Rider);
-					D = OrbitDistanceM(G.Orbit, Rider, Thermal);
+					PlaceOrbit(I, false, Rider, Fwd, T);
 					P = OrbitPos2(G.Orbit);
+					D = std::hypot(std::hypot(P.X - Rider.X, P.Y - Rider.Y), G.CurrentZM);
 					To = Unit2({P.X - Rider.X, P.Y - Rider.Y});
 					Ahead = To.X * Fwd.X + To.Y * Fwd.Y;
 				}
@@ -165,16 +226,54 @@ FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffs
 					// Verify no post-start first appearance violates the pop-in rule.
 					assert(D >= Q.CullM || (Ahead <= 0.0 && D >= MinBehindAppearM));
 					G.bVisible = true;
+					G.bHasPrevPos = false;
 				}
 			}
 			if (G.bVisible)
 			{
+				if (bSuddenObstacle && G.Orbit.bLow)
+				{
+					G.LowCheckWait -= Dt;
+					if (G.LowCheckWait <= 0.0)
+					{
+						G.LowCheckWait = 0.25;
+						const double LeadSec = ObstacleLookaheadSec(G.LookaheadPhase++);
+						const FPoint2 AheadPt = OrbitPointAt(G.Orbit, LeadSec);
+						// Periodically inject an obstacle band along the coast under low gulls.
+						if (std::fmod(std::fabs(AheadPt.X), 600.0) > 450.0)
+						{
+							if (MinHighAltitudeM > G.SafeFloorZM)
+							{
+								G.SafeFloorZM = MinHighAltitudeM;
+								G.SafeLeadSec = LeadSec;
+							}
+							else
+							{
+								G.SafeLeadSec = std::min(G.SafeLeadSec, LeadSec);
+							}
+						}
+					}
+				}
 				if (G.Orbit.bLow)
 				{
 					++LowNow;
 				}
-				const double GullZ = G.Orbit.AltitudeM + Thermal;
-				const FProjection Proj = ProjectToChaseFrame({P.X, P.Y, GullZ}, Rider, Fwd, WingspanCm(I) / 100.0);
+				const FPoint3 NowPos{P.X, P.Y, G.CurrentZM};
+				if (G.bHasPrevPos)
+				{
+					const double Dx = NowPos.X - G.PrevPos.X;
+					const double Dy = NowPos.Y - G.PrevPos.Y;
+					const double Dz = NowPos.Z - G.PrevPos.Z;
+					const double Step3D = std::sqrt(Dx * Dx + Dy * Dy + Dz * Dz);
+					const double Airspeed = std::fabs(G.Orbit.AngularSpeedRad * G.Orbit.RadiusM);
+					const double MaxStep = (Airspeed + UrgentClimbRateMps) * Dt + 1e-4;
+					Stats.MaxStepRatio = std::max(Stats.MaxStepRatio, Step3D / MaxStep);
+					assert(Step3D <= MaxStep);
+				}
+				G.PrevPos = NowPos;
+				G.bHasPrevPos = true;
+
+				const FProjection Proj = ProjectToChaseFrame(NowPos, Rider, Fwd, WingspanCm(I) / 100.0);
 				Stats.MinCamDistM = std::min(Stats.MinCamDistM, Proj.DistM);
 				if (D <= Q.CullM)
 				{
@@ -396,6 +495,78 @@ int main()
 		          << "m max_px=" << Low.MaxWidthPx << "\n";
 		assert(Low.MinCamDistM >= MinClosestDistM);
 		assert(Low.MaxLowSeen <= MaxLowGulls(Quality(0)));
+
+		const FCoastRideStats MedObstacle = SimulateCoastRide(1, true, 22.0, false, false, true, false);
+		std::cout << "5 km coast w/ sudden obstacle Medium (q=1): max_step_ratio=" << MedObstacle.MaxStepRatio
+		          << " min_cam=" << MedObstacle.MinCamDistM << "m\n";
+		assert(MedObstacle.MinCamDistM >= MinClosestDistM);
+		assert(MedObstacle.MaxStepRatio <= 1.0);
+
+		const FCoastRideStats MedBends = SimulateCoastRide(1, true, 22.0, false, false, false, true);
+		std::cout << "5 km coast w/ tight bends Medium (q=1): max_step_ratio=" << MedBends.MaxStepRatio
+		          << " min_cam=" << MedBends.MinCamDistM << "m\n";
+		assert(MedBends.MinCamDistM >= MinClosestDistM);
+		assert(MedBends.MaxStepRatio <= 1.0);
+	}
+
+	// 8b. Focused smooth climb checks at 24 fps:
+	//     - Far lookahead obstacle (5 s ahead) climbs smoothly at 3.5 m/s and clears 25.1 m BEFORE arrival.
+	//     - Straight 22 m harbour pass never triggers unnecessary camera-clearance climbs.
+	//     - Tight 25 m hairpin bend toward a low gull climbs smoothly clear with zero frame jump.
+	{
+		constexpr double Dt = 1.0 / 24.0;
+		const FQuality Med = Quality(1);
+
+		// Obstacle 5 s ahead along the orbit: climbs at ClimbRateMps (3.5 m/s) and reaches 25.1 m before t = 5 s.
+		FOrbit O = InitialOrbit(0, {0.0, 0.0}, {1.0, 0.0}, Med, true, -1.0, 22.0);
+		double Z = O.AltitudeM;
+		double Lead = ObstacleLookaheadFarSec;
+		const double Airspeed = std::fabs(O.AngularSpeedRad * O.RadiusM);
+		for (int S = 1; S <= 120; ++S) // 5.0 s
+		{
+			const FPoint2 P0 = OrbitPos2(O);
+			const double Z0 = Z;
+			O.AngleRad += O.AngularSpeedRad * Dt;
+			Z = AdvanceAltitudeM(Z, O.AltitudeM, MinHighAltitudeM, Lead, O, {-200.0, 0.0, 1.81}, {0.0, 0.0}, Dt);
+			Lead = std::max(0.0, Lead - Dt);
+			const FPoint2 P1 = OrbitPos2(O);
+			const double Step = std::hypot(std::hypot(P1.X - P0.X, P1.Y - P0.Y), Z - Z0);
+			assert(Z - Z0 <= ClimbRateMps * Dt + 1e-6);
+			assert(Step <= (Airspeed + ClimbRateMps) * Dt + 1e-6);
+		}
+		assert(Z >= MinHighAltitudeM - 1e-4);
+
+		// Straight 22 m harbour pass: PredictCameraClearance stays clear so low gulls do not climb.
+		const FOrbit Straight = InitialOrbit(0, {0.0, 0.0}, {1.0, 0.0}, Med, true, -1.0, 22.0);
+		const FClearanceTarget ClearStraight =
+		    PredictCameraClearance(Straight, {-ChaseBackM, 0.0, 1.81}, {10.0, 0.0}, Straight.AltitudeM);
+		assert(!ClearStraight.bNeeded);
+
+		// Tight 25 m radius left hairpin bend at 12 m/s toward a low gull at Y = -22 m.
+		FOrbit BendGull = InitialOrbit(0, {0.0, 0.0}, {1.0, 0.0}, Med, true, -1.0, 22.0);
+		BendGull.AngleRad = 0.5 * Pi;
+		double BendZ = BendGull.AltitudeM;
+		FPoint2 PrevCam{0.0, 0.0};
+		double MinBendDist = 1e9;
+		for (int S = 0; S < 120; ++S)
+		{
+			const double T = S * Dt;
+			const double Theta = (12.0 * T) / 25.0;
+			const FPoint3 Cam{25.0 * std::sin(Theta), -25.0 * (1.0 - std::cos(Theta)), 1.81};
+			const FPoint2 CamVel = S > 0 ? FPoint2{(Cam.X - PrevCam.X) / Dt, (Cam.Y - PrevCam.Y) / Dt}
+			                             : FPoint2{12.0, 0.0};
+			PrevCam = {Cam.X, Cam.Y};
+			const FPoint2 P0 = OrbitPos2(BendGull);
+			const double Z0 = BendZ;
+			BendGull.AngleRad += BendGull.AngularSpeedRad * Dt;
+			BendZ = AdvanceAltitudeM(BendZ, BendGull.AltitudeM, 0.0, ObstacleLookaheadFarSec, BendGull, Cam, CamVel, Dt);
+			const FPoint2 P1 = OrbitPos2(BendGull);
+			const double Step = std::hypot(std::hypot(P1.X - P0.X, P1.Y - P0.Y), BendZ - Z0);
+			assert(Step <= (Airspeed + UrgentClimbRateMps) * Dt + 1e-6);
+			const double Dist = std::hypot(std::hypot(P1.X - Cam.X, P1.Y - Cam.Y), BendZ - Cam.Z);
+			MinBendDist = std::min(MinBendDist, Dist);
+		}
+		assert(MinBendDist >= MinClosestDistM);
 	}
 
 	// 9. LOD switching with hysteresis and pose throttling.

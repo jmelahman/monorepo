@@ -263,9 +263,27 @@ private:
 		int32 RecentreCount = 0;
 		double RecentreWait = 0.0;
 		double PoseWait = 0.0;
-		double WaterBaseZ = 0.0;    // cm, sea level beneath low orbit when placed
-		double LowSafeFloorZ = 0.0; // cm, raised if a newly streamed obstacle appears below
+		double WaterBaseZ = 0.0;      // cm, sea level beneath low orbit when placed
+		double LowSafeFloorZ = 0.0;   // cm, target floor raised when lookahead spots an obstacle
+		double SafeFloorLeadSec = 0.0;
+		double CurrentZ = 0.0;        // cm, smoothed world Z so visible gulls never jump
+		bool bHasCurrentZ = false;
 		double LowCheckWait = 0.0;
+		int32 LowLookaheadPhase = 0;
+
+		struct FLowSearch
+		{
+			bool bActive = false;
+			bool bInitial = false;
+			int32 Gen = 0;
+			int32 SideIdx = 0;
+			int32 OffsetIdx = 0;
+			int32 SampleIdx = 0; // 0 = center, 1..8 = inner ring, 9..16 = outer ring
+			double PreferredSide = -1.0;
+			double WaterSum = 0.0;
+			int32 WaterCount = 0;
+			Veloverse::Gull::FOrbit Candidate;
+		} LowSearch;
 	};
 	struct FBakedGullClip
 	{
@@ -279,8 +297,12 @@ private:
 	int32 GullNumBones = 0;
 	bool bBirdsEnabled = true;
 	bool bGullsInitialized = false;
+	FVector LastCamLoc = FVector::ZeroVector;
+	bool bHasLastCamLoc = false;
 	FString GullProbe; // -RideGullProbe=FORE:SIDE:UP:YAW[:BANK[:LOD[:PHASE]]]
 	double BirdMsAccum = 0.0;
+	double BirdMsPeak = 0.0;
+	double BirdMsRunPeak = 0.0;
 	int32 BirdMsFrames = 0;
 	double BirdLogAccum = 0.0;
 	int32 BirdZoneFrames = 0;
@@ -297,9 +319,12 @@ private:
 	void UpdateGullTransform(FBird& B, const FVector& BodyCenter, float YawDeg, float BankDeg);
 	bool IsOpenWaterPoint(const UWorld* World, double XCm, double YCm, double TopZCm, double MinClearZCm,
 	                      double& OutWaterZCm) const;
-	bool IsOpenWaterOrbit(const UWorld* World, const Veloverse::Gull::FOrbit& O, double RiderZCm,
-	                      double& OutWaterZCm) const;
-	void PlaceGullOrbit(const UWorld* World, FBird& B, int32 Index, bool bInitial,
-	                    const Veloverse::Gull::FPoint2& RiderM, const Veloverse::Gull::FPoint2& ForwardM,
-	                    double RiderZCm, const Veloverse::Gull::FQuality& Q);
+	void ApplyGullOrbit(FBird& B, int32 Index, const Veloverse::Gull::FOrbit& O, double WaterZCm,
+	                    double RiderZCm);
+	void BeginPlaceGullOrbit(const UWorld* World, FBird& B, int32 Index, bool bInitial,
+	                         const Veloverse::Gull::FPoint2& RiderM, const Veloverse::Gull::FPoint2& ForwardM,
+	                         double RiderZCm, const Veloverse::Gull::FQuality& Q);
+	bool StepLowGullSearch(const UWorld* World, FBird& B, int32 Index, const Veloverse::Gull::FPoint2& RiderM,
+	                       const Veloverse::Gull::FPoint2& ForwardM, double RiderZCm,
+	                       const Veloverse::Gull::FQuality& Q, int32& InOutTraceBudget);
 };

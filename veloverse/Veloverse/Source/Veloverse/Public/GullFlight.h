@@ -40,6 +40,16 @@ inline constexpr double MinClosestDistM = 22.0;
 inline constexpr double WaterMarginM = 8.0;    // extra open-water clearance outside a low orbit
 inline constexpr double LowLaneClearM = 50.0;  // min center separation so low gulls stay spaced along the lane
 
+// Smooth vertical climb/descent bounds so no visible gull ever pops in height.
+inline constexpr double ClimbRateMps = 3.5;             // normal believable climb rate (3-4 m/s)
+inline constexpr double UrgentClimbRateMps = 5.5;       // faster smooth climb if an obstacle/bend is close
+inline constexpr double DescentRateMps = 2.5;           // gentle descent once clear
+inline constexpr double ObstacleLookaheadFarSec = 5.0;  // 5.0 s * 3.5 m/s = 17.5 m (> 16.3 m low->high climb)
+inline constexpr double ObstacleLookaheadMidSec = 3.0;
+inline constexpr double ObstacleLookaheadNearSec = 1.5;
+inline constexpr double CameraLookaheadSec = 5.0;       // predict tight bends early enough to climb smoothly
+inline constexpr double CameraClearBufferM = 0.5;       // 22.5 m trigger leaves straight 22 m passes untouched
+
 // Visibility & pop-in rules (matching RideCattle's MayAppear pattern).
 inline constexpr double MinBehindAppearM = 60.0; // minimum distance when first appearing behind camera
 inline constexpr double CullHysteresisM = 20.0;  // visible gull hides past CullM + CullHysteresisM
@@ -239,6 +249,117 @@ inline double AngularSpeedRad(int Index, double RadiusM)
 inline FPoint2 OrbitPos2(const FOrbit& O)
 {
 	return {O.Center.X + std::cos(O.AngleRad) * O.RadiusM, O.Center.Y + std::sin(O.AngleRad) * O.RadiusM};
+}
+
+// 2D position of an orbiting gull LeadSec seconds ahead along its circular orbit.
+inline FPoint2 OrbitPointAt(const FOrbit& O, double LeadSec)
+{
+	const double A = O.AngleRad + O.AngularSpeedRad * LeadSec;
+	return {O.Center.X + std::cos(A) * O.RadiusM, O.Center.Y + std::sin(A) * O.RadiusM};
+}
+
+// Staggered lookahead horizons along a low gull's orbit (far -> mid -> near, 1 trace per guard tick).
+inline double ObstacleLookaheadSec(int Phase)
+{
+	static constexpr double Horizons[] = {ObstacleLookaheadFarSec, ObstacleLookaheadMidSec, ObstacleLookaheadNearSec};
+	const int Slot = ((Phase % 3) + 3) % 3;
+	return Horizons[Slot];
+}
+
+struct FClearanceTarget
+{
+	double FloorZM = 0.0;
+	double TimeToBreachSec = 0.0;
+	bool bNeeded = false;
+};
+
+// Predict whether the gull's orbit and moving camera will converge inside MinClosestDistM over
+// CameraLookaheadSec, returning the height floor and lead time needed to climb smoothly clear.
+inline FClearanceTarget PredictCameraClearance(const FOrbit& O, FPoint3 CamPosM, FPoint2 CamVelM, double CurrentZM)
+{
+	FClearanceTarget Out;
+	const double ClearR = MinClosestDistM + CameraClearBufferM;
+	const double ClearRSq = ClearR * ClearR;
+	constexpr int Steps = 20;
+	for (int K = 0; K <= Steps; ++K)
+	{
+		const double T = (CameraLookaheadSec * K) / Steps;
+		const FPoint2 P = OrbitPointAt(O, T);
+		const double Cx = CamPosM.X + CamVelM.X * T;
+		const double Cy = CamPosM.Y + CamVelM.Y * T;
+		const double Dx = P.X - Cx;
+		const double Dy = P.Y - Cy;
+		const double HorizSq = Dx * Dx + Dy * Dy;
+		if (HorizSq < ClearRSq)
+		{
+			const double NeedZ = CamPosM.Z + std::sqrt(ClearRSq - HorizSq);
+			if (NeedZ > CurrentZM)
+			{
+				if (!Out.bNeeded)
+				{
+					Out.bNeeded = true;
+					Out.TimeToBreachSec = T;
+					Out.FloorZM = NeedZ;
+				}
+				else if (NeedZ > Out.FloorZM)
+				{
+					Out.FloorZM = NeedZ;
+				}
+			}
+		}
+	}
+	return Out;
+}
+
+// Pick a bounded climb rate (3.5..5.5 m/s) to reach TargetZM within TimeToClearSec without ever jumping.
+inline double ChooseClimbRateMps(double CurrentZM, double TargetZM, double TimeToClearSec)
+{
+	const double NeedM = TargetZM - CurrentZM;
+	if (NeedM <= 0.0)
+	{
+		return ClimbRateMps;
+	}
+	if (TimeToClearSec > 0.05)
+	{
+		return std::clamp(NeedM / TimeToClearSec, ClimbRateMps, UrgentClimbRateMps);
+	}
+	return UrgentClimbRateMps;
+}
+
+// Ease CurrentZM toward TargetZM within bounded upward and downward rates.
+inline double StepAltitudeM(double CurrentZM, double TargetZM, double MaxUpMps, double MaxDownMps, double Dt)
+{
+	if (Dt <= 0.0)
+	{
+		return CurrentZM;
+	}
+	const double Delta = TargetZM - CurrentZM;
+	if (Delta > 0.0)
+	{
+		return CurrentZM + std::min(Delta, std::max(MaxUpMps, 0.0) * Dt);
+	}
+	return CurrentZM - std::min(-Delta, std::max(MaxDownMps, 0.0) * Dt);
+}
+
+// Advance a visible gull's Z smoothly toward nominal altitude, any obstacle safe floor, and any
+// predicted tight-bend camera clearance floor — never jumping in a single frame.
+inline double AdvanceAltitudeM(double CurrentZM, double NominalZM, double SafeFloorZM, double SafeLeadSec,
+                               const FOrbit& O, FPoint3 CamPosM, FPoint2 CamVelM, double Dt)
+{
+	double TargetZM = NominalZM;
+	double ClimbMps = ClimbRateMps;
+	if (O.bLow && SafeFloorZM > TargetZM)
+	{
+		TargetZM = SafeFloorZM;
+		ClimbMps = std::max(ClimbMps, ChooseClimbRateMps(CurrentZM, SafeFloorZM, SafeLeadSec));
+	}
+	const FClearanceTarget CamClear = PredictCameraClearance(O, CamPosM, CamVelM, CurrentZM);
+	if (CamClear.bNeeded && CamClear.FloorZM > TargetZM)
+	{
+		TargetZM = CamClear.FloorZM;
+		ClimbMps = std::max(ClimbMps, ChooseClimbRateMps(CurrentZM, CamClear.FloorZM, CamClear.TimeToBreachSec));
+	}
+	return StepAltitudeM(CurrentZM, TargetZM, ClimbMps, DescentRateMps, Dt);
 }
 
 // 3D distance from RiderM (at Z = 0 relative to AltitudeM) to an orbiting gull.
