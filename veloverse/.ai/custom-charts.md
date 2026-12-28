@@ -46,7 +46,7 @@ bounds. Array limits include endpoints.
 | | `series` | categorical field; absent = one series; at most 16 values per layer across all facets. |
 | | `role` | palette role below, default `accent` |
 | | `series_style` | optional ordered array (1–16) of unique `[text series value, palette role]` entries; applies to legend and stack order; unlisted values follow in normal order. Also accepts `zone1` through `zone7` for a specific zone colour. |
-| | `style` | bar only: `tick` for a horizontal target, `inset` for a narrower comparison (omit zero); default regular. Neither variant stacks. |
+| | `style` | bar: `tick` for a horizontal target, `inset` for a narrower comparison (omit zero); default regular. Neither bar variant stacks; line: `markers` shows dots on short series. |
 | | `x_range`, `y_range` | optional `[low_field, high_field]` numeric bindings for a tooltip range instead of the plotted centre; do not change geometry |
 | | `color`, `size` | numeric field, absent = no ramp / fixed size. Color allowed for point/cell/bar/arc; size only for point. |
 | | `stack` | boolean, default false; true only for area/bar with series, non-log numeric y, no y2 |
@@ -204,7 +204,7 @@ week number. A ride belongs wholly to its start day/week. Timezone travel
 does not move old rides; today's date changes with the local clock. V1 has
 no timezone selector and makes no claim about reconstructing UTC.
 Formula inputs, thresholds and domains do not change with display units.
-Axis/tooltip unit enums: `raw`, `day` (date), `s` (explicit seconds, minutes and hours, e.g. 5 s, 20 min, 1 hr),
+Axis/tooltip unit enums: `raw`, `day` (date), `ride-date` (timestamp), `rides` (count), `s` (explicit seconds, minutes and hours, e.g. 5 s, 20 min, 1 h),
 `weekday` (Mon–Sun for 0–6; use the lower edge for weekday cells),
 `month` (Jan–Dec for 1–12, or month/year with a time scale),
 `clock-hour` (00:00–23:00; 24:00 on an explicit end edge), `distance` (m → km/mi),
@@ -321,12 +321,12 @@ range if both x axes are automatic time axes. Paint only visible cards.
 
 Domains derive from drawable data; guides do not extend them. Bars and areas
 include their baseline and stacked totals. Keep headroom for data marks and
-clip at explicit domain boundaries. Bars have gaps and a maximum width;
+clip at explicit domain boundaries. Unbinned bars have gaps and a maximum width; explicit numeric bin bars fill the bin less a small gap;
 use a centred label for time bins, edges for numeric histogram bins, and
-category centres otherwise. Heat-map cells have small gutters, without grid
-lines between missing cells. Snap grid lines and bar edges to physical pixels.
+category centres otherwise. A `category` axis with unit `ride-date` orders Unix-second timestamps into equally spaced slots and labels them by date. A polar `rides` axis uses whole counts and labels its outer ring in rides. Heat-map cells have small gutters, without grid
+lines between missing cells. Other cells touch at shared bin edges. Snap grid lines and bar edges to physical pixels.
 Dates on time axes are `12 Oct` or `Oct`, with a year only when the range
-spans years. Log duration ticks use 1 s, 5 s, 1 min, 5 min, 20 min and 1 hr
+spans years. Log duration ticks use 1 s, 5 s, 1 min, 5 min, 20 min and 1 h
 (and longer steps for longer rides). Time histograms label the start date
 at the centre of each bin.
 
@@ -421,13 +421,12 @@ spoken labels; empty/error cards still expose their message and allow exit.
       ["bin","rpm",0,200,5,"rpm_low","rpm_high"],
       ["bin","watts",0,2000,25,"w_low","w_high"],
       ["filter",["and",["not",["isnull","$rpm_low"]],["not",["isnull","$w_low"]]]],
-      ["group",["rpm_low","rpm_high","w_low","w_high"],[["seconds","count",null]]],
-      ["formula","cadence",["+","$rpm_low",2.5]],["formula","power",["+","$w_low",12.5]]
+      ["group",["rpm_low","rpm_high","w_low","w_high"],[["seconds","count",null]]]
     ]},
     {"id":"guides","from":"one","steps":[["formula","cadence",90],["formula","power","@ftp_w"]]}
   ],
   "views":[{"x":["linear","rpm","Cadence"],"y":["linear","W","Power"],"layers":[
-    {"data":"scatter","mark":"point","x":"cadence","y":"power","size":"seconds","x_range":["rpm_low","rpm_high"],"y_range":["w_low","w_high"],"tip":[["seconds","s","Time in bucket"]]},
+    {"data":"scatter","mark":"cell","x":"rpm_low","x2":"rpm_high","y":"w_low","y2":"w_high","color":"seconds","x_range":["rpm_low","rpm_high"],"y_range":["w_low","w_high"],"tip":[["seconds","s","Time in bucket"]]},
     {"data":"guides","mark":"rule","x":"cadence","role":"muted","label":"90 rpm"},
     {"data":"guides","mark":"rule","y":"power","role":"muted","label":"Current FTP"}
   ]}]
@@ -459,7 +458,7 @@ spoken labels; empty/error cards still expose their message and allow exit.
     ["formula","hour",["hour","$start"]],["group",["hour"],[["rides","count",null]]],
     ["formula","end",["+","$hour",1]]
   ]}],
-  "views":[{"coord":"polar","x":["linear","clock-hour","Start hour",[0,24]],"y":["linear","raw","Rides"],"layers":[
+  "views":[{"coord":"polar","x":["linear","clock-hour","Start hour",[0,24]],"y":["linear","rides","Rides"],"layers":[
     {"data":"clock","mark":"arc","x":"hour","x2":"end","y":"rides","color":"rides"}
   ]}]
 }
@@ -500,7 +499,7 @@ spoken labels; empty/error cards still expose their message and allow exit.
 {
   "version":1,"title":"Ride average power",
   "data":[{"id":"histogram","from":"rides","steps":[
-    ["bin","average_w",0,2000,25,"low","high"],["filter",["not",["isnull","$low"]]],
+    ["bin","average_w",0,2000,15,"low","high"],["filter",["not",["isnull","$low"]]],
     ["group",["low","high"],[["rides","count",null]]]
   ]}],
   "views":[{"x":["linear","W","Average power"],"y":["linear","raw","Rides"],"layers":[
@@ -563,13 +562,13 @@ spoken labels; empty/error cards still expose their message and allow exit.
     {"id":"attempts","from":"intervals","scope":"all","steps":[
       ["filter",["=","$step",["floor","@step_number"]]],
       ["join","selected_workout",[["revision","revision"]],[["steps","matched"]]],
-      ["filter",[">","$matched",0]],["formula","date",["day","$start"]]
+      ["filter",[">","$matched",0]]
     ]}
   ],
-  "views":[{"x":["time","day","Ride day"],"y":["linear","W","Average power"],"layers":[
-    {"data":"attempts","mark":"bar","x":"date","y":"actual_w","role":"sky","label":"Actual",
+  "views":[{"x":["category","ride-date","Ride date"],"y":["linear","W","Average power"],"layers":[
+    {"data":"attempts","mark":"bar","x":"start","y":"actual_w","role":"sky","label":"Actual",
       "tip":[["label","raw","Step"],["seconds","s","Ridden"]]},
-    {"data":"attempts","mark":"bar","style":"tick","x":"date","y":"planned_w","role":"ink","label":"Target"}
+    {"data":"attempts","mark":"bar","style":"tick","x":"start","y":"planned_w","role":"ink","label":"Target"}
   ]}]
 }
 ```
@@ -602,7 +601,7 @@ spoken labels; empty/error cards still expose their message and allow exit.
     ["group",["month_first"],[["value","mean","efficiency"],["count","count","efficiency"]]]
   ]}],
   "views":[{"x":["time","month","Month"],"y":["linear","W/bpm","Efficiency"],"layers":[
-    {"data":"monthly","mark":"line","x":"month_first","y":"value","tip":[["count","raw","Rides with efficiency"]]}
+    {"data":"monthly","mark":"line","style":"markers","x":"month_first","y":"value","tip":[["count","raw","Rides with efficiency"]]}
   ]}]
 }
 ```
@@ -618,7 +617,7 @@ spoken labels; empty/error cards still expose their message and allow exit.
     ["group",["month_first"],[["value","mean","drift_pct"],["count","count","drift_pct"]]]
   ]}],
   "views":[{"x":["time","month","Month"],"y":["linear","%","Efficiency drop"],"layers":[
-    {"data":"monthly","mark":"line","x":"month_first","y":"value","tip":[["count","raw","Rides with drift"]]}
+    {"data":"monthly","mark":"line","style":"markers","x":"month_first","y":"value","tip":[["count","raw","Rides with drift"]]}
   ]}]
 }
 ```

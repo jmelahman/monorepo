@@ -4,7 +4,7 @@
     ["formula","hour",["hour","$start"]],["group",["hour"],[["rides","count",null]]],
     ["formula","end",["+","$hour",1]]
   ]}],
-  "views":[{"coord":"polar","x":["linear","clock-hour","Start hour",[0,24]],"y":["linear","raw","Rides"],"layers":[
+  "views":[{"coord":"polar","x":["linear","clock-hour","Start hour",[0,24]],"y":["linear","rides","Rides"],"layers":[
     {"data":"clock","mark":"arc","x":"hour","x2":"end","y":"rides","color":"rides"}
   ]}]
 }

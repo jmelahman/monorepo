@@ -15,7 +15,8 @@ struct FRect
 };
 inline constexpr float MaxBarWidth = 104;
 inline constexpr float ChartCardHeight = 370;
-inline constexpr float ChartCardGap = 16;
+inline constexpr float ChartInputRow = 40;
+inline constexpr float ChartCardGap = 26;
 inline constexpr float ChartCardPitch = ChartCardHeight + ChartCardGap;
 inline FRect ChartCardRect(int Index,float X,float Y,float W)
 {
@@ -158,6 +159,7 @@ struct FDomain
 	{
 		return !Missing(V) && (Axis.Scale != EScale::Log || V > 0) &&
 		       (Axis.Scale != EScale::Time || CivilDay(V)) &&
+		       (Axis.Unit != "ride-date" || CivilDay(std::floor(V / 86400.))) &&
 		       (Axis.Scale != EScale::Category || CategoryType != EType::Number || Whole(V));
 	}
 	double Position(double V) const
@@ -210,7 +212,12 @@ struct FDomain
 			const auto At = Position(V);
 			if (At < Pad-1e-8 || At > 1-Pad+1e-8) return;
 			std::string Label;
-			if (Axis.Scale == EScale::Category && CategoryType == EType::Text) Label = Result.Text(V);
+			if (Axis.Unit == "ride-date")
+			{
+				const auto Day=[](double Stamp){return std::floor(Stamp / 86400.);};
+				Label = ChartDate(Day(V),false,ChartYear(Day(Categories.front())) != ChartYear(Day(Categories.back())));
+			}
+			else if (Axis.Scale == EScale::Category && CategoryType == EType::Text) Label = Result.Text(V);
 			else if (Axis.Scale == EScale::Category && CategoryType == EType::Bool) Label = V == 1 ? "Yes" : "No";
 			else if (Axis.Scale == EScale::Time && (Axis.Unit == "day" || Axis.Unit == "month"))
 				Label=ChartDate(V,Axis.Unit=="month",ChartYear(std::ceil(Low)) != ChartYear(std::floor(High)));
@@ -439,6 +446,7 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 	}
 	else Y.High = std::ceil(Y.High / std::max(1.,std::pow(10.,std::floor(std::log10(Y.High)))*.5)) *
 	                         std::max(1.,std::pow(10.,std::floor(std::log10(Y.High)))*.5);
+	if (V.Polar && V.Y.Unit == "rides") Y.High = std::ceil(Y.High);
 	std::vector<FTick> Bins;
 	double LastDateBin = X.Low;
 	for (const auto& D : Rows)
@@ -474,7 +482,19 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 			const float Side = std::min(P.Plot.W,P.Plot.H) - 6;
 			P.Plot.X += (P.Plot.W - Side) / 2; P.Plot.Y += (P.Plot.H - Side) / 2;
 			P.Plot.W = P.Plot.H = Side;
-			if (P.Y.empty() || P.Y.back().At < .995f)
+			if (V.Y.Unit == "rides")
+			{
+				P.Y.clear();
+				const double Step = std::max(1., std::ceil(Y.High / 5.));
+				for (double At=Step; At<Y.High; At+=Step)
+				{
+					const float Pos=static_cast<float>(At/Y.High);
+					const bool NearEnd=(1.f-Pos)*Side*.5f < 28.f;
+					P.Y.push_back({Pos,NearEnd ? "" : FormatUnit(At,"raw")});
+				}
+				P.Y.push_back({1.f,FormatUnit(Y.High,"rides")});
+			}
+			else if (P.Y.empty() || P.Y.back().At < .995f)
 			{
 				if (!P.Y.empty() && P.Y.back().At > .90f) P.Y.pop_back();
 				P.Y.push_back({1.f,FormatUnit(Y.High,V.Y.Unit,V.Y.Scale,Imperial)});
@@ -620,11 +640,14 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 			}
 			const float Other = L.Mark == EMark::Bar || L.Y2 >= 0 ? PY(D.Y2) : L.Y < 0 ? P.Y+P.H : Yp+1;
 			if (L.Mark == EMark::Cell)
-				G.Rect = {Lx+1,std::min(Yp,Other)+1,std::max(Rx-Lx-2,1.f),std::max(std::abs(Yp-Other)-2,1.f)};
+				{
+				const float Gap=Y.Axis.Unit=="weekday" ? 1.f : 0.f;
+				G.Rect = {Lx+Gap,std::min(Yp,Other)+Gap,std::max(Rx-Lx-2*Gap,1.f),std::max(std::abs(Yp-Other)-2*Gap,1.f)};
+			}
 			else if (L.Mark == EMark::Bar)
 			{
 				const float Center=(Lx+Rx)/2;
-				const float Span=std::min(MaxBarWidth,std::max(1.f,Rx-Lx-3));
+				const float Span=std::min(L.X2 >= 0 && V.X.Scale != EScale::Time ? P.W : MaxBarWidth,std::max(1.f,Rx-Lx-3));
 				const float BarWidth=Span*(L.Style=="inset" ? .54f : L.Style=="tick" ? .87f : 1.f);
 				G.Rect = {Center-BarWidth/2,L.Style=="tick" ? Yp-1.5f : std::min(Yp,Other),
 				          BarWidth,L.Style=="tick" ? 3.f : std::abs(Yp-Other)};

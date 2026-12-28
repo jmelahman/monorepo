@@ -7,12 +7,12 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 ue_require_vv "$0" "$@"
 batch=${1:-full}
 case $batch in
-review | perf)
-	if [ "$batch" = review ]; then
-		set -- full small empty single broken
-	else
-		set -- bench_off bench_on
-	fi
+review | look | perf)
+	case $batch in
+	review) set -- full small empty single broken ;;
+	look) set -- full small single ;;
+	perf) set -- bench_off bench_on ;;
+	esac
 	for part in "$@"; do
 		bash "$here/chart_stills.sh" "$part"
 	done

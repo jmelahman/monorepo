@@ -9,12 +9,12 @@
     {"id":"attempts","from":"intervals","scope":"all","steps":[
       ["filter",["=","$step",["floor","@step_number"]]],
       ["join","selected_workout",[["revision","revision"]],[["steps","matched"]]],
-      ["filter",[">","$matched",0]],["formula","date",["day","$start"]]
+      ["filter",[">","$matched",0]]
     ]}
   ],
-  "views":[{"x":["time","day","Ride day"],"y":["linear","W","Average power"],"layers":[
-    {"data":"attempts","mark":"bar","x":"date","y":"actual_w","role":"sky","label":"Actual",
+  "views":[{"x":["category","ride-date","Ride date"],"y":["linear","W","Average power"],"layers":[
+    {"data":"attempts","mark":"bar","x":"start","y":"actual_w","role":"sky","label":"Actual",
       "tip":[["label","raw","Step"],["seconds","s","Ridden"]]},
-    {"data":"attempts","mark":"bar","style":"tick","x":"date","y":"planned_w","role":"ink","label":"Target"}
+    {"data":"attempts","mark":"bar","style":"tick","x":"start","y":"planned_w","role":"ink","label":"Target"}
   ]}]
 }

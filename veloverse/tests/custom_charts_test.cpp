@@ -188,8 +188,8 @@ static void Examples()
 	assert(Evaluate(Compile(File("power-comparison")), C, S).Error == EError::Invalid);
 	C.Inputs.clear();
 	const auto Scatter = Run("cadence", C, S);
-	Near(Get(Scatter, 0, "cadence"), 92.5);
-	Near(Get(Scatter, 0, "power"), 1012.5);
+	Near(Get(Scatter, 0, "rpm_low"), 90);
+	Near(Get(Scatter, 0, "w_low"), 1000);
 	Near(Get(Scatter, 0, "seconds"), 2200);
 	const auto Zones = Run("zones", C, S);
 	Near(Get(Zones, 0, "seconds", 2), 30);
@@ -203,7 +203,7 @@ static void Examples()
 	Near(Get(Drift, 2, "drift", 1), 20);
 	const auto Hist = Run("histogram", C, S);
 	assert(Hist.Rows(0) == 3);
-	Near(Get(Hist, 0, "low"), 250);
+	Near(Get(Hist, 0, "low"), 240);
 	Near(Get(Hist, 0, "rides"), 1);
 	const auto Ramp = Run("ramp", C, S);
 	Near(Get(Ramp, 0, "load"), 40);
@@ -593,7 +593,7 @@ static void CompactCards()
 	assert(ChartDate(0,false,false)=="1 Jan" && ChartDate(0,false,true)=="1 Jan 1970");
 	assert(ChartDate(0,true,false)=="Jan");
 	assert(FormatUnit(5,"s")=="5 s" && FormatUnit(60,"s")=="1 min" &&
-	       FormatUnit(1200,"s")=="20 min" && FormatUnit(3600,"s")=="1 hr" && FormatUnit(28800,"s")=="8 h");
+	       FormatUnit(1200,"s")=="20 min" && FormatUnit(3600,"s")=="1 h" && FormatUnit(4500,"s")=="1 h 15 min" && FormatUnit(2700,"s")=="45 min" && FormatUnit(28800,"s")=="8 h");
 	const FAxis Duration{EScale::Log,"s","Duration"};
 	const FResult Empty;
 	const Detail::FDomain Log{Duration,Empty,EType::Number,1,3600,{}};
@@ -613,6 +613,42 @@ static void CompactCards()
 		assert(std::any_of(P.Shapes.begin(),P.Shapes.end(),[&](const auto& G){
 			return G.Mark==EMark::Bar && std::abs(G.Rect.X+G.Rect.W/2-Tick.At)<.001f && G.Rect.W<=MaxBarWidth;
 		}));
+	const auto Hour=Compile(File("hour"));
+	const auto Clock=[&](int Count){
+		auto Rides=Demo();
+		Rides.resize(Count,Rides.back());
+		const auto Data=Evaluate(Hour,Context(),Source(Rides));
+		return Layout(Hour,Data,{0,0,Card.W,302});
+	};
+	const auto One=Clock(1);
+	assert(One.Panels[0].Y.size()==1 && One.Panels[0].Y.back().Label=="1 ride");
+	const auto Many=Clock(35);
+	const auto& Rings=Many.Panels[0].Y;
+	assert(Rings.back().Label=="35 rides");
+	assert(Rings[Rings.size()-2].Label.empty());
+	for (const auto& Tick : Rings) assert(Tick.Label.find('.')==std::string::npos);
+
+	const auto Repeat=Plot("repeat-interval");
+	std::vector<FRect> Bars;
+	for (const auto& G : Repeat.Shapes) if (G.Layer==0) Bars.push_back(G.Rect);
+	assert(Bars.size()>=3);
+	for (auto It=Bars.begin()+1; It!=Bars.end(); ++It)
+	{
+		assert(std::abs(It->W-Bars.front().W)<.001f);
+		assert(std::abs((It->X-(It-1)->X)-(Bars[1].X-Bars[0].X))<.001f);
+	}
+	assert(ChartInputRow>32);
+
+	const auto Hist=Plot("histogram");
+	const auto& Edges=Hist.Panels.front().X;
+	assert(Edges.size()>=4);
+	for (const auto& G : Hist.Shapes)
+	{
+		assert(G.Rect.W > MaxBarWidth);
+		assert(std::any_of(Edges.begin(),Edges.end(),[&](const auto& Tick){
+			return std::abs(Tick.At-G.Rect.X+1.5f)<.001f;
+		}));
+	}
 	const auto Priority=Plot("intensity");
 	assert(Priority.Legend.size()==3 && Priority.Legend[0].Text=="Easy" &&
 	       Priority.Legend[1].Text=="Moderate" && Priority.Legend[2].Text=="Hard");

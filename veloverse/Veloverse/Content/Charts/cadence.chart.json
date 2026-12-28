@@ -6,13 +6,12 @@
       ["bin","rpm",0,200,5,"rpm_low","rpm_high"],
       ["bin","watts",0,2000,25,"w_low","w_high"],
       ["filter",["and",["not",["isnull","$rpm_low"]],["not",["isnull","$w_low"]]]],
-      ["group",["rpm_low","rpm_high","w_low","w_high"],[["seconds","count",null]]],
-      ["formula","cadence",["+","$rpm_low",2.5]],["formula","power",["+","$w_low",12.5]]
+      ["group",["rpm_low","rpm_high","w_low","w_high"],[["seconds","count",null]]]
     ]},
     {"id":"guides","from":"one","steps":[["formula","cadence",90],["formula","power","@ftp_w"]]}
   ],
   "views":[{"x":["linear","rpm","Cadence"],"y":["linear","W","Power"],"layers":[
-    {"data":"scatter","mark":"point","x":"cadence","y":"power","size":"seconds","x_range":["rpm_low","rpm_high"],"y_range":["w_low","w_high"],"tip":[["seconds","s","Time in bucket"]]},
+    {"data":"scatter","mark":"cell","x":"rpm_low","x2":"rpm_high","y":"w_low","y2":"w_high","color":"seconds","x_range":["rpm_low","rpm_high"],"y_range":["w_low","w_high"],"tip":[["seconds","s","Time in bucket"]]},
     {"data":"guides","mark":"rule","x":"cadence","role":"muted","label":"90 rpm"},
     {"data":"guides","mark":"rule","y":"power","role":"muted","label":"Current FTP"}
   ]}]

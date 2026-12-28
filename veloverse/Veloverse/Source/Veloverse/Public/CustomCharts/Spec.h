@@ -209,7 +209,7 @@ inline bool OneOf(std::string_view Value, std::initializer_list<std::string_view
 inline bool Unit(std::string_view Value)
 {
 	return OneOf(Value, {"raw","day","s","distance","height","speed","mass","W","rpm","bpm","kJ","W/bpm","W/kg","kJ/kg",
-	                     "%","points","weekday","month","clock-hour"});
+	                     "%","points","weekday","month","clock-hour","rides","ride-date"});
 }
 inline bool Compatible(EType A, EType B) { return A == B || A == EType::Null || B == EType::Null; }
 
@@ -618,7 +618,8 @@ class FCompiler
 			return false;
 		Out.Scale = Scale == "linear" ? EScale::Linear : Scale == "log" ? EScale::Log :
 		            Scale == "time" ? EScale::Time : EScale::Category;
-		if ((Out.Scale == EScale::Category && Out.Unit != "raw") ||
+		if ((Out.Scale == EScale::Category && !OneOf(Out.Unit, {"raw","ride-date"})) ||
+		    (Out.Unit == "ride-date" && Out.Scale != EScale::Category) ||
 		    (Out.Scale == EScale::Time && !OneOf(Out.Unit, {"day","month"}))) return false;
 		if (V->Array.size() == 4)
 		{
@@ -658,7 +659,8 @@ class FCompiler
 		    (!String(Role, L.Role) || !OneOf(L.Role, {"accent","ink","muted","sky","heart","fatigue","ok","zones"}))) return false;
 		if (const auto* Label = V.Find("label"); Label && !String(Label, L.Label)) return false;
 		if (const auto* Style = V.Find("style"); Style &&
-		    (!String(Style,L.Style) || L.Mark != EMark::Bar || !OneOf(L.Style,{"tick","inset"}))) return false;
+		    (!String(Style,L.Style) || !((L.Mark == EMark::Bar && OneOf(L.Style,{"tick","inset"})) ||
+		                                  (L.Mark == EMark::Line && L.Style == "markers")))) return false;
 		if (const auto* Entries = V.Find("series_style"))
 		{
 			if (L.Series < 0 || Chart.Types[L.Series] != EType::Text || !Tuple(*Entries,1,16)) return false;
@@ -709,7 +711,7 @@ class FCompiler
 		    (View.Polar ? !OneOf(Mark, {"arc","point"}) : L.Mark == EMark::Arc)) return false;
 		const auto Position = [&](const FAxis& AxisSpec, int Primary, int Secondary)
 		{
-			return AxisSpec.Scale == EScale::Category ? Secondary < 0 :
+			return AxisSpec.Scale == EScale::Category ? Secondary < 0 && (AxisSpec.Unit != "ride-date" || Numeric(Primary)) :
 			    ((Primary < 0 || Numeric(Primary)) && (Secondary < 0 || Numeric(Secondary)));
 		};
 		if (!Position(View.X, L.X, L.X2) || !Position(View.Y, L.Y, L.Y2) ||

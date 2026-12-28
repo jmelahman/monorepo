@@ -18,6 +18,7 @@ inline std::string FormatUnit(double Value, std::string_view Unit, EScale Scale 
 		return Value >= 0 && Value <= 24 && Whole(Value) ? Two(static_cast<unsigned>(Value)) + ":00" : "—";
 	if (Unit == "month" && Scale != EScale::Time)
 		return Value >= 1 && Value <= 12 && Whole(Value) ? std::string(Months[static_cast<int>(Value) - 1]) : "—";
+	if (Unit == "ride-date") return FormatUnit(std::floor(Value / 86400.),"day",EScale::Time);
 	if (Unit == "day" || Unit == "month")
 	{
 		if (!Detail::CivilDay(Value)) return "—";
@@ -34,12 +35,13 @@ inline std::string FormatUnit(double Value, std::string_view Unit, EScale Scale 
 		const auto Seconds = static_cast<unsigned long long>(std::floor(std::abs(Value)));
 		const std::string Sign = Value < 0 && Seconds != 0 ? "−" : "";
 		const auto Hours=Seconds/3600, Minutes=Seconds/60%60, Tail=Seconds%60;
-		if (Hours) return Sign + std::to_string(Hours) + (Minutes ? " h " + std::to_string(Minutes) + " min" : Hours == 1 ? " hr" : " h");
+		if (Hours) return Sign + std::to_string(Hours) + (Minutes ? " h " + std::to_string(Minutes) + " min" : " h");
 		if (Minutes) return Sign + std::to_string(Minutes) + " min" + (Tail ? " " + std::to_string(Tail) + " s" : "");
 		return Sign + std::to_string(Tail) + " s";
 	}
 	std::string_view Suffix = Unit;
 	if (Unit == "raw") Suffix = {};
+	else if (Unit == "rides") Suffix = Value == 1 ? "ride" : "rides";
 	else if (Unit == "distance") { Value /= Imperial ? 1609.344 : 1000.0; Suffix = Imperial ? "mi" : "km"; }
 	else if (Unit == "height") { if (Imperial) Value *= 3.28084; Suffix = Imperial ? "ft" : "m"; }
 	else if (Unit == "mass") { if (Imperial) Value *= 2.20462; Suffix = Imperial ? "lb" : "kg"; }

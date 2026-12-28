@@ -258,7 +258,7 @@ struct FWorker
 						    Display,V.Unit,Ch::EScale::Linear,Q.Imperial));
 						break;
 					}
-				Card->ControlsHeight = (!Card->Chart.Inputs.empty() ? 30.f : 0.f) +
+				Card->ControlsHeight = (!Card->Chart.Inputs.empty() ? Ch::ChartInputRow : 0.f) +
 				    (!Card->Choices.empty() ? 33.f : 0.f) + (!Card->Readouts.empty() ? 25.f : 0.f);
 				const auto MakeLayout=[&] {
 					Card->Plot = Ch::Layout(Card->Chart,Card->Data,{12,0,static_cast<float>(Q.Width-24),
@@ -465,7 +465,7 @@ void ChartPlot(const FPainter& P, const FCard& Card, float X, float Y, const FLi
 					Ring.Emplace(Cx + FMath::Cos(A)*Rad*Tick.At, Cy + FMath::Sin(A)*Rad*Tick.At);
 				}
 				P.Lines(MoveTemp(Ring),InkA(.15f),1.f);
-				P.Text(Cx+.707f*Rad*Tick.At+6, Cy-.707f*Rad*Tick.At, ToText(Tick.Label) + (Tick.At>.99f ? TEXT(" rides") : TEXT("")), Font, Soft);
+				if (!Tick.Label.empty()) P.Text(Cx+.707f*Rad*Tick.At+6, Cy-.707f*Rad*Tick.At, ToText(Tick.Label), Font, Soft);
 			}
 			P.Text(Cx, Cy-Rad-7, TEXT("00:00"), Font, Soft, EAlign::Centre);
 			P.Text(Cx+Rad+8, Cy+5, TEXT("06:00"), Font, Soft);
@@ -481,7 +481,11 @@ void ChartPlot(const FPainter& P, const FCard& Card, float X, float Y, const FLi
 			const auto& Layer = Card.Chart.Views[G.View].Layers[G.Layer];
 			const auto& Legend = L.Legend[G.Legend];
 			auto C = ChartColour(Legend, Accent);
-			if (G.Shade >= 0) C = FMath::Lerp(Hex(0x283230), C, G.Shade);
+			if (G.Shade >= 0)
+			{
+				const bool Heat = G.Mark == Ch::EMark::Cell && Card.Chart.Views[G.View].Y.Unit != "weekday";
+				C = FMath::Lerp(Hex(0x283230), C, Heat ? .20f+.80f*G.Shade : G.Shade);
+			}
 			const float Lx = X + G.Rect.X, Ly = Y + G.Rect.Y, W = G.Rect.W, H = G.Rect.H;
 			switch (G.Mark)
 			{
@@ -503,7 +507,13 @@ void ChartPlot(const FPainter& P, const FCard& Card, float X, float Y, const FLi
 					}
 				}
 				if (Line.Num() == 1) Mesh.Fan(Line[0].X, Line[0].Y, 3, 0, 2*PI, 8, C.ToFColor(true));
-				else { Mesh.Flush(); P.Lines(MoveTemp(Line), C, 2.f); }
+				else
+				{
+					Mesh.Flush();
+					P.Lines(MoveTemp(Line), C, 2.f);
+					if (Layer.Style == "markers" && Card.Data.Rows(Layer.Stream) <= 12)
+						for (const auto& V : G.Path) Mesh.Fan(X+V.Top.X,Y+V.Top.Y,4.f,0,2*PI,16,C.ToFColor(true));
+				}
 				break;
 			}
 			case Ch::EMark::Bar: case Ch::EMark::Cell: case Ch::EMark::Band:
@@ -638,7 +648,7 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float Origin, float Section
 		C.Panel(X, Y, W, CardH);
 		if (bKeys && (Focus==Key || Focus.StartsWith(Key+TEXT("_"))))
 			P.Border(X+2,Y+2,W-4,CardH-4,13,Ink,2.f);
-		const auto TitleFont=P.Font("Bold",22.f);
+		const auto TitleFont=P.Font("Bold",20.f);
 		float LegendWidth=0.f;
 		const float LegendLabelLimit = FMath::Min(260.f,W-62.f);
 		if (Card)
@@ -646,7 +656,7 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float Origin, float Section
 				if (!L.Text.empty() && !L.Guide)
 					LegendWidth += P.Width(P.Fit(ToText(L.Text),Font,LegendLabelLimit),Font)+30;
 		const bool Inline = Card && Card->LegendHeight==0 && LegendWidth>0;
-		P.Text(X+18,Y+34,P.Fit(Title,TitleFont,W-38-(Inline ? LegendWidth+12 : 0)),TitleFont,Ink);
+		P.Text(X+28,Y+34,P.Fit(Title,TitleFont,W-56-(Inline ? LegendWidth+12 : 0)),TitleFont,Ink);
 		C.Hit(Key,X+2,Y+2,W-4,40).OnClick = [Menu = &C.Menu, Id, Key, Title] {
 			if (!Menu->CustomCharts) return;
 			Menu->Focus = Key;
@@ -673,14 +683,14 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float Origin, float Section
 			P.Text(X + W/2, Y + CardH/2, P.Fit(Message, Font, W-48), Font, Muted, EAlign::Centre);
 		}
 		if (!Card) continue;
-		float Lx=Inline ? X+W-16-LegendWidth : X+18;
+		float Lx=Inline ? X+W-28-LegendWidth : X+28;
 		float Ly=Inline ? Y+33 : Y+53;
 		for (const auto& Legend : Card->Plot.Legend)
 		{
 			if (Legend.Text.empty() || Legend.Guide) continue;
 			const auto Label=P.Fit(ToText(Legend.Text),Font,LegendLabelLimit);
 			const float Width=P.Width(Label,Font)+30;
-			if (!Inline && Lx+Width>X+W-14) {Lx=X+18; Ly+=16;}
+			if (!Inline && Lx+Width>X+W-14) {Lx=X+28; Ly+=16;}
 			if (!Inline && Ly>Y+53+Card->LegendHeight-5) break;
 			const auto Col=ChartColour(Legend,C.Accent);
 			if (Legend.Ramp)
@@ -691,7 +701,7 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float Origin, float Section
 		}
 		float ControlY=Y+43+Card->LegendHeight;
 		const float Controls=FMath::Min(245.f,(W-40)/FMath::Max(1.f,Card->Chart.Inputs.size()));
-		float Cx=X+18;
+		float Cx = X + 28;
 		for (const auto& Input : Card->Chart.Inputs)
 		{
 			auto& Values = State.Inputs[Id];
@@ -718,7 +728,7 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float Origin, float Section
 			Hits.Last().OnRight = [Change]{ Change(1); };
 			Cx += Controls;
 		}
-		if (!Card->Chart.Inputs.empty()) ControlY+=30;
+		if (!Card->Chart.Inputs.empty()) ControlY+=Ch::ChartInputRow;
 		if (!Card->Choices.empty())
 		{
 			const auto& Ride=Card->Choices[Card->Pick];
@@ -729,15 +739,24 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float Origin, float Section
 				const auto& A=*At->second;
 				S.Selection[Id]=A.Choices[std::clamp(A.Pick+Dir,0,static_cast<int>(A.Choices.size())-1)].Id;
 			};
-			const float Rx=X+18, Rw=FMath::Min(W-36,430.f);
-			C.Button(Key+TEXT("_prev"),Rx,ControlY,29,26,TEXT("‹"),EButton::Outline,[Change]{Change(1);});
-			C.Button(Key+TEXT("_next"),Rx+Rw-29,ControlY,29,26,TEXT("›"),EButton::Outline,[Change]{Change(-1);});
+			const float Rx=X+28, Rw=FMath::Min(W-36,430.f);
+			const auto Arrow=[&](const TCHAR* Suffix, const TCHAR* Label, float At, int Dir) {
+				if (const auto Pick=Card->Pick+Dir; Pick>=0 && Pick<static_cast<int>(Card->Choices.size()))
+					C.Button(Key+Suffix,At,ControlY,29,26,Label,EButton::Outline,[Change,Dir]{Change(Dir);});
+				else
+				{
+					P.Border(At,ControlY,29,26,10.f,InkA(.12f));
+					P.Text(At+14.5f,ControlY+18,Label,Font,InkA(.30f),EAlign::Centre);
+				}
+			};
+			Arrow(TEXT("_prev"),TEXT("‹"),Rx,1);
+			Arrow(TEXT("_next"),TEXT("›"),Rx+Rw-29,-1);
 			P.Text(Rx+39,ControlY+18,P.Fit(ToText(Ride.Date+" · "+Ride.Name),Font,Rw-79),Font,Ink);
 			ControlY+=33;
 		}
 		if (!Card->Readouts.empty())
 		{
-			float Rx=X+18;
+			float Rx=X+28;
 			for (const auto& [Label, Value] : Card->Readouts)
 			{
 				auto Text=P.Fit(ToText(Label+": "+Value),P.Font("Bold",16),

@@ -6,6 +6,6 @@
     ["group",["month_first"],[["value","mean","efficiency"],["count","count","efficiency"]]]
   ]}],
   "views":[{"x":["time","month","Month"],"y":["linear","W/bpm","Efficiency"],"layers":[
-    {"data":"monthly","mark":"line","x":"month_first","y":"value","tip":[["count","raw","Rides with efficiency"]]}
+    {"data":"monthly","mark":"line","style":"markers","x":"month_first","y":"value","tip":[["count","raw","Rides with efficiency"]]}
   ]}]
 }
