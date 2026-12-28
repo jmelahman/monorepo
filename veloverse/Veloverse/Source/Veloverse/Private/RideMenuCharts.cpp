@@ -2249,8 +2249,8 @@ void URideMenu::FocusChartForTour(int32 Id)
 	bKeys = true;
 }
 
-// The demo tour uses the same press handlers as keyboard/controller input. Its
-// waits describe UI/worker state, not machine-dependent sleep intervals.
+// Drive the demo using both named actions and the widget's real input handlers.
+// Wait for UI/worker state rather than assuming a save has finished.
 bool URideMenu::DriveChartEditorForTour(FStringView Step)
 {
 	if (Step==TEXT("place")) return PlaceChartForTour(0);
@@ -2262,6 +2262,15 @@ bool URideMenu::DriveChartEditorForTour(FStringView Step)
 		ChartFocus(Key);
 		Press(Key);
 		return true;
+	};
+	const auto KeyDown=[this](const FKey& Key, const FModifierKeysState& Mods=FModifierKeysState())
+	{
+		return NativeOnKeyDown(GetCachedGeometry(),FKeyEvent(Key,Mods,0,false,0,0)).IsEventHandled();
+	};
+	const auto InView=[this](const FString& Key)
+	{
+		const auto* H=Find(Key);
+		return H && H->Y>=H->ClipTop && H->Y+H->H<=H->ClipBottom;
 	};
 	const int Fixture=FindLocalChartForTour("weekly_fixture.chart.json");
 	const int Generated=FindLocalChartForTour("training_load_by_ride.chart.json");
@@ -2276,6 +2285,28 @@ bool URideMenu::DriveChartEditorForTour(FStringView Step)
 	    S.Shown.Cards.contains(2) && !S.Shown.Cards.at(2)->Plot.Shapes.empty() && !S.Current.Arrange;
 	if (Step==TEXT("new")) return Do(PickerKey(-1));
 	if (Step==TEXT("use")) return Do(TEXT("graph_use"));
+	if (Step==TEXT("mouse-build"))
+	{
+		const auto* H=Find(TEXT("graph_use"));
+		if (S.Page!=EChartPage::Start || S.Pick!=-1 || !H || !InView(H->Key)) return false;
+		const auto Geometry=GetCachedGeometry();
+		const auto Point=Geometry.LocalToAbsolute(FVector2D(H->X+H->W/2,H->Y+H->H/2)*Scale);
+		return NativeOnMouseButtonDown(Geometry,FPointerEvent(0,Point,Point,
+		    TSet<FKey>{EKeys::LeftMouseButton},EKeys::LeftMouseButton,0.f,FModifierKeysState())).IsEventHandled()
+		    && S.Page==EChartPage::Builder;
+	}
+	if (Step==TEXT("tab-metric"))
+		return Focus==TEXT("graph_name") && KeyDown(EKeys::Tab) && Focus==TEXT("graph_metric");
+	if (Step==TEXT("keyboard-metric"))
+		return Focus==TEXT("graph_metric") && KeyDown(EKeys::Enter) && S.List==EChartList::Metric;
+	if (Step==TEXT("controller-option"))
+	{
+		const auto Previous=Focus;
+		return S.List==EChartList::Metric && KeyDown(EKeys::Gamepad_DPad_Down) && Focus!=Previous
+		    && Focus.StartsWith(TEXT("graph_option_"));
+	}
+	if (Step==TEXT("controller-list-back"))
+		return KeyDown(EKeys::Gamepad_FaceButton_Right) && S.List==EChartList::None && Focus==TEXT("graph_metric");
 	if (Step==TEXT("metric")) return Do(TEXT("graph_metric"));
 	if (Step==TEXT("training")) return Do(OptionKey(static_cast<int>(B::EMetric::Load)));
 	if (Step==TEXT("group")) return Do(TEXT("graph_group"));
@@ -2306,11 +2337,35 @@ bool URideMenu::DriveChartEditorForTour(FStringView Step)
 		    Do(CardKey(Generated)+TEXT("_earlier"));
 	if (Step==TEXT("persisted-order"))
 		return Generated>=0 && S.Shown.Order.size()>1 && S.Shown.Order[S.Shown.Order.size()-2]==Generated;
+	if (Step==TEXT("moved-focus"))
+		return Generated>=0 && Focus==CardKey(Generated)+TEXT("_earlier") && InView(Focus);
+	if (Step==TEXT("edit-created")) return Generated>=0 && Do(CardKey(Generated)+TEXT("_open"));
+	if (Step==TEXT("type-name"))
+	{
+		if (S.Page!=EChartPage::Builder || !Do(TEXT("graph_name"))) return false;
+		const FModifierKeysState Ctrl(false,false,true,false,false,false,false,false,false);
+		if (!KeyDown(EKeys::A,Ctrl)) return false;
+		for (const TCHAR C : FString(TEXT("Unsaved graph")))
+			if (!NativeOnKeyChar(GetCachedGeometry(),FCharacterEvent(C,{},false,0)).IsEventHandled()) return false;
+		return S.Draft.Name==TEXT("Unsaved graph") && S.Draft.Dirty();
+	}
+	if (Step==TEXT("end-typing")) return S.Typing && KeyDown(EKeys::Escape) && !S.Typing;
+	if (Step==TEXT("escape-discard"))
+		return KeyDown(EKeys::Escape) && S.Dialog==EChartDialog::Discard && Focus==TEXT("graph_keep");
+	if (Step==TEXT("returned-to-card"))
+		return Generated>=0 && S.Page==EChartPage::Arrange && Focus==CardKey(Generated)+TEXT("_open") && InView(Focus);
 	if (Step==TEXT("hide-created")) return Generated>=0 && Do(CardKey(Generated)+TEXT("_hide"));
 	if (Step==TEXT("check-hidden"))
 		return Generated>=0 && std::find(S.Shown.Hidden.begin(),S.Shown.Hidden.end(),Generated)!=S.Shown.Hidden.end();
+	if (Step==TEXT("undo-hide")) return Focus==TEXT("graph_undo") && KeyDown(EKeys::Enter);
+	if (Step==TEXT("restore-created")) return Generated>=0 && Do(CardKey(Generated)+TEXT("_restore"));
+	if (Step==TEXT("check-appended")) return Generated>=0 && !S.Shown.Order.empty() && S.Shown.Order.back()==Generated;
 	if (Step==TEXT("delete-created")) return Generated>=0 && Do(CardKey(Generated)+TEXT("_delete"));
-	if (Step==TEXT("delete")) return Do(TEXT("graph_confirm"));
+	if (Step==TEXT("keep-created"))
+		return Focus==TEXT("graph_keep") && KeyDown(EKeys::Gamepad_FaceButton_Bottom) && S.Dialog==EChartDialog::None;
+	if (Step==TEXT("select-delete"))
+		return Focus==TEXT("graph_keep") && KeyDown(EKeys::Gamepad_DPad_Right) && Focus==TEXT("graph_confirm");
+	if (Step==TEXT("delete")) return Focus==TEXT("graph_confirm") && KeyDown(EKeys::Gamepad_FaceButton_Bottom);
 	if (Step==TEXT("check-deleted")) return Generated<0;
 	return false;
 }

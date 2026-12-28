@@ -1183,12 +1183,19 @@ void ARidePlayerController::ChartTour()
 		    TEXT("file-back"),TEXT("cancel"),TEXT("delete-fixture"),TEXT("@delete-confirmation")
 		};
 		static constexpr const TCHAR* Create[] = {
-		    TEXT("place"),TEXT("normal"),TEXT("arrange"),TEXT("add"),TEXT("new"),TEXT("use"),
-		    TEXT("metric"),TEXT("training"),TEXT("group"),TEXT("each-ride"),TEXT("save"),TEXT("move-created"),TEXT("persisted-order")
+		    TEXT("place"),TEXT("normal"),TEXT("arrange"),TEXT("add"),TEXT("mouse-build"),
+		    TEXT("tab-metric"),TEXT("keyboard-metric"),TEXT("controller-option"),TEXT("controller-list-back"),
+		    TEXT("metric"),TEXT("training"),TEXT("group"),TEXT("each-ride"),TEXT("save"),
+		    TEXT("move-created"),TEXT("persisted-order"),TEXT("moved-focus")
 		};
 		static constexpr const TCHAR* Resume[] = {
-		    TEXT("place"),TEXT("normal"),TEXT("arrange"),TEXT("persisted-order"),TEXT("hide-created"),TEXT("check-hidden"),
-		    TEXT("hidden"),TEXT("delete-created"),TEXT("delete-confirmation"),TEXT("delete"),TEXT("check-deleted")
+		    TEXT("place"),TEXT("normal"),TEXT("arrange"),TEXT("persisted-order"),
+		    TEXT("edit-created"),TEXT("type-name"),TEXT("end-typing"),TEXT("escape-discard"),TEXT("discard"),TEXT("returned-to-card"),
+		    TEXT("hide-created"),TEXT("check-hidden"),TEXT("undo-hide"),TEXT("persisted-order"),
+		    TEXT("hide-created"),TEXT("check-hidden"),TEXT("hidden"),TEXT("restore-created"),TEXT("check-appended"),
+		    TEXT("back"),TEXT("hide-created"),TEXT("check-hidden"),TEXT("hidden"),TEXT("delete-created"),
+		    TEXT("delete-confirmation"),TEXT("keep-created"),TEXT("delete-created"),TEXT("delete-confirmation"),
+		    TEXT("select-delete"),TEXT("delete"),TEXT("check-deleted")
 		};
 		const bool Making=Batch==TEXT("builder_create"), Resuming=Batch==TEXT("builder_resume");
 		const int Limit=Making ? UE_ARRAY_COUNT(Create) : Resuming ? UE_ARRAY_COUNT(Resume) : UE_ARRAY_COUNT(Review);

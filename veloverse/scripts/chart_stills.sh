@@ -91,17 +91,26 @@ launch_tour() {
 }
 
 if [[ $batch == builder_flow ]]; then
+	# The tour must never change ride files, even when it saves or archives a graph.
+	ride_hashes() {
+		find "$ue_home/.config/Veloverse/Rides" -type f -print0 | sort -z | xargs -0r sha256sum
+	}
+	ride_hashes >"$demo/rides.before"
+	[ -s "$demo/rides.before" ]
 	launch_tour builder_create
-	[ -f "$charts/training_load_by_ride.chart.json" ]
+	graph=training_load_by_ride.chart.json
+	cp "$charts/$graph" "$demo/created.chart.json"
 	launch_tour builder_resume
-	[ ! -e "$charts/training_load_by_ride.chart.json" ]
-	[ -f "$charts/Deleted/training_load_by_ride.chart.json" ]
+	[ ! -e "$charts/$graph" ]
+	cmp "$demo/created.chart.json" "$charts/Deleted/$graph"
+	ride_hashes >"$demo/rides.after"
+	cmp "$demo/rides.before" "$demo/rides.after"
 	[ -s "$charts/layout.json" ]
 	if grep -q 'training_load_by_ride' "$charts/layout.json"; then
 		echo 'Deleted graph still has a layout entry.' >&2
 		exit 1
 	fi
-	echo 'Graph workflow passed: saved, moved earlier, restarted, hid and archived the graph.'
+	echo 'Graph workflow passed: input, save, reorder, restart, discard, undo, restore and archive; rides unchanged.'
 	exit
 fi
 
