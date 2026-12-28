@@ -171,9 +171,6 @@ into CLIP.wav and fails when more than 0.5% of it is short gaps of exact zeros
   don't rewrite.** After the coast or the forests move, run `nix develop -c python3
   scripts/make_sound_field.py` (`OC_SRC`, `OC_SOUND_FIELD` override its paths). A stale field played
   sea inland and left the forest silent.
-- `bed_rain.wav` is built with its knocks removed (`scripts/repair_rain.py`: nothing 12 dB or more
-  over the rain around it, since the loop repeats every loud drop; it also lists this recording's two
-  drip trains, so a new excerpt needs new times).
 
 ## Jobs and packaged smoke tests
 

@@ -69,7 +69,7 @@ FREESOUND = (
         "Rain on leaves in Admiralty Park - em273 omni with bike helmet baffle",
         "madamdata",
         "CC0 1.0",
-        (("bed_rain.wav", "excerpt, filtered, made into a loop, drip knocks removed, level set"),),
+        (("bed_rain.wav", BED),),
     ),
     Source(
         191427, "bicycle ride clean.wav", "klankbeeld", "CC BY 4.0", (("tire_asphalt.wav", BED),)

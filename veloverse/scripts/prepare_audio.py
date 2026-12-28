@@ -21,7 +21,6 @@ from scipy.io import wavfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import audio_credits
-import repair_rain
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.environ.get("OC_FAB_AUDIO") or "/workspace/ue/fab/audio"
@@ -288,8 +287,6 @@ def write_bed(name: str, layers: list, dur: float, rms: float, start: float = 3.
     peak = float(np.max(np.abs(mix)))
     if peak > 0.92:
         mix *= 0.92 / peak
-    if name == "bed_rain.wav":
-        mix = repair_rain.mend(mix.astype(np.float64), TARGET_SR)  # loud drops knock in it
     write_wav(name, mix)
 
 

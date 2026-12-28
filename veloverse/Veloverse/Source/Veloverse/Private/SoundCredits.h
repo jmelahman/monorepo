@@ -21,7 +21,7 @@ inline const FRideCredit RideSoundCredits[] = {
 	{TEXT("wind blows through marram grass 1229 PM 240726_0842"), TEXT("klankbeeld"), TEXT("CC BY 4.0"), TEXT("cut, filtered, looped, re-levelled"), TEXT("freesound.org/s/768388")},
 	{TEXT("Kalgoorlie Wind #4"), TEXT("kangaroovindaloo"), TEXT("CC BY 4.0"), TEXT("cut, filtered, looped, re-levelled"), TEXT("freesound.org/s/180235")},
 	{TEXT("Storm wind on bridge.wav"), TEXT("juskiddink"), TEXT("CC BY 4.0"), TEXT("high-passed, looped, re-levelled"), TEXT("freesound.org/s/81187")},
-	{TEXT("Rain on leaves in Admiralty Park - em273 omni with bike helmet baffle"), TEXT("madamdata"), TEXT("CC0 1.0"), TEXT("cut, filtered, looped, drip knocks removed, re-levelled"), TEXT("freesound.org/s/719747")},
+	{TEXT("Rain on leaves in Admiralty Park - em273 omni with bike helmet baffle"), TEXT("madamdata"), TEXT("CC0 1.0"), TEXT("cut, filtered, looped, re-levelled"), TEXT("freesound.org/s/719747")},
 	{TEXT("bicycle ride clean.wav"), TEXT("klankbeeld"), TEXT("CC BY 4.0"), TEXT("cut, filtered, looped, re-levelled"), TEXT("freesound.org/s/191427")},
 	{TEXT("VEHBike_Bicycle Wheel Rides On Fine gravel.Close Up_EM"), TEXT("newlocknew"), TEXT("CC BY 4.0"), TEXT("cut, filtered, looped, re-levelled"), TEXT("freesound.org/s/715789")},
 	{TEXT("edge forest 726AM 210221_0257"), TEXT("klankbeeld"), TEXT("CC BY 4.0"), TEXT("cut, mono, filtered, faded, re-levelled"), TEXT("freesound.org/s/593690")},
