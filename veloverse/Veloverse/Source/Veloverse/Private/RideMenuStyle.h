@@ -288,9 +288,11 @@ struct URideMenu::FPaintContext
 		return Wd;
 	}
 	float Segmented(const FString& Key, float X, float Y, const TArray<FString>& Options, int32 Chosen,
-	                TFunction<void(int32)> Pick, float H = 48.f, float Px = 16.f, float MinW = 112.f) const
+	                TFunction<void(int32)> Pick, float H = 48.f, float Px = 16.f, float MinW = 112.f,
+	                bool bQuiet = false) const
 	{
 		using namespace VeloverseMenu;
+		// bQuiet: the chosen one is a tint and an outline with bright text, not a solid chip.
 		const float Wd = SegmentedWidth(Options, Px, MinW);
 		// A dark track with a hairline, like the cards; a lighter slab read as a blue-grey tab (Gemini, h9za).
 		P.Round(X, Y, Wd, H + 10.f, 12.f, InkA(0.03f));
@@ -307,13 +309,21 @@ struct URideMenu::FPaintContext
 			const float L = Lift(Each);
 			if (bOn)
 			{
-				P.Round(At, Y + 5.f, Bw, H, 8.f, Accent);
+				if (bQuiet)
+				{
+					P.Round(At, Y + 5.f, Bw, H, 8.f, WithAlpha(Accent, 0.16f));
+					P.Border(At, Y + 5.f, Bw, H, 8.f, WithAlpha(Accent, 0.75f));
+				}
+				else
+				{
+					P.Round(At, Y + 5.f, Bw, H, 8.f, Accent);
+				}
 			}
 			else if (L > 0.001f)
 			{
 				P.Round(At, Y + 5.f, Bw, H, 8.f, InkA(0.1f * L));
 			}
-			P.Text(At + Bw * 0.5f, Mid(Y + 5.f + H * 0.5f, Px), Options[I], F, bOn ? OnAccent : Ink, EAlign::Centre);
+			P.Text(At + Bw * 0.5f, Mid(Y + 5.f + H * 0.5f, Px), Options[I], F, bOn && !bQuiet ? OnAccent : Ink, EAlign::Centre);
 			Ring(Each, At, Y + 5.f, Bw, H, 8.f);
 			FHit& Out = Hit(Each, At, Y + 5.f, Bw, H);
 			Out.OnClick = [Shared, I] { (*Shared)(I); };

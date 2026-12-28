@@ -2737,7 +2737,10 @@ void URideMenu::PaintPause(FPaintContext& C) const
 	// vv.PauseWorldSettingsTop 1 at the top of it, above the actions.
 	const bool bEnvTop = bShowEnv && CVarPauseWorldTop.GetValueOnGameThread() != 0;
 	const bool bEnvStrip = bShowEnv && !bEnvTop;
-	constexpr float StripH = 130.f, StripGap = 16.f;
+	// Strip: 20 pad, WORLD label (12) and 12, two 44-tall controls 12 apart, 20 pad. Worst case (graphics
+	// offer showing and the ramp test's extra button): card 826 + 16 + strip 164 = 1006 of 1080.
+	constexpr float SegH = 34.f, StripPad = 20.f, StripGap = 16.f;
+	constexpr float StripH = StripPad * 2.f + 12.f + 12.f + 2.f * (SegH + 10.f) + 12.f;
 	const float H = 196.f + Buttons * 70.f + 24.f + (Offer >= 0 ? 116.f : 0.f) + (bEnvTop ? 142.f : 0.f);
 	const float Y = (1080.f - H - (bEnvStrip ? StripH + StripGap : 0.f)) * 0.5f;
 	C.Panel(X, Y, Wd, H, 20.f, 0.88f);
@@ -2852,21 +2855,25 @@ void URideMenu::PaintPause(FPaintContext& C) const
 	{
 		// Last, so Tab reaches it after the pause actions, and below the card, so it reads as the world's
 		// own settings and not a pause action. Weather over Time of day, so Down steps between them.
+		// The strip pads 20 all round and insets 40 like the buttons above. A segmented control draws
+		// SegH + 10 tall (its track), so labels centre on that, and 12 apart keeps the two clear.
 		const FSlateFontInfo LabelFont = P.Font("Bold", 15.f);
 		const float Sy = Y + H + StripGap;
 		C.Panel(X, Sy, Wd, StripH, 16.f, 0.6f);
-		Label(P, X + 28.f, Sy + 18.f, TEXT("World"), Muted, EAlign::Left, 12.f);
-		const float Right = X + Wd - 28.f;
+		Label(P, X + 40.f, Sy + StripPad + 6.f, TEXT("World"), Muted, EAlign::Left, 12.f);
+		const float Right = X + Wd - 40.f;
 		auto Row = [&](const TCHAR* Key, const TCHAR* Name, const TArray<FString>& Options, int32 Chosen,
 		               TFunction<void(int32)> Pick, float Ry)
 		{
 			const float SegW = C.SegmentedWidth(Options, 14.f, 72.f);
-			P.Text(X + 28.f, Mid(Ry + 17.f, 15.f), Name, LabelFont, Soft);
+			P.Text(X + 40.f, Mid(Ry + (SegH + 10.f) * 0.5f, 15.f), Name, LabelFont, Soft);
 			C.Segmented(Key, Right - SegW, Ry, Options, FMath::Clamp(Chosen, 0, Options.Num() - 1), MoveTemp(Pick),
-			            34.f, 14.f, 72.f);
+			            SegH, 14.f, 72.f, true);
 		};
-		Row(TEXT("pause_weather"), TEXT("Weather"), WeatherOpts, Pawn->Profile.Weather, WeatherPick, Sy + 34.f);
-		Row(TEXT("pause_time"), TEXT("Time of day"), TimeOpts, Pawn->Profile.TimeOfDay, TimePick, Sy + 34.f + 46.f);
+		const float First = Sy + StripPad + 12.f + 12.f;
+		Row(TEXT("pause_weather"), TEXT("Weather"), WeatherOpts, Pawn->Profile.Weather, WeatherPick, First);
+		Row(TEXT("pause_time"), TEXT("Time of day"), TimeOpts, Pawn->Profile.TimeOfDay, TimePick,
+		    First + SegH + 10.f + 12.f);
 	}
 }
 
