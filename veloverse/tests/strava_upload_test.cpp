@@ -308,7 +308,18 @@ static void Uploads()
 static void Names()
 {
 	Check(ActivityName("The Grand Tour") == "Veloverse - The Grand Tour", "a route's name");
-	Check(ActivityName("A, then B") == "Veloverse - A, then B", "a changed route's name");
+	Check(ActivityName("A, then B") == "Veloverse - A, then B", "a name is just prefixed");
+	Check(ActivityLabel("A, then B") == "A", "a changed route keeps the first (then)");
+	Check(ActivityLabel("A \xE2\x86\x92 B, then C") == "A", "a changed route keeps the first (arrow)");
+	Check(ActivityLabel("A + Free Ride") == "A", "a free ride keeps the route");
+	Check(ActivityLabel("Solo") == "Solo", "one route stays whole");
+	Check(ActivityLabel("A, then B", "A") == "A", "the saved first route wins");
+	Check(ActivityLabel("Hill, then Dale, then B", "Hill, then Dale") == "Hill, then Dale",
+	      "a route holding the separator survives when saved");
+	Check(ActivityLabel("A, then B", "A", "Sweet Spot 2x20") == "Sweet Spot 2x20", "a workout names the ride");
+	Check(ActivityLabel("", "", "Over-Unders") == "Over-Unders", "a workout with no route");
+	Check(ActivityLabel("") == "" && ActivityName(ActivityLabel("")) == "Veloverse Ride", "nothing known");
+	Check(ActivityName(ActivityLabel("A, then B", "A", "Sweet Spot")) == "Veloverse - Sweet Spot", "workout name");
 	Check(ActivityName("") == "Veloverse Ride", "no route");
 	const std::string Route = "C\xC3\xB4te \xE2\x86\x92 Vael";
 	const std::vector<uint8_t> Body = UploadBody(Route, "r.fit", {1});

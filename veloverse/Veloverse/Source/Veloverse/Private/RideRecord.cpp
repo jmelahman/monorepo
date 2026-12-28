@@ -492,7 +492,7 @@ void FRideRecorder::Tick(float Dt, double Metres, double InWatts, double InCaden
 
 FString FRideRecorder::Save(const FString& Route, float StartMetres, const FRideProfile& Profile,
                            const TArray<FRideClimb>& Climbs, int32 Xp, const FString& MapId, double OriginLat,
-                           double OriginLon) const
+                           double OriginLon, const FString& FirstRoute, const FString& WorkoutName) const
 {
 	if (Recorded.empty() || Recorded.back().Seconds < MinSeconds)
 	{
@@ -505,6 +505,9 @@ FString FRideRecorder::Save(const FString& Route, float StartMetres, const FRide
 	const FString StoredMapId = MapId.IsEmpty() ? FString(UTF8_TO_TCHAR(Veloverse::Maps::DefaultMap().Id)) : MapId;
 	O->SetStringField(TEXT("map"), StoredMapId);
 	O->SetStringField(TEXT("route"), Route);
+	// What Strava names the ride after: the route it began on, or the workout it did.
+	O->SetStringField(TEXT("first_route"), FirstRoute);
+	O->SetStringField(TEXT("workout"), WorkoutName);
 	O->SetNumberField(TEXT("start_m"), StartMetres);
 	O->SetNumberField(TEXT("ftp_w"), Profile.Ftp);
 	O->SetNumberField(TEXT("weight_kg"), Profile.WeightKg);

@@ -214,6 +214,7 @@ public:
 	int32 ActiveRouteIndex = INDEX_NONE;
 	UPROPERTY(Transient) TObjectPtr<URideTrack> ReversedTrack;
 	UPROPERTY(Transient) TObjectPtr<URideTrack> BranchedTrack;
+	FString RideFirstRoute; // the route the ride began on, whatever it changed to
 	FString RideRoutes; // "Coast Loop, then Vael", once the route has changed
 	// Off the route after a junction turn or past a 1-way finish: Track is BranchedTrack, while
 	// ActiveRouteIndex, bRouteReversed and ChosenRoute still name the route it left.

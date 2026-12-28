@@ -5,6 +5,7 @@
 #include "Algo/Reverse.h"
 #include "GameFramework/GameUserSettings.h"
 #include "HAL/FileManager.h"
+#include "HAL/IConsoleManager.h"
 #include "HAL/PlatformProcess.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -2714,21 +2715,31 @@ void URideMenu::PaintStats(FPaintContext& C) const
 
 // ---- Pause ---------------------------------------------------------------------------------------
 
+static TAutoConsoleVariable<int32> CVarPauseWorldTop(
+    TEXT("vv.PauseWorldSettingsTop"), 0,
+    TEXT("1 puts the pause menu's weather and time of day at the top of the card; 0 (default) puts them in their own strip below it."),
+    ECVF_Default);
+
 void URideMenu::PaintPause(FPaintContext& C) const
 {
 	const FPainter& P = C.P;
 	URideMenu* M = &C.Menu;
 	const ARidePawn* Pawn = C.Pawn;
+	// The HUD, power panel included, stays under this shade: the menu is what's in front.
 	Shade(P, C.W, 0.72f);
-	PaintPausePanel(C); // under the pause card, which wins where a narrow screen makes them meet
 	const bool bFinished = Pawn && Pawn->bFinished;
 	const bool bShowEnv = !bFinished && Pawn;
 	const bool bRampActive = !bFinished && Pawn && Pawn->Workout.Active() && !Pawn->Workout.Done() && Pawn->Workout.Workout().bRampTest;
 	const float Wd = 580.f, X = (C.W - Wd) * 0.5f;
 	const int32 Buttons = bFinished ? 5 : (bRampActive ? 7 : 6);
 	const int32 Offer = Pawn ? Pawn->GraphicsOffer : -1; // the graphics suggestion, still unanswered
-	const float H = 196.f + Buttons * 70.f + 24.f + (Offer >= 0 ? 116.f : 0.f) + (bShowEnv ? 142.f : 0.f);
-	const float Y = (1080.f - H) * 0.5f;
+	// World settings (weather, time of day) sit in a strip of their own below the card, or with
+	// vv.PauseWorldSettingsTop 1 at the top of it, above the actions.
+	const bool bEnvTop = bShowEnv && CVarPauseWorldTop.GetValueOnGameThread() != 0;
+	const bool bEnvStrip = bShowEnv && !bEnvTop;
+	constexpr float StripH = 130.f, StripGap = 16.f;
+	const float H = 196.f + Buttons * 70.f + 24.f + (Offer >= 0 ? 116.f : 0.f) + (bEnvTop ? 142.f : 0.f);
+	const float Y = (1080.f - H - (bEnvStrip ? StripH + StripGap : 0.f)) * 0.5f;
 	C.Panel(X, Y, Wd, H, 20.f, 0.88f);
 	P.Text(X + 40.f, Y + 84.f, bFinished ? TEXT("Finished") : TEXT("Paused"), P.Serif(56.f), Ink);
 	if (Pawn)
@@ -2748,6 +2759,40 @@ void URideMenu::PaintPause(FPaintContext& C) const
 		C.Button(Key, X + 40.f, By, Wd - 80.f, 58.f, Text, Style, MoveTemp(Click), Icon);
 		By += 70.f;
 	};
+	// Same words as the ride toolbar (RideOverlay.cpp) and the same saved profile settings.
+	auto Edit = [M](auto Change)
+	{
+		if (ARidePawn* R = M->Rider())
+		{
+			FRideProfile Changed = R->Profile;
+			Change(Changed);
+			R->SetProfile(Changed);
+		}
+	};
+	const TArray<FString> WeatherOpts = {TEXT("Auto"), TEXT("Clear"), TEXT("Overcast"), TEXT("Rain")};
+	const TArray<FString> TimeOpts = {TEXT("Auto"), TEXT("Morning"), TEXT("Midday"), TEXT("Evening")};
+	auto WeatherPick = [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.Weather = I; }); };
+	auto TimePick = [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.TimeOfDay = I; }); };
+	if (bEnvTop)
+	{
+		const float Right = X + Wd - 40.f;
+		auto EnvRow = [&](const TCHAR* Key, const TCHAR* Label, const TArray<FString>& Options, int32 Chosen,
+		                  TFunction<void(int32)> Pick)
+		{
+			const float SegW = C.SegmentedWidth(Options, 14.f, 72.f);
+			P.Text(X + 40.f, Mid(By + 22.f, 16.f), Label, P.Font("Bold", 16.f), Ink);
+			C.Segmented(Key, Right - SegW, By, Options, FMath::Clamp(Chosen, 0, Options.Num() - 1), MoveTemp(Pick),
+			            34.f, 14.f, 72.f);
+		};
+		P.Rect(X + 40.f, By + 2.f, Wd - 80.f, 1.f, InkA(0.08f));
+		By += 16.f;
+		EnvRow(TEXT("pause_weather"), TEXT("Weather"), WeatherOpts, Pawn->Profile.Weather, WeatherPick);
+		By += 54.f;
+		EnvRow(TEXT("pause_time"), TEXT("Time of day"), TimeOpts, Pawn->Profile.TimeOfDay, TimePick);
+		By += 44.f;
+		P.Rect(X + 40.f, By + 13.f, Wd - 80.f, 1.f, InkA(0.08f));
+		By += 28.f;
+	}
 	if (Offer >= 0)
 	{
 		const int32 Now = Pawn->Profile.GraphicsQuality;
@@ -2798,45 +2843,31 @@ void URideMenu::PaintPause(FPaintContext& C) const
 	Add(TEXT("trainer"), TEXT("Trainer and sensors"), EButton::Outline, [M] { M->Show(ERideMenuPage::Sensors); },
 	    Icons::Bluetooth);
 	Add(TEXT("settings"), TEXT("Settings"), EButton::Outline, [M] { M->Show(ERideMenuPage::Settings); }, Icons::Gear);
-	if (bShowEnv)
-	{
-		// Same words as the ride toolbar (RideOverlay.cpp) and the same saved profile settings.
-		auto Edit = [M](auto Change)
-		{
-			if (ARidePawn* R = M->Rider())
-			{
-				FRideProfile Changed = R->Profile;
-				Change(Changed);
-				R->SetProfile(Changed);
-			}
-		};
-		const float Right = X + Wd - 40.f;
-		const TArray<FString> WeatherOpts = {TEXT("Auto"), TEXT("Clear"), TEXT("Overcast"), TEXT("Rain")};
-		const TArray<FString> TimeOpts = {TEXT("Auto"), TEXT("Morning"), TEXT("Midday"), TEXT("Evening")};
-		auto EnvRow = [&](const TCHAR* Key, const TCHAR* Label, const TArray<FString>& Options, int32 Chosen,
-		                  TFunction<void(int32)> Pick)
-		{
-			const float SegW = C.SegmentedWidth(Options, 14.f, 72.f);
-			P.Text(X + 40.f, Mid(By + 22.f, 16.f), Label, P.Font("Bold", 16.f), Ink);
-			C.Segmented(Key, Right - SegW, By, Options, FMath::Clamp(Chosen, 0, Options.Num() - 1), MoveTemp(Pick),
-			            34.f, 14.f, 72.f);
-		};
-		P.Rect(X + 40.f, By + 2.f, Wd - 80.f, 1.f, InkA(0.08f));
-		By += 16.f;
-		EnvRow(TEXT("pause_weather"), TEXT("Weather"), WeatherOpts, Pawn->Profile.Weather,
-		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.Weather = I; }); });
-		By += 54.f;
-		EnvRow(TEXT("pause_time"), TEXT("Time of day"), TimeOpts, Pawn->Profile.TimeOfDay,
-		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.TimeOfDay = I; }); });
-		By += 44.f;
-		P.Rect(X + 40.f, By + 13.f, Wd - 80.f, 1.f, InkA(0.08f));
-		By += 28.f;
-	}
 	// Restarting reloads the level, so an unfinished ride is dropped: say so.
 	Add(TEXT("home"), bFinished ? TEXT("Back to the start") : TEXT("Leave without saving"), EButton::Outline,
 	    [M] { M->Controller()->Restart(); }, Icons::Exit);
 	Add(TEXT("quit"), bFinished ? TEXT("Quit") : TEXT("Quit without saving"), EButton::Outline,
 	    [M] { M->Controller()->Quit(); }, Icons::Leave);
+	if (bEnvStrip)
+	{
+		// Last, so Tab reaches it after the pause actions, and below the card, so it reads as the world's
+		// own settings and not a pause action. Weather over Time of day, so Down steps between them.
+		const FSlateFontInfo LabelFont = P.Font("Bold", 15.f);
+		const float Sy = Y + H + StripGap;
+		C.Panel(X, Sy, Wd, StripH, 16.f, 0.6f);
+		Label(P, X + 28.f, Sy + 18.f, TEXT("World"), Muted, EAlign::Left, 12.f);
+		const float Right = X + Wd - 28.f;
+		auto Row = [&](const TCHAR* Key, const TCHAR* Name, const TArray<FString>& Options, int32 Chosen,
+		               TFunction<void(int32)> Pick, float Ry)
+		{
+			const float SegW = C.SegmentedWidth(Options, 14.f, 72.f);
+			P.Text(X + 28.f, Mid(Ry + 17.f, 15.f), Name, LabelFont, Soft);
+			C.Segmented(Key, Right - SegW, Ry, Options, FMath::Clamp(Chosen, 0, Options.Num() - 1), MoveTemp(Pick),
+			            34.f, 14.f, 72.f);
+		};
+		Row(TEXT("pause_weather"), TEXT("Weather"), WeatherOpts, Pawn->Profile.Weather, WeatherPick, Sy + 34.f);
+		Row(TEXT("pause_time"), TEXT("Time of day"), TimeOpts, Pawn->Profile.TimeOfDay, TimePick, Sy + 34.f + 46.f);
+	}
 }
 
 // ---- A ride's review -----------------------------------------------------------------------------

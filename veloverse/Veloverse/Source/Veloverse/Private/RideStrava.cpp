@@ -322,14 +322,17 @@ void Pump()
 	}
 	// What stays if the game closes before Strava answers.
 	// The route as the ride's file keeps it, not as the review shows it.
-	FString Route;
+	FString Route, Start, WorkoutName;
 	if (const TSharedPtr<FJsonObject> Saved = ReadObject(Ride))
 	{
 		Saved->TryGetStringField(TEXT("route"), Route);
+		Saved->TryGetStringField(TEXT("first_route"), Start);
+		Saved->TryGetStringField(TEXT("workout"), WorkoutName);
 	}
 	Record(Ride, FRideStrava::ERide::Failed, TEXT("The upload was interrupted."), "", Utf8(ResumeId));
 	const std::shared_ptr<Strava::FUpload> Flow = std::make_shared<Strava::FUpload>(
-	    Strava::Site, Tokens(), Utf8(Route), Utf8(FPaths::GetCleanFilename(FitPath)),
+	    Strava::Site, Tokens(), Strava::ActivityLabel(Utf8(Route), Utf8(Start), Utf8(WorkoutName)),
+	    Utf8(FPaths::GetCleanFilename(FitPath)),
 	    std::vector<uint8_t>(Bytes.GetData(), Bytes.GetData() + Bytes.Num()), Utf8(ResumeId));
 	Step(Flow, Flow->Start(Now()), Generation);
 }

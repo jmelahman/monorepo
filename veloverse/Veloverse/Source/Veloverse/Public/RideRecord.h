@@ -190,7 +190,8 @@ public:
 	// Climbs and Xp are what the ride earned, kept for its review.
 	FString Save(const FString& Route, float StartMetres, const FRideProfile& Profile,
 	             const TArray<FRideClimb>& Climbs = {}, int32 Xp = 0, const FString& MapId = FString(),
-	             double OriginLat = Veloverse::Geo::OriginLat, double OriginLon = Veloverse::Geo::OriginLon) const;
+	             double OriginLat = Veloverse::Geo::OriginLat, double OriginLon = Veloverse::Geo::OriginLon,
+	             const FString& FirstRoute = FString(), const FString& WorkoutName = FString()) const;
 	static constexpr double MinSeconds = 30.0;
 
 	// The saved rides, newest first.

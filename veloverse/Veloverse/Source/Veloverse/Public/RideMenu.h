@@ -534,7 +534,6 @@ private:
 	void SetPanelPower3s(bool b3s);
 	void PaintEditablePanel(FPaintContext& C, const VeloversePanel::FPlace& At, float K) const;
 	void PaintPanelSettings(FPaintContext& C, float Left, float Right, float Y) const;
-	void PaintPausePanel(FPaintContext& C) const;
 	void PaintPanelPicker(FPaintContext& C) const;
 
 	bool bFirstLaunchQuality = false;

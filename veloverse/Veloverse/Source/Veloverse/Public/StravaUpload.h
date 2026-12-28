@@ -78,7 +78,37 @@ inline std::string OneLine(const std::string& Value)
 	return Out;
 }
 
-// What the activity is called on Strava, from the route the ride's file keeps.
+// The route a ride began on, from the name its file keeps. Rides saved before the file kept the first
+// route on its own hold every route the rider took, joined by one of these; the first is the start.
+inline std::string FirstRoute(const std::string& Joined)
+{
+	static const char* const Joins[] = {", then ", " \xE2\x86\x92 ", " + Free Ride"};
+	size_t Cut = Joined.size();
+	for (const char* Join : Joins)
+	{
+		const size_t At = Joined.find(Join);
+		if (At != std::string::npos && At > 0 && At < Cut)
+		{
+			Cut = At;
+		}
+	}
+	return Joined.substr(0, Cut);
+}
+
+// What Strava is told the ride was: the workout if it did one, else the route it began on. Route is
+// the file's joined name; Start and Workout are the fields newer files keep (a route may itself
+// hold a separator, which only Start survives). "" if the ride has neither.
+inline std::string ActivityLabel(const std::string& Route, const std::string& Start = "",
+                                 const std::string& Workout = "")
+{
+	if (!Workout.empty())
+	{
+		return Workout;
+	}
+	return Start.empty() ? FirstRoute(Route) : Start;
+}
+
+// What the activity is called on Strava, from ActivityLabel.
 inline std::string ActivityName(const std::string& Route)
 {
 	return Route.empty() ? std::string("Veloverse Ride") : "Veloverse - " + Route;

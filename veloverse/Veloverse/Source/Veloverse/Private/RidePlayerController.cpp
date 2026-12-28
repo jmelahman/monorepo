@@ -504,8 +504,9 @@ void ARidePlayerController::PauseTour()
 		TEXT("ride"),
 		TEXT("pause"),
 		TEXT("shot default"),
-		// First directional press reveals focus on resume; then end, trainer, settings, pause_weather.
-		TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"),
+		// First directional press reveals focus on resume; then end, trainer, settings, home, quit,
+		// and on to the world strip below the card: pause_weather.
+		TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"), TEXT("Down"),
 		TEXT("Right"), TEXT("Right"), TEXT("Right"), // Auto -> Clear -> Overcast -> Rain
 		TEXT("wait"),
 		TEXT("shot weather"),

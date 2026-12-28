@@ -156,20 +156,6 @@ void URideMenu::PaintPanelSettings(FPaintContext& C, float Left, float Right, fl
 	PaintEditablePanel(C, At, K);
 }
 
-// Paused: the HUD's own panel as it rides, lifted out of the shade where it sits.
-void URideMenu::PaintPausePanel(FPaintContext& C) const
-{
-	if (!C.Pawn || !C.Pawn->bStarted || !C.Pawn->Profile.bHud)
-	{
-		return;
-	}
-	// HUD units (720 tall, times the rider's scale, RideOverlay.cpp) in the menu's 1080.
-	const float K = 1.5f * FMath::Clamp(C.Pawn->Profile.HudScale / 100.f, 0.7f, 1.25f) * 0.9f;
-	FPainter Hud{C.P.G, C.P.Out, C.P.Layer, C.P.S * K};
-	VeloversePanel::Paint(Hud, VeloversePanel::Place(*C.Pawn), *C.Pawn, static_cast<float>(C.Pawn->Reading.Watts));
-	C.P.Layer = Hud.Layer;
-}
-
 void URideMenu::PaintPanelPicker(FPaintContext& C) const
 {
 	const FPainter& P = C.P;

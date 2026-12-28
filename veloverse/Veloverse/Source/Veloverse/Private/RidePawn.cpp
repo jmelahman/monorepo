@@ -1004,6 +1004,7 @@ void ARidePawn::UseRoute(int32 Index, bool bReversed)
 	{
 		// Mid-ride: the ride goes on along the new route from its start, its segments and all.
 		RiddenBefore = Ridden();
+		RideFirstRoute = RideFirstRoute.IsEmpty() ? Track->Title : RideFirstRoute;
 		RideRoutes = (RideRoutes.IsEmpty() ? Track->Title : RideRoutes) + TEXT(", then ") + NextTrack->Title;
 		bChangedRoute = true;
 	}
@@ -1397,8 +1398,10 @@ FString ARidePawn::EndRide()
 		const Veloverse::FRideXp Earned = Veloverse::RideXp(S.Metres, S.Climbed, Segments.Results().Num(), Prs, Workout.Done());
 		const FString Route = bChangedRoute ? RideRoutes : Track ? Track->Title : FString();
 		const Veloverse::FMapDef& Map = CurrentMap();
+		const FString FirstRoute = bChangedRoute ? RideFirstRoute : Route;
+		const FString WorkoutName = Workout.Active() ? FString(UTF8_TO_TCHAR(Workout.Workout().Name.c_str())) : FString();
 		SavedRide = Recorder.Save(Route, StartMetres, Used, Climbs, Earned.Total(), CurrentMapId(), Map.OriginLat,
-		                          Map.OriginLon);
+		                          Map.OriginLon, FirstRoute, WorkoutName);
 		Segments.Save(FDateTime::Now().ToIso8601());
 		if (!SavedRide.IsEmpty())
 		{
@@ -3442,6 +3445,7 @@ void ARidePawn::ExecuteJunctionTurn(Veloverse::FLeg ChosenLeg)
 	const float NewDistCm = NewTrack->Nearest(CurPosCm);
 	StartMetres = NewDistCm / 100.f;
 	Distance = static_cast<double>(NewDistCm);
+	RideFirstRoute = RideFirstRoute.IsEmpty() ? Track->Title : RideFirstRoute;
 	RideRoutes = (RideRoutes.IsEmpty() ? Track->Title : RideRoutes) + TEXT(" → ") + DestName;
 	bChangedRoute = true;
 	// ActiveRouteIndex, bRouteReversed and ChosenRoute keep naming the route left, so the Routes
@@ -3511,6 +3515,7 @@ bool ARidePawn::ContinueAfterFinish()
 	const bool bWasOffRoute = IsOffRoute();
 	if (!bWasOffRoute)
 	{
+		RideFirstRoute = RideFirstRoute.IsEmpty() ? FinishedTitle : RideFirstRoute;
 		RideRoutes = (RideRoutes.IsEmpty() ? FinishedTitle : RideRoutes) + TEXT(" + Free Ride");
 	}
 	bChangedRoute = true;
