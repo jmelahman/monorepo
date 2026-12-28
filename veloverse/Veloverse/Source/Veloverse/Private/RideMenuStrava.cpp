@@ -90,6 +90,8 @@ void URideMenu::PaintStravaSettings(FPaintContext& C, float Left, float Right, f
 			       M->StravaId.Reset();
 		       });
 	}
+	Button(TEXT("strava_help"), X, TEXT("Setup help"), EButton::Quiet,
+	       [] { FPlatformProcess::LaunchURL(StravaHelpUrl, nullptr, nullptr); });
 	Y += 64.f;
 	if (!FRideStrava::Message().IsEmpty())
 	{

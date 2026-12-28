@@ -13,6 +13,10 @@ namespace VeloverseMenu
 {
 using namespace VeloversePaint;
 
+inline constexpr const TCHAR* DocsUrl = TEXT("https://veloverse.app/");
+inline constexpr const TCHAR* StravaHelpUrl = TEXT("https://veloverse.app/strava.html");
+inline constexpr const TCHAR* PhoneHelpUrl = TEXT("https://veloverse.app/phone.html");
+
 inline const FLinearColor Ink = Hex(0xF3EEE4);
 inline const FLinearColor Muted = Hex(0xBDB6A8);
 inline const FLinearColor Soft = Hex(0xD6D0C4);

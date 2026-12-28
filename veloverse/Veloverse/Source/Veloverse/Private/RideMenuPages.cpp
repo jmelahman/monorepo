@@ -1731,13 +1731,22 @@ void URideMenu::PaintSensors(FPaintContext& C) const
 		                                                                                    : TEXT("Smart trainer");
 		P.Rect(X + 32.f, Ry, Wd - 64.f, 1.f, InkA(0.08f));
 		Tile(Icon, S.bInUse ? Ink : Muted);
-		P.Text(X + 100.f, Ry + 34.f, P.Fit(S.Name, P.Font("Bold", 19.f), Wd - 300.f), P.Font("Bold", 19.f), Ink);
+		const float Bx = X + Wd - 32.f - 120.f, By = Ry + 16.f;
+		const bool bPhoneBridge = S.Name.StartsWith(TEXT("Phone bridge: "));
+		const float HelpW = bPhoneBridge ? C.ButtonWidth(TEXT("Phone help"), 16.f, false, 16.f) : 0.f;
+		const float HelpX = Bx - 12.f - HelpW;
+		const float NameW = bPhoneBridge ? HelpX - (X + 100.f) - 16.f : Wd - 300.f;
+		P.Text(X + 100.f, Ry + 34.f, P.Fit(S.Name, P.Font("Bold", 19.f), NameW), P.Font("Bold", 19.f), Ink);
 		const float Kw = P.Text(X + 100.f, Ry + 56.f, Kind, P.Font("Medium", 14.f), Muted);
 		if (S.bInUse && !S.bConnected)
 		{
 			P.Text(X + 100.f + Kw, Ry + 56.f, TEXT(" · connecting"), P.Font("Medium", 14.f), Muted);
 		}
-		const float Bx = X + Wd - 32.f - 120.f, By = Ry + 16.f;
+		if (bPhoneBridge)
+		{
+			C.Button(TEXT("phone_help"), HelpX, By, HelpW, 44.f, TEXT("Phone help"), EButton::Quiet,
+			         [] { FPlatformProcess::LaunchURL(PhoneHelpUrl, nullptr, nullptr); }, nullptr, 16.f, false, 10.f);
+		}
 		const FString Key = FString::Printf(TEXT("use%d"), I);
 		if (S.bInUse)
 		{
@@ -2136,18 +2145,17 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 	}
 	else if (Tab == ERideSettingsTab::Credits)
 	{
-		static const TCHAR* DocsUrl = TEXT("https://veloverse.github.io/docs/graphics-guide");
 		static const TCHAR* GithubUrl = TEXT("https://github.com/veloverse/veloverse");
 
 		P.Text(Left, Y + 18.f, P.Fit(TEXT("An open-world indoor cycling simulator with smart-trainer control and structured workouts."), P.Font("Medium", 17.f), InnerW),
 		       P.Font("Medium", 17.f), Soft);
 		Y += 32.f;
 
-		// Quick links to the documentation and the repository.
+		// Quick links to the website and the repository.
 		const float BtnGap = 14.f;
-		const float DocsW = C.ButtonWidth(TEXT("Documentation & tuning guide"), 16.f, true, 22.f);
+		const float DocsW = C.ButtonWidth(TEXT("Veloverse website"), 16.f, true, 22.f);
 		const float GhW = C.ButtonWidth(TEXT("GitHub repository"), 16.f, true, 22.f);
-		C.Button(TEXT("cred_docs"), Left, Y, DocsW, 44.f, TEXT("Documentation & tuning guide"), EButton::Primary,
+		C.Button(TEXT("cred_docs"), Left, Y, DocsW, 44.f, TEXT("Veloverse website"), EButton::Primary,
 		         [] { FPlatformProcess::LaunchURL(DocsUrl, nullptr, nullptr); }, Icons::Globe, 16.f, false, 12.f);
 		C.Button(TEXT("cred_github"), Left + DocsW + BtnGap, Y, GhW, 44.f, TEXT("GitHub repository"), EButton::Outline,
 		         [] { FPlatformProcess::LaunchURL(GithubUrl, nullptr, nullptr); }, Icons::Arrow, 16.f, false, 12.f);
