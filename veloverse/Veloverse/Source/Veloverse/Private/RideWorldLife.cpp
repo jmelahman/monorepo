@@ -1775,6 +1775,8 @@ void URideWorldLife::UpdateGullTransform(FBird& B, const FVector& BodyCenter, fl
 	B.GullComp->SetWorldTransform(FTransform(Rot, BodyCenter - PivotWorld, FVector(Scale)));
 }
 
+constexpr double GullSeabedMaxZCm = -80.0; // seabed at least 0.8 m under the sea plane
+
 static bool IsGullWaterHit(const FHitResult& Hit)
 {
 	const UPrimitiveComponent* Comp = Hit.GetComponent();
@@ -1815,11 +1817,18 @@ bool URideWorldLife::IsOpenWaterPoint(const UWorld* World, double XCm, double YC
 	{
 		return false;
 	}
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(GullOpenWater), false, OwnerPawn.Get());
+	// Trace complex so long curved glTF road_trail / revetment meshes do not cover the harbour bay
+	// with their simple convex hulls (matching ProbeTrafficHeights and URideCattle::Ground).
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(GullOpenWater), true, OwnerPawn.Get());
 	FHitResult Hit;
 	const bool bHit = World->LineTraceSingleByChannel(Hit, FVector(XCm, YCm, TopZCm),
 	                                                  FVector(XCm, YCm, TopZCm - 26000.0), ECC_Visibility, Params);
-	if (!bHit || !IsGullWaterHit(Hit))
+	// Over open water a top-down complex trace hits the sea plane (M_Sea at Z = 0), or — if a cell has
+	// no water collision — the landscape seabed well below sea level. Anything else above it (a pier,
+	// promenade, trail, bridge, boat, lamp, tree, cliff or shallow shore) rejects the point.
+	const bool bSeabed = bHit && Hit.ImpactPoint.Z < GullSeabedMaxZCm && Hit.GetComponent() &&
+	                     Hit.GetComponent()->GetName().Contains(TEXT("Landscape"));
+	if (!bHit || (!bSeabed && !IsGullWaterHit(Hit)))
 	{
 		return false;
 	}
@@ -1842,7 +1851,7 @@ bool URideWorldLife::IsOpenWaterPoint(const UWorld* World, double XCm, double YC
 			}
 		}
 	}
-	OutWaterZCm = Hit.ImpactPoint.Z;
+	OutWaterZCm = bSeabed ? 0.0 : Hit.ImpactPoint.Z;
 	return true;
 }
 
@@ -1918,11 +1927,29 @@ void URideWorldLife::PlaceGullOrbit(const UWorld* World, FBird& B, int32 Index, 
 		B.LowCheckWait = 0.20 + (Index % 4) * 0.07;
 	};
 
-	if (Veloverse::Gull::IsLowGull(Index) && World)
+	TArray<Veloverse::Gull::FPoint2> ActiveLowCenters;
+	const int32 ActiveCap = FMath::Min(Birds.Num(), Q.MaxGulls);
+	for (int32 J = 0; J < ActiveCap; ++J)
+	{
+		if (J == Index)
+		{
+			continue;
+		}
+		const FBird& Other = Birds[J];
+		if (Other.GullComp && Other.bPlacedInZone && Other.bLow && Other.LowSafeFloorZ < Other.WaterBaseZ + 2000.0)
+		{
+			ActiveLowCenters.Add({Other.Center.X / 100.0, Other.Center.Y / 100.0});
+		}
+	}
+
+	const bool bTryLow = World && Veloverse::Gull::CanUseLowLane(ActiveLowCenters.Num(), Q) &&
+	                     (!bInitial || Veloverse::Gull::IsLowGull(Index));
+	if (bTryLow)
 	{
 		const double PreferredSide = bWaterSideResolved ? LakefrontSim.GetCorridor().WaterSide() : -1.0;
 		const double Sides[2] = {PreferredSide, -PreferredSide};
-		static constexpr double OffsetsM[] = {22.0, 28.0, 36.0, 48.0};
+		static constexpr double OffsetsM[] = {22.0, 28.0, 36.0, 46.0, 56.0};
+		const double ClearM = bInitial ? 45.0 : Veloverse::Gull::LowLaneClearM;
 		for (double Side : Sides)
 		{
 			for (double OffsetM : OffsetsM)
@@ -1931,7 +1958,8 @@ void URideWorldLife::PlaceGullOrbit(const UWorld* World, FBird& B, int32 Index, 
 				    bInitial ? Veloverse::Gull::InitialOrbit(Index, RiderM, ForwardM, Q, true, Side, OffsetM)
 				             : Veloverse::Gull::RecentreOrbit(Index, Gen, RiderM, ForwardM, Q, true, Side, OffsetM);
 				double WaterZCm = 0.0;
-				if (Cand.bLow && IsOpenWaterOrbit(World, Cand, RiderZCm, WaterZCm))
+				if (Cand.bLow && Veloverse::Gull::IsLowLaneClear(Cand.Center, ActiveLowCenters, ClearM) &&
+				    IsOpenWaterOrbit(World, Cand, RiderZCm, WaterZCm))
 				{
 					Apply(Cand, WaterZCm);
 					return;

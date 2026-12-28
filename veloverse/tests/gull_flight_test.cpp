@@ -22,9 +22,12 @@ struct FCoastRideStats
 	double MinCamDistM = 1e9;
 	double MaxWidthPx = 0.0;
 	double AvgInFrame = 0.0;
+	double AvgLow = 0.0;
+	int MaxLowSeen = 0;
 };
 
-FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffsetM, bool bMidRideEntry)
+FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffsetM, bool bMidRideEntry,
+                                  bool bIntermittentHeadlands = false)
 {
 	const FQuality Q = Quality(Tier);
 	constexpr double WaterSide = -1.0;
@@ -38,16 +41,63 @@ FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffs
 	};
 	std::vector<FSimGull> Flock(Q.MaxGulls);
 	const FPoint2 Fwd{1.0, 0.0};
+
+	auto IsOpenWaterAt = [&](FPoint2 Center) -> bool
+	{
+		if (!bHasOpenWater)
+		{
+			return false;
+		}
+		if (!bIntermittentHeadlands)
+		{
+			return true;
+		}
+		// Headland blocks open water for 200 m out of every 700 m along the coast.
+		return std::fmod(std::fabs(Center.X), 700.0) < 500.0;
+	};
+
+	auto ActiveLowCenters = [&](int SkipIdx)
+	{
+		std::vector<FPoint2> Out;
+		for (int J = 0; J < Q.MaxGulls; ++J)
+		{
+			if (J != SkipIdx && Flock[J].bPlaced && Flock[J].Orbit.bLow)
+			{
+				Out.push_back(Flock[J].Orbit.Center);
+			}
+		}
+		return Out;
+	};
+
+	auto PlaceOrbit = [&](int Idx, bool bInitial, FPoint2 Rider)
+	{
+		const std::vector<FPoint2> LowCenters = ActiveLowCenters(Idx);
+		const bool bTryLow = CanUseLowLane(static_cast<int>(LowCenters.size()), Q) && (!bInitial || IsLowGull(Idx));
+		const int Gen = bInitial ? 0 : Flock[Idx].Gen++;
+		if (bTryLow)
+		{
+			const FOrbit Cand = bInitial ? InitialOrbit(Idx, Rider, Fwd, Q, true, WaterSide, ShoreOffsetM)
+			                             : RecentreOrbit(Idx, Gen, Rider, Fwd, Q, true, WaterSide, ShoreOffsetM);
+			const double ClearM = bInitial ? 45.0 : LowLaneClearM;
+			if (Cand.bLow && IsLowLaneClear(Cand.Center, LowCenters, ClearM) && IsOpenWaterAt(Cand.Center))
+			{
+				Flock[Idx].Orbit = Cand;
+				return;
+			}
+		}
+		Flock[Idx].Orbit =
+		    bInitial ? InitialOrbit(Idx, Rider, Fwd, Q, false) : RecentreOrbit(Idx, Gen, Rider, Fwd, Q, false);
+	};
+
 	for (int I = 0; I < Q.MaxGulls; ++I)
 	{
-		const bool bLow = bHasOpenWater && IsLowGull(I);
 		if (bMidRideEntry)
 		{
 			Flock[I].Wait = I * ZoneEntryStaggerSec;
 		}
 		else
 		{
-			Flock[I].Orbit = InitialOrbit(I, {0.0, 0.0}, Fwd, Q, bLow, WaterSide, ShoreOffsetM);
+			PlaceOrbit(I, true, {0.0, 0.0});
 			Flock[I].bPlaced = true;
 			Flock[I].bVisible = true;
 		}
@@ -59,6 +109,7 @@ FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffs
 	int Steps1At25 = 0;
 	int Steps3Cull = 0;
 	double SumInFrame = 0.0;
+	double SumLow = 0.0;
 	FCoastRideStats Stats;
 
 	for (int Step = 1; Step <= Steps; ++Step)
@@ -69,10 +120,10 @@ FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffs
 		int InFrame25 = 0;
 		int WithinCull = 0;
 		int InFrameAny = 0;
+		int LowNow = 0;
 		for (int I = 0; I < Q.MaxGulls; ++I)
 		{
 			FSimGull& G = Flock[I];
-			const bool bWantLow = bHasOpenWater && IsLowGull(I);
 			if (!G.bPlaced)
 			{
 				G.Wait -= Dt;
@@ -80,7 +131,7 @@ FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffs
 				{
 					continue;
 				}
-				G.Orbit = RecentreOrbit(I, G.Gen++, Rider, Fwd, Q, bWantLow, WaterSide, ShoreOffsetM);
+				PlaceOrbit(I, false, Rider);
 				G.bPlaced = true;
 			}
 			G.Orbit.AngleRad += G.Orbit.AngularSpeedRad * Dt;
@@ -93,7 +144,7 @@ FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffs
 			if (G.bVisible && (D > HideDistanceM(Q) || ShouldRecycleBehind(D, Ahead)))
 			{
 				G.bVisible = false;
-				G.Orbit = RecentreOrbit(I, G.Gen++, Rider, Fwd, Q, bWantLow, WaterSide, ShoreOffsetM);
+				PlaceOrbit(I, false, Rider);
 				D = OrbitDistanceM(G.Orbit, Rider, Thermal);
 				P = OrbitPos2(G.Orbit);
 				To = Unit2({P.X - Rider.X, P.Y - Rider.Y});
@@ -103,7 +154,7 @@ FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffs
 			{
 				if (D > HideDistanceM(Q))
 				{
-					G.Orbit = RecentreOrbit(I, G.Gen++, Rider, Fwd, Q, bWantLow, WaterSide, ShoreOffsetM);
+					PlaceOrbit(I, false, Rider);
 					D = OrbitDistanceM(G.Orbit, Rider, Thermal);
 					P = OrbitPos2(G.Orbit);
 					To = Unit2({P.X - Rider.X, P.Y - Rider.Y});
@@ -118,6 +169,10 @@ FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffs
 			}
 			if (G.bVisible)
 			{
+				if (G.Orbit.bLow)
+				{
+					++LowNow;
+				}
 				const double GullZ = G.Orbit.AltitudeM + Thermal;
 				const FProjection Proj = ProjectToChaseFrame({P.X, P.Y, GullZ}, Rider, Fwd, WingspanCm(I) / 100.0);
 				Stats.MinCamDistM = std::min(Stats.MinCamDistM, Proj.DistM);
@@ -141,6 +196,8 @@ FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffs
 			}
 		}
 		SumInFrame += InFrameAny;
+		SumLow += LowNow;
+		Stats.MaxLowSeen = std::max(Stats.MaxLowSeen, LowNow);
 		if (InFrame8 >= 3)
 		{
 			++Steps3At8;
@@ -159,6 +216,7 @@ FCoastRideStats SimulateCoastRide(int Tier, bool bHasOpenWater, double ShoreOffs
 	Stats.Share1At25Px = static_cast<double>(Steps1At25) / Steps;
 	Stats.Share3WithinCull = static_cast<double>(Steps3Cull) / Steps;
 	Stats.AvgInFrame = SumInFrame / Steps;
+	Stats.AvgLow = SumLow / Steps;
 	return Stats;
 }
 } // namespace
@@ -216,6 +274,13 @@ int main()
 		}
 		assert(LowMed == 4); // 4 of 12 on Medium
 		assert(LowLow == 2); // 2 of 6 on Low
+		assert(MaxLowGulls(Quality(1)) == 4);
+		assert(MaxLowGulls(Quality(0)) == 2);
+		assert(CanUseLowLane(0, Quality(1)) && CanUseLowLane(3, Quality(1)) && !CanUseLowLane(4, Quality(1)));
+		assert(CanUseLowLane(1, Quality(0)) && !CanUseLowLane(2, Quality(0)));
+		const std::vector<FPoint2> Busy{{100.0, -40.0}};
+		assert(!IsLowLaneClear({120.0, -40.0}, Busy, LowLaneClearM));
+		assert(IsLowLaneClear({100.0 + LowLaneClearM + 1.0, -40.0}, Busy, LowLaneClearM));
 	}
 
 	// 4. Exact 11 s cycle lengths: 3 Flap beats (1.8 s) + 1 Settle (1.2 s) + 2 Glide (8.0 s).
@@ -291,18 +356,31 @@ int main()
 	{
 		const FCoastRideStats Med = SimulateCoastRide(1, true, 22.0, false);
 		std::cout << "5 km coast ride Medium (q=1): >=3@8px=" << (Med.Share3At8Px * 100.0)
-		          << "% >=1@25px=" << (Med.Share1At25Px * 100.0) << "% avg_in_frame=" << Med.AvgInFrame
-		          << " min_cam=" << Med.MinCamDistM << "m max_px=" << Med.MaxWidthPx << "\n";
+		          << "% >=1@25px=" << (Med.Share1At25Px * 100.0) << "% avg_low=" << Med.AvgLow
+		          << " avg_in_frame=" << Med.AvgInFrame << " min_cam=" << Med.MinCamDistM
+		          << "m max_px=" << Med.MaxWidthPx << "\n";
 		assert(Med.MinCamDistM >= MinClosestDistM);
 		assert(Med.Share3At8Px >= 0.60);
 		assert(Med.Share1At25Px >= 0.30);
+		assert(Med.AvgLow >= 2.0 && Med.MaxLowSeen <= MaxLowGulls(Quality(1)));
 
 		const FCoastRideStats MedMid = SimulateCoastRide(1, true, 22.0, true);
 		std::cout << "5 km mid-ride coast entry Medium (q=1): >=3@8px=" << (MedMid.Share3At8Px * 100.0)
-		          << "% >=1@25px=" << (MedMid.Share1At25Px * 100.0) << "% min_cam=" << MedMid.MinCamDistM << "m\n";
+		          << "% >=1@25px=" << (MedMid.Share1At25Px * 100.0) << "% avg_low=" << MedMid.AvgLow
+		          << " min_cam=" << MedMid.MinCamDistM << "m\n";
 		assert(MedMid.MinCamDistM >= MinClosestDistM);
 		assert(MedMid.Share3At8Px >= 0.60);
 		assert(MedMid.Share1At25Px >= 0.30);
+		assert(MedMid.AvgLow >= 2.0);
+
+		const FCoastRideStats MedHeadlands = SimulateCoastRide(1, true, 22.0, false, true);
+		std::cout << "5 km coast w/ headlands Medium (q=1): >=3@8px=" << (MedHeadlands.Share3At8Px * 100.0)
+		          << "% >=1@25px=" << (MedHeadlands.Share1At25Px * 100.0) << "% avg_low=" << MedHeadlands.AvgLow
+		          << " min_cam=" << MedHeadlands.MinCamDistM << "m\n";
+		assert(MedHeadlands.MinCamDistM >= MinClosestDistM);
+		assert(MedHeadlands.Share3At8Px >= 0.60);
+		assert(MedHeadlands.Share1At25Px >= 0.30);
+		assert(MedHeadlands.AvgLow >= 1.5);
 
 		const FCoastRideStats MedNoWater = SimulateCoastRide(1, false, 22.0, false);
 		std::cout << "5 km coast ride Medium no-water fallback: >=3@8px=" << (MedNoWater.Share3At8Px * 100.0)
@@ -313,9 +391,11 @@ int main()
 
 		const FCoastRideStats Low = SimulateCoastRide(0, true, 22.0, false);
 		std::cout << "5 km coast ride Low (q=0): >=3@8px=" << (Low.Share3At8Px * 100.0)
-		          << "% >=1@25px=" << (Low.Share1At25Px * 100.0) << "% avg_in_frame=" << Low.AvgInFrame
-		          << " min_cam=" << Low.MinCamDistM << "m max_px=" << Low.MaxWidthPx << "\n";
+		          << "% >=1@25px=" << (Low.Share1At25Px * 100.0) << "% avg_low=" << Low.AvgLow
+		          << " avg_in_frame=" << Low.AvgInFrame << " min_cam=" << Low.MinCamDistM
+		          << "m max_px=" << Low.MaxWidthPx << "\n";
 		assert(Low.MinCamDistM >= MinClosestDistM);
+		assert(Low.MaxLowSeen <= MaxLowGulls(Quality(0)));
 	}
 
 	// 9. LOD switching with hysteresis and pose throttling.

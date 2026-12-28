@@ -37,7 +37,8 @@ inline constexpr double HighThermalAmpM = 1.2;
 inline constexpr double LowThermalAmpM = 0.8;
 inline constexpr double MaxCameraHeightM = 1.85; // chase camera height above road (~1.806 m)
 inline constexpr double MinClosestDistM = 22.0;
-inline constexpr double WaterMarginM = 8.0; // extra open-water clearance outside a low orbit
+inline constexpr double WaterMarginM = 8.0;    // extra open-water clearance outside a low orbit
+inline constexpr double LowLaneClearM = 50.0;  // min center separation so low gulls stay spaced along the lane
 
 // Visibility & pop-in rules (matching RideCattle's MayAppear pattern).
 inline constexpr double MinBehindAppearM = 60.0; // minimum distance when first appearing behind camera
@@ -153,11 +154,37 @@ inline FPoint2 Unit2(FPoint2 V)
 	return Len > 1e-6 ? FPoint2{V.X / Len, V.Y / Len} : FPoint2{1.0, 0.0};
 }
 
-// About a third of the coastal flock flies low over open water (4 of 12 on Medium, 2 of 6 on Low).
+// About a third of the coastal flock flies low over open water (up to 4 of 12 on Medium, 2 of 6 on Low).
 inline bool IsLowGull(int Index)
 {
 	const int Slot = ((Index % 3) + 3) % 3;
 	return Slot == 0;
+}
+
+inline int MaxLowGulls(const FQuality& Q) { return std::max(1, Q.MaxGulls / 3); }
+
+// True when the low over-water lane still has capacity below the ~1/3 flock target.
+inline bool CanUseLowLane(int ActiveLowCount, const FQuality& Q)
+{
+	return ActiveLowCount < MaxLowGulls(Q);
+}
+
+// True when no other active low-lane orbit center is within ClearM of CandidateCenter.
+template <typename TContainer>
+inline bool IsLowLaneClear(FPoint2 CandidateCenter, const TContainer& ActiveLowCenters,
+                           double ClearM = LowLaneClearM)
+{
+	const double ClearSq = ClearM * ClearM;
+	for (const FPoint2& Other : ActiveLowCenters)
+	{
+		const double Dx = CandidateCenter.X - Other.X;
+		const double Dy = CandidateCenter.Y - Other.Y;
+		if (Dx * Dx + Dy * Dy < ClearSq)
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 // Mix realistic adult herring gull wingspans (115, 133, 151 cm) across both low and high birds.
@@ -180,8 +207,8 @@ inline double OrbitRadiusM(int Index, bool bLow = false)
 	const int Positive = Index < 0 ? 0 : Index;
 	if (bLow)
 	{
-		const int Slot = (Positive / 3) % 4;
-		return 21.0 + Slot * 3.0; // 21, 24, 27, 30 m
+		const int Slot = Positive % 4;
+		return 18.0 + Slot * 2.5; // 18.0, 20.5, 23.0, 25.5 m
 	}
 	const int Slot = Positive % 4;
 	return 34.0 + Slot * 7.0; // 34, 41, 48, 55 m
@@ -192,8 +219,8 @@ inline double OrbitAltitudeM(int Index, bool bLow = false)
 	const int Positive = Index < 0 ? 0 : Index;
 	if (bLow)
 	{
-		const int Slot = (Positive / 3) % 4;
-		return 8.2 + Slot * 2.2; // 8.2, 10.4, 12.6, 14.8 m above road (~10..17 m over harbour water)
+		const int Slot = Positive % 4;
+		return 8.8 + Slot * 1.6; // 8.8, 10.4, 12.0, 13.6 m above road (~11.8..16.6 m over harbour water)
 	}
 	const int Slot = Positive % 4;
 	return MinHighAltitudeM + Slot * 1.6; // 25.1, 26.7, 28.3, 29.9 m (>= 22.09 m above chase camera)
@@ -291,7 +318,7 @@ inline FOrbit InitialOrbit(int Index, FPoint2 RiderM, FPoint2 ForwardM, const FQ
 	if (bLow)
 	{
 		const int Slot = (Index < 0 ? 0 : Index / 3) % 4;
-		const double AheadM = 42.0 + Slot * 42.0; // 42, 84, 126, 168 m ahead
+		const double AheadM = 38.0 + Slot * 54.0; // 38, 92, 146, 200 m ahead (spaced across open water)
 		const double SideM = SideSign * (O.RadiusM + std::max(ShoreOffsetM, MinClosestDistM));
 		O.Center = {RiderM.X + Fwd.X * AheadM + Right.X * SideM, RiderM.Y + Fwd.Y * AheadM + Right.Y * SideM};
 		const double ShorewardYaw = BaseYaw + (SideSign > 0.0 ? -0.5 * Pi : 0.5 * Pi);
