@@ -99,7 +99,7 @@ struct FCursor
 		else
 		{
 			const int More = C < 0x800 ? 1 : C < 0x10000 ? 2 : 3;
-			Out.push_back(static_cast<char>((0xFF (0xF00 >> More) (0xFF << (7 - More))) | (C >> (6 * More))));
+			Out.push_back(static_cast<char>((More == 1 ? 0xC0 : More == 2 ? 0xE0 : 0xF0) | (C >> (6 * More))));
 			for (int I = More - 1; I >= 0; --I) Out.push_back(static_cast<char>(0x80 | ((C >> (6 * I)) & 63)));
 		}
 	}
