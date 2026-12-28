@@ -170,6 +170,11 @@ func sanitizeInline(s string, maxRunes int) string {
 	return out
 }
 
+// scoringBatchSettle lets concurrent notices arriving in the same millisecond
+// burst finish scoring together so they rank by score, without holding ready
+// notices behind a slow call.
+const scoringBatchSettle = 50 * time.Millisecond
+
 type queuedNotice struct {
 	key       string
 	line      string
@@ -177,14 +182,15 @@ type queuedNotice struct {
 	sessionID int64
 	runID     string
 	state     string
-	score     float64            // -1 ranks fallback below even a valid zero
-	cancel    context.CancelFunc // non-nil while scoring
-	queued    time.Time          // first enqueue; a replacement keeps it
+	score     float64                 // -1 ranks fallback below even a valid zero
+	urgent    bool                    // user answers and permission prompts never wait for scoring siblings
+	cancel    context.CancelCauseFunc // non-nil while scoring
+	deadline  time.Time               // when this item's scoring budget ends
+	queued    time.Time               // first enqueue; a replacement keeps it
 }
 
 type targetNoticeQueue struct {
 	items    []*queuedNotice
-	deadline time.Time
 	lastSent map[int64]time.Time
 	wake     chan struct{}
 	cancel   chan struct{}
@@ -206,7 +212,14 @@ func (b *targetNoticeQueue) signal() {
 
 func (item *queuedNotice) stopScoring() {
 	if item.cancel != nil {
-		item.cancel()
+		item.cancel(context.Canceled)
+		item.cancel = nil
+	}
+}
+
+func (item *queuedNotice) expireScoring() {
+	if item.cancel != nil {
+		item.cancel(context.DeadlineExceeded)
 		item.cancel = nil
 	}
 }
@@ -281,22 +294,25 @@ func (q *noticeQueue) enqueue(pty int64, n WorkerNotice, triage NoticeTriage) {
 		runID:     n.RunID,
 		state:     n.State,
 		score:     -1,
+		urgent:    n.WaitingOnUser || n.permissionPrompt != "",
 	}
 
 	q.mu.Lock()
 	tq := q.insertLocked(pty, item)
-	if q.decision != nil || triage != nil || n.permissionPrompt != "" {
+	if q.decision != nil || triage != nil || (q.permission != nil && n.permissionPrompt != "") {
 		select {
 		case q.slots <- struct{}{}:
-			if tq.deadline.IsZero() {
-				timeout := q.scoreTimeout
-				if timeout <= 0 {
-					timeout = systemone.DefaultTimeout
-				}
-				tq.deadline = time.Now().Add(timeout)
+			timeout := q.scoreTimeout
+			if timeout <= 0 {
+				timeout = systemone.DefaultTimeout
 			}
-			ctx, cancel := context.WithDeadline(context.Background(), tq.deadline)
-			item.cancel = cancel
+			item.deadline = time.Now().Add(timeout)
+			dlCtx, dlCancel := context.WithDeadline(context.Background(), item.deadline)
+			ctx, cancelCause := context.WithCancelCause(dlCtx)
+			item.cancel = func(cause error) {
+				cancelCause(cause)
+				dlCancel()
+			}
 			go q.scoreNotice(ctx, tq, item, n, triage)
 		default: // Saturated: leave the notice in the queue unscored.
 		}
@@ -309,11 +325,19 @@ func (q *noticeQueue) enqueue(pty int64, n WorkerNotice, triage NoticeTriage) {
 // PTY. A pending line with the same key is replaced in place. It is never
 // scored: any decision-model annotation is already in the line.
 func (q *noticeQueue) enqueueLine(pty int64, key, line string) {
+	q.enqueueLinePriority(pty, key, line, false)
+}
+
+func (q *noticeQueue) enqueueUrgentLine(pty int64, key, line string) {
+	q.enqueueLinePriority(pty, key, line, true)
+}
+
+func (q *noticeQueue) enqueueLinePriority(pty int64, key, line string, urgent bool) {
 	if q == nil || q.io == nil {
 		return
 	}
 	q.mu.Lock()
-	tq := q.insertLocked(pty, &queuedNotice{key: key, line: line, ptyID: pty, score: -1})
+	tq := q.insertLocked(pty, &queuedNotice{key: key, line: line, ptyID: pty, score: -1, urgent: urgent})
 	q.startLocked(pty, tq)
 	q.mu.Unlock()
 }
@@ -397,62 +421,63 @@ func attentionQuestions() []systemone.Question {
 func (q *noticeQueue) scoreNotice(ctx context.Context, tq *targetNoticeQueue, item *queuedNotice, n WorkerNotice, triage NoticeTriage) {
 	defer func() { <-q.slots }()
 	applied := false
-	if ctx.Err() != nil {
-		return
-	}
 	score := -1.0
 	var permissionTrace *systemone.Trace
 	permissionTagged := false
-	if n.permissionPrompt != "" {
-		permissionTrace = noticeTrace(q, tq, item, n)
-		originalTag := n.Tag
-		n = q.classifyPermission(ctx, permissionTrace, n)
-		permissionTagged = n.Tag != originalTag
-	}
-	if triage != nil {
-		var scored bool
-		n, score, scored = triage(ctx, n)
-		if !scored {
-			score = -1
-		}
-		// Keep successful triage even if the batch deadline passes afterwards.
-		q.mu.Lock()
-		if item.cancel != nil && ctx.Err() == nil {
-			item.line = FormatNotice(n)
-		}
-		q.mu.Unlock()
-	}
+	var attentionTrace *systemone.Trace
+	attentionScored := false
 	line := FormatNotice(n)
-	if n.permissionPrompt == "" && score < 0 && q.decision != nil && ctx.Err() == nil {
-		trace := noticeTrace(q, tq, item, n)
-		res, err := q.decision.Ask(systemone.WithTrace(ctx, trace), renderNoticeState(n, line), attentionQuestions())
-		if err != nil {
-			log.Printf("director: notice attention score failed for session %d (%s), using arrival order: %v", n.SessionID, n.Slug, err)
-		} else if ans, ok := res["attention"]; ok && ans.Type == systemone.KindNoul && ans.Noul >= 0 && ans.Noul <= 1 {
-			score = ans.Noul
-			line = fmt.Sprintf("[attention %.2f] %s", score, line)
-			defer func() {
-				if applied {
-					trace.Applied("")
-				}
-			}()
+	if ctx.Err() == nil {
+		if q.permission != nil && n.permissionPrompt != "" {
+			permissionTrace = noticeTrace(q, tq, item, n)
+			originalTag := n.Tag
+			n = q.classifyPermission(ctx, permissionTrace, n)
+			permissionTagged = n.Tag != originalTag
+		}
+		if triage != nil {
+			var scored bool
+			n, score, scored = triage(ctx, n)
+			if !scored {
+				score = -1
+			}
+			// Keep successful triage even if the deadline passes afterwards.
+			q.mu.Lock()
+			if item.cancel != nil && ctx.Err() == nil {
+				item.line = FormatNotice(n)
+			}
+			q.mu.Unlock()
+		}
+		line = FormatNotice(n)
+		if n.permissionPrompt == "" && score < 0 && q.decision != nil && ctx.Err() == nil {
+			attentionTrace = noticeTrace(q, tq, item, n)
+			res, err := q.decision.Ask(systemone.WithTrace(ctx, attentionTrace), renderNoticeState(n, line), attentionQuestions())
+			if err != nil {
+				log.Printf("director: notice attention score failed for session %d (%s), using arrival order: %v", n.SessionID, n.Slug, err)
+			} else if ans, ok := res["attention"]; ok && ans.Type == systemone.KindNoul && ans.Noul >= 0 && ans.Noul <= 1 {
+				score = ans.Noul
+				line = fmt.Sprintf("[attention %.2f] %s", score, line)
+				attentionScored = true
+			}
 		}
 	}
-	defer func() {
-		if applied && permissionTagged {
-			permissionTrace.Applied("")
-		}
-	}()
 	q.mu.Lock()
-	defer q.mu.Unlock()
-	// Replacement, timeout and Clear revoke this particular item's result.
-	if item.cancel == nil || ctx.Err() != nil {
-		return
+	if item.cancel != nil {
+		// Replacement, timeout and Clear revoke this particular item's result;
+		// errors and timeouts still release the notice immediately.
+		if ctx.Err() == nil {
+			item.line, item.score = line, score
+			applied = true
+		}
+		item.stopScoring()
+		tq.signal()
 	}
-	item.line, item.score = line, score
-	applied = true
-	item.stopScoring()
-	tq.signal()
+	q.mu.Unlock()
+	if applied && attentionScored {
+		attentionTrace.Applied("")
+	}
+	if applied && permissionTagged {
+		permissionTrace.Applied("")
+	}
 }
 
 // noticeTrace identifies a notice-attention call for decision_calls: the
@@ -798,23 +823,68 @@ func (q *noticeQueue) logHoldLocked(target int64, tq *targetNoticeQueue, reason 
 		len(tq.items), target, now.Sub(oldest).Round(time.Second), reason)
 }
 
-// next waits for the batch to settle, but new arrivals cannot extend its
-// deadline. Keep the slice in arrival order even as scores change.
-func (b *targetNoticeQueue) next() *queuedNotice {
-	best := b.items[0]
+// next picks the highest-scored ready notice without blocking on other notices
+// whose decision-model calls are still in flight, so a slow call never delays
+// user answers, permission prompts, or other ready notices. A tiny batchSettle
+// window lets notices arriving in the same millisecond burst finish together so
+// they still rank by score. Any scoring item past its own deadline is released
+// unscored. When no item can be sent yet, next returns nil and the next wakeup
+// time.
+func (b *targetNoticeQueue) next(now time.Time, batchSettle time.Duration) (*queuedNotice, time.Time) {
+	var best, bestUrgent *queuedNotice
+	var soonest, youngSibling time.Time
 	for _, item := range b.items {
 		if item.cancel != nil {
-			if time.Now().Before(b.deadline) {
-				return nil
+			if !item.deadline.IsZero() && !now.Before(item.deadline) {
+				item.expireScoring()
+			} else {
+				if !item.deadline.IsZero() && (soonest.IsZero() || item.deadline.Before(soonest)) {
+					soonest = item.deadline
+				}
+				if batchSettle > 0 && !item.queued.IsZero() {
+					settleAt := item.queued.Add(batchSettle)
+					if now.Before(settleAt) && (youngSibling.IsZero() || settleAt.Before(youngSibling)) {
+						youngSibling = settleAt
+					}
+				}
+				continue
 			}
-			item.stopScoring()
 		}
-		if item.score > best.score {
+		if item.urgent && (bestUrgent == nil || item.score > bestUrgent.score) {
+			bestUrgent = item
+		}
+		if best == nil || item.score > best.score {
 			best = item
 		}
 	}
-	b.deadline = time.Time{}
-	return best
+	if bestUrgent != nil {
+		return bestUrgent, time.Time{}
+	}
+	if best != nil {
+		if !youngSibling.IsZero() {
+			wake := youngSibling
+			if !soonest.IsZero() && soonest.Before(wake) {
+				wake = soonest
+			}
+			return nil, wake
+		}
+		return best, time.Time{}
+	}
+	return nil, soonest
+}
+
+func (q *noticeQueue) batchSettleWindow() time.Duration {
+	if q.scoreTimeout > 0 && q.scoreTimeout < scoringBatchSettle {
+		return q.scoreTimeout
+	}
+	return scoringBatchSettle
+}
+
+func scoringDelay(soonest time.Time, fallback time.Duration) time.Duration {
+	if soonest.IsZero() {
+		return fallback
+	}
+	return max(time.Until(soonest), 0)
 }
 
 func (q *noticeQueue) flushLoop(target int64, tq *targetNoticeQueue) {
@@ -829,10 +899,10 @@ func (q *noticeQueue) flushLoop(target int64, tq *targetNoticeQueue) {
 			q.mu.Unlock()
 			return
 		}
-		item := tq.next()
+		item, soonest := tq.next(time.Now(), q.batchSettleWindow())
 		delay := q.pollInterval
 		if item == nil {
-			delay = time.Until(tq.deadline)
+			delay = scoringDelay(soonest, q.pollInterval)
 			q.logHoldLocked(target, tq, "scoring")
 			q.mu.Unlock()
 		} else {
@@ -853,7 +923,8 @@ func (q *noticeQueue) flushLoop(target int64, tq *targetNoticeQueue) {
 					continue
 				}
 				q.mu.Lock()
-				if q.targets[target] != tq || tq.next() != item {
+				cand, _ := tq.next(time.Now(), q.batchSettleWindow())
+				if q.targets[target] != tq || cand != item {
 					q.mu.Unlock()
 					continue
 				}
@@ -953,7 +1024,7 @@ func (d *Director) NotifyAnswer(ctx context.Context, boardID int64, slug, answer
 		return false
 	}
 	key := fmt.Sprintf("answer:%s:%d", slug, answerNoticeSeq.Add(1))
-	d.notices.enqueueLine(ptyID(target), key, FormatAnswerNotice(slug, answer, question))
+	d.notices.enqueueUrgentLine(ptyID(target), key, FormatAnswerNotice(slug, answer, question))
 	return true
 }
 
@@ -969,7 +1040,7 @@ func (d *Director) NotifyDismissed(ctx context.Context, boardID int64, slug, rea
 		return false
 	}
 	key := fmt.Sprintf("dismiss:%s:%d", slug, answerNoticeSeq.Add(1))
-	d.notices.enqueueLine(ptyID(target), key, FormatDismissedNotice(slug, reason, question))
+	d.notices.enqueueUrgentLine(ptyID(target), key, FormatDismissedNotice(slug, reason, question))
 	return true
 }
 

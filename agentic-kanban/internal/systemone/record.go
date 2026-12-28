@@ -153,6 +153,13 @@ func (r *Recorder) Model() string {
 	return ""
 }
 
+func (r *Recorder) isQueuedAsker() bool {
+	if q, ok := r.inner.(queuedAsker); ok {
+		return q.isQueuedAsker()
+	}
+	return false
+}
+
 // Ask calls the inner Asker and records the call.
 func (r *Recorder) Ask(ctx context.Context, state string, questions []Question) (Result, error) {
 	safeState := PrepareState(state)
@@ -175,7 +182,7 @@ func (r *Recorder) Ask(ctx context.Context, state string, questions []Question) 
 	}
 	if err != nil {
 		c.Error = err.Error()
-		if IsTimeout(err, ctx.Err()) {
+		if IsTimeout(err, ctx.Err()) || IsTimeout(err, context.Cause(ctx)) {
 			c.Status = StatusTimeout
 		} else {
 			c.Status = StatusError

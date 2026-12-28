@@ -96,6 +96,8 @@ type Options struct {
 	MetaReviewRunner friction.Runner
 	// Decision overrides the pending-notice attention scorer; nil disables it.
 	Decision systemone.Asker
+	// ScoreTimeout overrides the per-notice decision timeout (nil uses default).
+	ScoreTimeout *time.Duration
 	// Sandbox leaves sessions non-direct so restricted-profile state/config
 	// tests exercise the real sandbox spec without starting bubblewrap.
 	Sandbox bool
@@ -224,7 +226,8 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 
 	directors := director.New(director.Config{
 		Store: store, Sessions: sessionMgr, AgentIO: opts.DirectorIO, Decision: opts.Decision,
-		StateDir: filepath.Join(dir, "director"), ServerVersion: opts.ServerVersion,
+		ScoreTimeout: opts.ScoreTimeout,
+		StateDir:     filepath.Join(dir, "director"), ServerVersion: opts.ServerVersion,
 	})
 
 	usage := usagerecord.New(store, sessionMgr)

@@ -1211,3 +1211,80 @@ func TestStopDirectorKeepsStaffNotices(t *testing.T) {
 		t.Fatalf("delivered = %q, want staff notice", got)
 	}
 }
+
+func TestNoticeQueueSlowCallDoesNotBlockAnswersOrOtherNotices(t *testing.T) {
+	pty := newFakePTY()
+	q := newNoticeQueue(pty)
+	q.quietWindow = 5 * time.Millisecond
+	q.inputQuietWindow = 5 * time.Millisecond
+	q.pollInterval = 5 * time.Millisecond
+	q.scoreTimeout = 2 * time.Second
+
+	releaseSlow := make(chan struct{})
+	slowStarted := make(chan struct{}, 1)
+	q.decision = askFunc(func(ctx context.Context, state string, _ []systemone.Question) (systemone.Result, error) {
+		if strings.Contains(state, "slug: slow-finish") {
+			select {
+			case slowStarted <- struct{}{}:
+			default:
+			}
+			select {
+			case <-releaseSlow:
+				return systemone.Result{"attention": {Type: systemone.KindNoul, Noul: 0.4}}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return systemone.Result{"attention": {Type: systemone.KindNoul, Noul: 0.9}}, nil
+	})
+	pty.set(1, session.AgentActivity{Running: true, HasOutput: true, LastOutput: time.Now().Add(-time.Second)})
+
+	// Enqueue a slow finished notice; it holds its own scoring goroutine.
+	q.Enqueue(1, WorkerNotice{SessionID: 1, Slug: "slow-finish", State: "finished"})
+	<-slowStarted
+
+	// While slow-finish waits on Kev, a user answer and a permission notice must
+	// both be delivered immediately without waiting for slow-finish.
+	start := time.Now()
+	q.enqueueUrgentLine(ptyID(1), "answer:user-q", FormatAnswerNotice("user-q", "yes", "proceed?"))
+	q.Enqueue(1, WorkerNotice{SessionID: 2, Slug: "perm-worker", State: "waiting", WaitingOnUser: true, Summary: "Waiting for permission: allow bash?"})
+
+	gotTwo := receiveNotices(t, pty, 2)
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("answer/permission waited %v behind slow call; want immediate delivery", elapsed)
+	}
+	joined := strings.Join(gotTwo, "\n")
+	if !strings.Contains(joined, "user-q") || !strings.Contains(joined, "perm-worker") {
+		t.Fatalf("expected user answer and permission prompt first, got:\n%s", joined)
+	}
+
+	// Releasing the slow stub delivers slow-finish at once with its score.
+	close(releaseSlow)
+	gotThird := receiveNotices(t, pty, 1)
+	if !strings.Contains(gotThird[0], "[attention 0.40]") || !strings.Contains(gotThird[0], "slow-finish") {
+		t.Fatalf("slow notice after release = %q", gotThird[0])
+	}
+}
+
+func TestNoticeQueueErrorReleasesImmediately(t *testing.T) {
+	pty := newFakePTY()
+	q := newNoticeQueue(pty)
+	q.quietWindow = 5 * time.Millisecond
+	q.inputQuietWindow = 5 * time.Millisecond
+	q.pollInterval = 5 * time.Millisecond
+	q.scoreTimeout = 30 * time.Second
+	q.decision = askFunc(func(context.Context, string, []systemone.Question) (systemone.Result, error) {
+		return nil, errors.New("connection refused")
+	})
+	pty.set(1, session.AgentActivity{Running: true, HasOutput: true, LastOutput: time.Now().Add(-time.Second)})
+
+	start := time.Now()
+	q.Enqueue(1, WorkerNotice{SessionID: 5, Slug: "err-fast", State: "finished"})
+	got := receiveNotices(t, pty, 1)
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("error took %v to release notice; want immediate release", elapsed)
+	}
+	if got[0] != "[kanban] session 5 (err-fast) finished" {
+		t.Fatalf("notice = %q", got[0])
+	}
+}

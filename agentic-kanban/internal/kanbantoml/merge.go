@@ -145,6 +145,11 @@ func mergeDecision(p, u *DecisionSection) *DecisionSection {
 	merge(&out.Model, func(s *DecisionSection) *string { return s.Model })
 	merge(&out.IdleCapacityCooldown, func(s *DecisionSection) *string { return s.IdleCapacityCooldown })
 	merge(&out.ReadyStallAfter, func(s *DecisionSection) *string { return s.ReadyStallAfter })
+	merge(&out.Timeout, func(s *DecisionSection) *string { return s.Timeout })
+	merge(&out.FinishedTimeout, func(s *DecisionSection) *string { return s.FinishedTimeout })
+	merge(&out.ErrorTimeout, func(s *DecisionSection) *string { return s.ErrorTimeout })
+	merge(&out.CheckinTimeout, func(s *DecisionSection) *string { return s.CheckinTimeout })
+	merge(&out.CheckinTotalTimeout, func(s *DecisionSection) *string { return s.CheckinTotalTimeout })
 	if p != nil && p.CapacityAlertsEnabled != nil {
 		out.CapacityAlertsEnabled = p.CapacityAlertsEnabled
 	}

@@ -32,7 +32,7 @@ func TestShouldWakeRequiresExplicitProbability(t *testing.T) {
 		{systemone.KindChoice, map[string]float64{"wake the SRE agent": 0, "batch as low-signal noise": 1}, false},
 	} {
 		r := Reporter{cfg: Config{DecisionThreshold: 0.5}, decision: wakeAnswer{Type: tc.kind, Choice: "batch as low-signal noise", Probabilities: tc.probs}}
-		if got := r.shouldWake(pendingAlert{}); got != tc.want {
+		if got := r.shouldWake(context.Background(), pendingAlert{}); got != tc.want {
 			t.Errorf("%s %v: wake=%v, want %v", tc.kind, tc.probs, got, tc.want)
 		}
 	}
@@ -58,9 +58,10 @@ func (a slowAnswer) Ask(ctx context.Context, _ string, _ []systemone.Question) (
 }
 
 func TestSplitByWakeScoresSlowBatchInAboutOneTimeout(t *testing.T) {
+	timeout := 80 * time.Millisecond
 	r := Reporter{
-		cfg:      Config{DecisionThreshold: 0.5},
-		decision: slowAnswer{delay: 2 * decisionScoreTimeout},
+		cfg:      Config{DecisionThreshold: 0.5, DecisionTimeout: timeout},
+		decision: slowAnswer{delay: 5 * timeout},
 	}
 	items := make([]pendingAlert, 5)
 	for i := range items {
@@ -72,8 +73,8 @@ func TestSplitByWakeScoresSlowBatchInAboutOneTimeout(t *testing.T) {
 	if len(kept) != 5 || len(deferred) != 0 {
 		t.Fatalf("kept=%d deferred=%d; want 5, 0 (fail open)", len(kept), len(deferred))
 	}
-	if elapsed > 2*decisionScoreTimeout {
-		t.Fatalf("5 slow scores took %v; want about 1x timeout (%v)", elapsed, decisionScoreTimeout)
+	if elapsed > 3*timeout {
+		t.Fatalf("5 slow scores took %v; want about 1x timeout (%v)", elapsed, timeout)
 	}
 	for i, it := range kept {
 		if it.ticketID != int64(i+1) {
@@ -129,7 +130,7 @@ func TestErrorPreTriageFixtureAllowlistAndRedaction(t *testing.T) {
 		total:    3,
 		source:   "panic",
 	}
-	if !r.shouldWake(alert) {
+	if !r.shouldWake(context.Background(), alert) {
 		t.Fatal("expected wake decision")
 	}
 	state := sent.State
@@ -197,5 +198,29 @@ func TestSplitByWakeBoundsConcurrencyAndDefersLowSignal(t *testing.T) {
 		if !it.deferred || it.ticketID != int64(i+1) {
 			t.Fatalf("deferred[%d] = %+v", i, it)
 		}
+	}
+}
+
+func TestSplitByWakeQueuedKevAlertsKeepPerCallLimit(t *testing.T) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(50 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"model":"kev-4b","answers":{"triage":{"type":"choice","choice":"batch as low-signal noise","confidence":0.9,"probabilities":{"wake the SRE agent":0.1,"batch as low-signal noise":0.9}}}}`))
+	}))
+	defer srv.Close()
+
+	// 3 alerts * 50ms = 150ms > 90ms per-call limit, so queued calls must not
+	// lose their limit while waiting for Kev's single request slot.
+	r := Reporter{
+		cfg:      Config{DecisionThreshold: 0.7, DecisionTimeout: 90 * time.Millisecond},
+		decision: systemone.NewKev(srv.URL),
+	}
+	items := []pendingAlert{
+		{ticketID: 1, slug: "e1", title: "err 1", isNew: true, total: 1},
+		{ticketID: 2, slug: "e2", title: "err 2", isNew: true, total: 1},
+		{ticketID: 3, slug: "e3", title: "err 3", isNew: true, total: 1},
+	}
+	kept, deferred := r.splitByWake(items)
+	if len(kept) != 0 || len(deferred) != 3 {
+		t.Fatalf("kept=%d deferred=%d; want 0, 3 (all scored despite queueing)", len(kept), len(deferred))
 	}
 }

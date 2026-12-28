@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -305,5 +307,102 @@ func TestDecodeExplicitZeroNoul(t *testing.T) {
 	res, _, err := decodeAnswers([]byte(`{"answers":{"q":{"type":"noul","noul":0}}}`), map[string]wireQuestion{"q": {Type: KindNoul}})
 	if err != nil || res["q"].Probabilities["false"] != 1 {
 		t.Fatalf("zero noul: %v, %v", res, err)
+	}
+}
+
+func TestKevSerializesRequestsAndQueuedCallsKeepFullLimit(t *testing.T) {
+	var inFlight, maxInFlight atomic.Int32
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := inFlight.Add(1)
+		defer inFlight.Add(-1)
+		for {
+			prev := maxInFlight.Load()
+			if cur <= prev || maxInFlight.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		time.Sleep(60 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"model":"kev-4b","answers":{"q":{"type":"noul","noul":0.4}}}`))
+	}))
+	defer srv.Close()
+
+	kev := NewKev(srv.URL)
+	qs := []Question{{ID: "q", Type: KindNoul, Instructions: "?"}}
+	// Per-call limit (100ms) > single request (60ms), but < two serialized
+	// requests (120ms): the second call must not lose its limit while queued.
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := range 2 {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			ctx, cancel := ApplyCallTimeout(context.Background(), kev, 100*time.Millisecond)
+			defer cancel()
+			_, errs[i] = kev.Ask(ctx, "state", qs)
+		}(i)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("call %d failed: %v", i, err)
+		}
+	}
+	if got := maxInFlight.Load(); got != 1 {
+		t.Fatalf("max concurrent requests to kev = %d; want 1", got)
+	}
+}
+
+func TestKevPriorityGateServesInteractiveBeforeBackground(t *testing.T) {
+	started := make(chan string, 3)
+	releaseFirst := make(chan struct{})
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			State string `json:"state"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		started <- req.State
+		if req.State == "first" {
+			<-releaseFirst
+		}
+		_, _ = w.Write([]byte(`{"model":"kev-4b","answers":{"q":{"type":"noul","noul":0.2}}}`))
+	}))
+	defer srv.Close()
+
+	kev := NewKev(srv.URL)
+	qs := []Question{{ID: "q", Type: KindNoul, Instructions: "?"}}
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() { defer wg.Done(); _, _ = kev.Ask(context.Background(), "first", qs) }()
+	if got := <-started; got != "first" {
+		t.Fatalf("first started = %q", got)
+	}
+	// Queue a background check-in, then an interactive notice.
+	go func() { defer wg.Done(); _, _ = kev.Ask(WithBackground(context.Background()), "checkin", qs) }()
+	time.Sleep(15 * time.Millisecond)
+	go func() { defer wg.Done(); _, _ = kev.Ask(context.Background(), "notice", qs) }()
+	time.Sleep(15 * time.Millisecond)
+
+	close(releaseFirst)
+	second := <-started
+	third := <-started
+	wg.Wait()
+	if second != "notice" || third != "checkin" {
+		t.Fatalf("order after first = [%q, %q]; want [notice, checkin]", second, third)
+	}
+}
+
+func TestKevRefusedConnectionReturnsImmediately(t *testing.T) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	url := srv.URL
+	srv.Close()
+
+	kev := NewKev(url)
+	start := time.Now()
+	_, err := kev.Ask(context.Background(), "state", []Question{{ID: "q", Type: KindNoul, Instructions: "?"}})
+	if err == nil {
+		t.Fatal("expected error for closed server")
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("refused connection took %v; want immediate failure", elapsed)
 	}
 }

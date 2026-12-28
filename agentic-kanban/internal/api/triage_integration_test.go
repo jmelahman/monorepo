@@ -354,7 +354,13 @@ func TestFinishedWorkTriagePlainFinishNotice(t *testing.T) {
 func TestFinishedWorkTriageTimeoutFailsOpen(t *testing.T) {
 	rec := &kanbantest.NoticeRecorder{}
 	decision := &systemonetest.TriageDecision{Block: true}
-	a := newPlainTriageBoard(t, rec, decision)
+	timeout := 250 * time.Millisecond
+	a := newPlainTriageBoardWith(t, kanbantest.Options{
+		DirectorIO:   rec,
+		Triage:       decision,
+		Decision:     decision,
+		ScoreTimeout: &timeout,
+	})
 
 	a.put(t, "Doing")
 	sess := a.session(t, db.SessionStatusWorking)
@@ -364,10 +370,10 @@ func TestFinishedWorkTriageTimeoutFailsOpen(t *testing.T) {
 		t.Fatalf("activity finish blocked on triage for %s, want request path unblocked", elapsed)
 	}
 
-	// The scoring goroutine times out after triageTimeout (3s) and delivers
-	// the notice unchanged.
-	waitFor(t, 5*time.Second, "fail-open notice after triage timeout", func() bool { return len(workerNotices(rec)) == 1 })
-	if elapsed := time.Since(start); elapsed < 2*time.Second {
+	// The scoring goroutine times out after the configured ScoreTimeout and
+	// delivers the notice unchanged.
+	waitFor(t, 2*time.Second, "fail-open notice after triage timeout", func() bool { return len(workerNotices(rec)) == 1 })
+	if elapsed := time.Since(start); elapsed < 200*time.Millisecond {
 		t.Fatalf("notice arrived after %s, want decision timeout before failing open", elapsed)
 	}
 	notice := workerNotices(rec)[0]
@@ -387,14 +393,97 @@ func TestFinishedWorkTriageTimeoutFailsOpen(t *testing.T) {
 	waitFor(t, 2*time.Second, "timeout error row", func() bool {
 		return len(decisionCalls(t, a.e.store, systemone.SiteFinishedTriage)) == 1
 	})
-	if row := decisionCalls(t, a.e.store, systemone.SiteFinishedTriage)[0]; row.Error == "" || row.Applied || row.Answer != "" {
-		t.Fatalf("timed-out triage row = %+v, want an unapplied error row", row)
+	if row := decisionCalls(t, a.e.store, systemone.SiteFinishedTriage)[0]; row.Error == "" || row.EffectiveStatus() != systemone.StatusTimeout || row.Applied || row.Answer != "" {
+		t.Fatalf("timed-out triage row = %+v, want an unapplied timeout row", row)
 	}
+}
+
+func TestSlowDecisionStubDoesNotBlockUserAnswer(t *testing.T) {
+	rec := &kanbantest.NoticeRecorder{}
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = w.Write([]byte(`{"model":"kev-4b","answers":{
+			"review_depth":{"type":"choice","choice":"full read","confidence":0.8,"probabilities":{"skim the diff":0.1,"full read":0.8,"full read plus rerun checks":0.1}},
+			"attention_urgency":{"type":"noul","noul":0.4}
+		}}`))
+	}))
+	defer srv.Close()
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+
+	kev := systemone.NewKevWithModel(srv.URL+"/v1/systemone", "kev-4b")
+	timeout := 10 * time.Second
+	a := newPlainTriageBoardWith(t, kanbantest.Options{
+		DirectorIO:   rec,
+		Triage:       kev,
+		Decision:     kev,
+		ScoreTimeout: &timeout,
+	})
+	a.put(t, "Doing")
+	sess := a.session(t, db.SessionStatusWorking)
+
+	// Trigger a finished notice that stalls on the slow kev stub.
+	a.activity(t, sess, "finished")
+	<-started
+
+	// While triage waits on the slow stub, answering a ticket question must
+	// deliver the user answer notice to the director right away (only bounded
+	// by the 1.5s director quiet window, never the 10s decision timeout).
+	if _, err := a.fs.Ask(a.tk.Slug, "Ship now?", nil, "worker"); err != nil {
+		t.Fatal(err)
+	}
+	ansStart := time.Now()
+	resp := a.e.post(fmt.Sprintf("/api/boards/%d/files/%s/answer", a.board.ID, a.tk.Slug), map[string]string{"text": "yes"})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("answer status=%d: %s", resp.StatusCode, readBody(t, resp))
+	}
+	waitFor(t, 4*time.Second, "user answer notice while triage waits", func() bool {
+		for _, line := range rec.Notices() {
+			if strings.Contains(line, "answer on "+a.tk.Slug) && strings.Contains(line, `"yes"`) {
+				return true
+			}
+		}
+		return false
+	})
+	if elapsed := time.Since(ansStart); elapsed > 4*time.Second {
+		t.Fatalf("user answer waited %v behind slow triage", elapsed)
+	}
+
+	// Releasing the slow stub delivers the triaged finish notice immediately.
+	close(release)
+	waitFor(t, 4*time.Second, "triaged finish notice after release", func() bool {
+		for _, line := range workerNotices(rec) {
+			if strings.Contains(line, "[triage depth=full") {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func newPlainTriageBoard(t *testing.T, rec *kanbantest.NoticeRecorder, asker systemone.Asker) *autoBoard {
 	t.Helper()
-	e := newEnvWith(t, kanbantest.Options{DirectorIO: rec, Triage: asker, Decision: asker})
+	return newPlainTriageBoardWith(t, kanbantest.Options{DirectorIO: rec, Triage: asker, Decision: asker})
+}
+
+func newPlainTriageBoardWith(t *testing.T, opts kanbantest.Options) *autoBoard {
+	t.Helper()
+	e := newEnvWith(t, opts)
 	b := e.seedBoard("PlainTriage")
 	dbCols, err := e.store.ListColumns(t.Context(), b.ID)
 	if err != nil {

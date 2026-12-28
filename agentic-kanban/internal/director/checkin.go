@@ -322,13 +322,25 @@ func renderCheckinState(e CheckinEntry, screen []string) string {
 // outside the question's options leaves that entry unscored. screen returns
 // a session's screen tail; it may be nil.
 func annotateCheckin(ctx context.Context, asker systemone.Asker, boardID int64, c Checkin, screen func(sessionID int64) []string, progressing float64) Checkin {
+	return annotateCheckinWithTimeouts(ctx, asker, boardID, c, screen, progressing, kanbantoml.DefaultDecisionTimeout, kanbantoml.DefaultCheckinTotalTimeout)
+}
+
+func annotateCheckinWithTimeouts(ctx context.Context, asker systemone.Asker, boardID int64, c Checkin, screen func(sessionID int64) []string, progressing float64, perCall, totalCap time.Duration) Checkin {
 	if asker == nil || len(c.Running) == 0 {
 		return c
 	}
+	if perCall <= 0 {
+		perCall = kanbantoml.DefaultDecisionTimeout
+	}
+	if totalCap <= 0 {
+		totalCap = kanbantoml.DefaultCheckinTotalTimeout
+	}
+	totalCtx, cancelTotal := context.WithTimeout(systemone.WithBackground(ctx), totalCap)
+	defer cancelTotal()
 	c.Running = slices.Clone(c.Running)
 	all := true
 	for i := range c.Running {
-		if i >= maxCheckinEntries || ctx.Err() != nil {
+		if i >= maxCheckinEntries || totalCtx.Err() != nil {
 			all = false
 			break
 		}
@@ -342,7 +354,7 @@ func annotateCheckin(ctx context.Context, asker systemone.Asker, boardID int64, 
 			subject = fmt.Sprintf("session %d", e.SessionID)
 		}
 		trace := &systemone.Trace{BoardID: boardID, Subject: subject}
-		askCtx, cancel := context.WithTimeout(ctx, systemone.DefaultTimeout)
+		askCtx, cancel := systemone.ApplyCallTimeout(totalCtx, asker, perCall)
 		res, err := asker.Ask(systemone.WithTrace(askCtx, trace), renderCheckinState(*e, lines), checkinQuestions())
 		cancel()
 		if err != nil {
@@ -914,9 +926,22 @@ func (d *Director) markCheckinDue(boardID, target int64, now time.Time, interval
 	return due, fSince
 }
 
+func (d *Director) checkinTimeouts() (perCall, totalCap time.Duration) {
+	perCall = kanbantoml.DefaultDecisionTimeout
+	if d != nil && d.cfg.CheckinTimeout != nil && *d.cfg.CheckinTimeout > 0 {
+		perCall = *d.cfg.CheckinTimeout
+	}
+	totalCap = kanbantoml.DefaultCheckinTotalTimeout
+	if d != nil && d.cfg.CheckinTotalTimeout != nil && *d.cfg.CheckinTotalTimeout > 0 {
+		totalCap = *d.cfg.CheckinTotalTimeout
+	}
+	return perCall, totalCap
+}
+
 func (d *Director) buildCheckin(ctx context.Context, boardID int64, now time.Time, lim board.Director, quotas map[string]usage.Limit, tickets []checkinTicket, capacity capacitySnapshot, free string, stallAfter, stallAge time.Duration, fSince time.Time) Checkin {
 	c := selectCheckin(now, lim.CheckinAfter(), tickets)
-	c = annotateCheckin(ctx, d.checkinDecision, boardID, c, d.checkinScreen, d.checkinProgressing())
+	perCall, totalCap := d.checkinTimeouts()
+	c = annotateCheckinWithTimeouts(ctx, d.checkinDecision, boardID, c, d.checkinScreen, d.checkinProgressing(), perCall, totalCap)
 	d.checkins.mu.Lock()
 	c, nextReported := filterCheckin(now, d.checkins.reported[boardID], c, d.checkinDecision != nil, d.checkinProgressing())
 	if len(nextReported) == 0 {

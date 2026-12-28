@@ -55,6 +55,13 @@ type Config struct {
 	// Nil uses the default; zero disables the corresponding warning.
 	IdleCapacityCooldown *time.Duration
 	ReadyStallAfter      *time.Duration
+	// ScoreTimeout bounds finished-work triage, notice attention and
+	// permission classification per notice (default systemone.DefaultTimeout, 30s).
+	ScoreTimeout *time.Duration
+	// CheckinTimeout bounds one check-in worker_state call (default 30s) and
+	// CheckinTotalTimeout caps a whole check-in's decision scoring (default 2m).
+	CheckinTimeout      *time.Duration
+	CheckinTotalTimeout *time.Duration
 	// DataDir is the server's data directory, used to find job logs and
 	// kanban-owned caches for the disk-space warning. Empty disables the
 	// default free-space reader (except for DiskFree overrides in tests).
@@ -185,6 +192,9 @@ func New(cfg Config) *Director {
 		io = cfg.Sessions
 	}
 	notices := newNoticeQueue(io)
+	if cfg.ScoreTimeout != nil && *cfg.ScoreTimeout > 0 {
+		notices.scoreTimeout = *cfg.ScoreTimeout
+	}
 	if cfg.Sessions != nil {
 		notices.runID = cfg.Sessions.AgentMarker
 	}

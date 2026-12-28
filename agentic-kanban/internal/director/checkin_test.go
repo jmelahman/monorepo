@@ -381,3 +381,32 @@ func TestCheckinProgressingThresholdFromConfig(t *testing.T) {
 		t.Errorf("out of range = %v; want 0.8", got)
 	}
 }
+
+func TestAnnotateCheckinTotalCapAndPerCallLimit(t *testing.T) {
+	asker := askFunc(func(ctx context.Context, state string, _ []systemone.Question) (systemone.Result, error) {
+		select {
+		case <-time.After(60 * time.Millisecond):
+			return systemone.Result{"worker_state": choice("progressing", 0.9)}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	})
+	in := runningCheckin("w1", "w2", "w3", "w4")
+	start := time.Now()
+	c := annotateCheckinWithTimeouts(context.Background(), asker, 1, in, nil, 0.8, 100*time.Millisecond, 150*time.Millisecond)
+	if elapsed := time.Since(start); elapsed > 400*time.Millisecond {
+		t.Fatalf("check-in ran %v; want bounded by total cap", elapsed)
+	}
+	scored := 0
+	for _, e := range c.Running {
+		if e.Scored {
+			scored++
+		}
+	}
+	if scored == 0 || scored >= len(in.Running) {
+		t.Fatalf("scored %d of %d workers; want partial scoring capped by total limit", scored, len(in.Running))
+	}
+	if c.AllProgressing {
+		t.Fatal("AllProgressing must be false when remaining workers went unscored")
+	}
+}

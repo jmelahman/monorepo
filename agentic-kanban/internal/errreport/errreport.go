@@ -60,6 +60,9 @@ type Config struct {
 	// DecisionThresholdSet distinguishes an explicit 0 from an unset field.
 	// ResolveConfig sets it when [decision].sre_threshold is present.
 	DecisionThresholdSet bool
+	// DecisionTimeout bounds one pre-triage call. Zero uses
+	// systemone.DefaultTimeout (30s).
+	DecisionTimeout time.Duration
 }
 
 // StaffSender delivers one line of text to a named staff agent on a board.

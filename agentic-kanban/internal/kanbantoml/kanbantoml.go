@@ -146,6 +146,15 @@ type DecisionSection struct {
 	// Both are duration strings; "0" disables the respective warning.
 	IdleCapacityCooldown *string `toml:"idle_capacity_cooldown"`
 	ReadyStallAfter      *string `toml:"ready_stall_after"`
+	// Timeout is the default per-call time limit for all decision calls
+	// (default "30s"). FinishedTimeout, ErrorTimeout and CheckinTimeout
+	// optionally override the limit for their call sites; CheckinTotalTimeout
+	// caps the whole check-in's decision scoring (default "2m").
+	Timeout             *string `toml:"timeout"`
+	FinishedTimeout     *string `toml:"finished_timeout"`
+	ErrorTimeout        *string `toml:"error_timeout"`
+	CheckinTimeout      *string `toml:"checkin_timeout"`
+	CheckinTotalTimeout *string `toml:"checkin_total_timeout"`
 }
 
 // DefaultCheckinProgressingThreshold is the default
@@ -180,7 +189,64 @@ func (d *DecisionSection) PermissionMinProbability() float64 {
 const (
 	DefaultIdleCapacityCooldown = 30 * time.Minute
 	DefaultReadyStallAfter      = 10 * time.Minute
+	DefaultDecisionTimeout      = 30 * time.Second
+	DefaultCheckinTotalTimeout  = 2 * time.Minute
 )
+
+// DecisionTimeout returns [decision].timeout, or DefaultDecisionTimeout (30s).
+func (d *DecisionSection) DecisionTimeout() time.Duration {
+	if d != nil {
+		return positiveDuration(d.Timeout, DefaultDecisionTimeout)
+	}
+	return DefaultDecisionTimeout
+}
+
+// FinishedCallTimeout returns [decision].finished_timeout, falling back to
+// [decision].timeout (default 30s).
+func (d *DecisionSection) FinishedCallTimeout() time.Duration {
+	fallback := d.DecisionTimeout()
+	if d != nil {
+		return positiveDuration(d.FinishedTimeout, fallback)
+	}
+	return fallback
+}
+
+// ErrorCallTimeout returns [decision].error_timeout, falling back to
+// [decision].timeout (default 30s).
+func (d *DecisionSection) ErrorCallTimeout() time.Duration {
+	fallback := d.DecisionTimeout()
+	if d != nil {
+		return positiveDuration(d.ErrorTimeout, fallback)
+	}
+	return fallback
+}
+
+// CheckinCallTimeout returns [decision].checkin_timeout, falling back to
+// [decision].timeout (default 30s).
+func (d *DecisionSection) CheckinCallTimeout() time.Duration {
+	fallback := d.DecisionTimeout()
+	if d != nil {
+		return positiveDuration(d.CheckinTimeout, fallback)
+	}
+	return fallback
+}
+
+// CheckinTotalLimit returns [decision].checkin_total_timeout (default 2m).
+func (d *DecisionSection) CheckinTotalLimit() time.Duration {
+	if d != nil {
+		return positiveDuration(d.CheckinTotalTimeout, DefaultCheckinTotalTimeout)
+	}
+	return DefaultCheckinTotalTimeout
+}
+
+func positiveDuration(value *string, fallback time.Duration) time.Duration {
+	if value != nil {
+		if d, err := time.ParseDuration(*value); err == nil && d > 0 {
+			return d
+		}
+	}
+	return fallback
+}
 
 // CapacityAlerts reports whether to include capacity and Ready stall warnings.
 func (d *DecisionSection) CapacityAlerts() bool {

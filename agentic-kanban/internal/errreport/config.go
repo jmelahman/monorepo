@@ -73,6 +73,7 @@ func ResolveConfig(repoPath string) Config {
 			cfg.DecisionThreshold = effectiveDecisionThreshold(*f.Decision.SreThreshold, true)
 			cfg.DecisionThresholdSet = true
 		}
+		cfg.DecisionTimeout = f.Decision.ErrorCallTimeout()
 	}
 	return cfg
 }

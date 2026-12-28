@@ -102,6 +102,11 @@ var schema = []KeySpec{
 	{Key: "decision.capacity_alerts_enabled", Kind: KindBool},
 	{Key: "decision.idle_capacity_cooldown", Kind: KindString, Validate: validateDecisionDuration("decision.idle_capacity_cooldown")},
 	{Key: "decision.ready_stall_after", Kind: KindString, Validate: validateDecisionDuration("decision.ready_stall_after")},
+	{Key: "decision.timeout", Kind: KindString, Validate: validatePositiveDuration("decision.timeout")},
+	{Key: "decision.finished_timeout", Kind: KindString, Validate: validatePositiveDuration("decision.finished_timeout")},
+	{Key: "decision.error_timeout", Kind: KindString, Validate: validatePositiveDuration("decision.error_timeout")},
+	{Key: "decision.checkin_timeout", Kind: KindString, Validate: validatePositiveDuration("decision.checkin_timeout")},
+	{Key: "decision.checkin_total_timeout", Kind: KindString, Validate: validatePositiveDuration("decision.checkin_total_timeout")},
 
 	{Key: "disk.warn_free_gb", Kind: KindFloat, Validate: validateDiskWarnGB},
 	{Key: "disk.warn_free_percent", Kind: KindFloat, Validate: validateDiskWarnPercent},
@@ -191,6 +196,16 @@ func validateDecisionDuration(key string) func(any) error {
 		raw, _ := v.(string)
 		if d, err := time.ParseDuration(raw); err != nil || d < 0 {
 			return fmt.Errorf("%s must be a non-negative duration (such as 10m, or 0 to disable)", key)
+		}
+		return nil
+	}
+}
+
+func validatePositiveDuration(key string) func(any) error {
+	return func(v any) error {
+		raw, _ := v.(string)
+		if d, err := time.ParseDuration(raw); err != nil || d <= 0 {
+			return fmt.Errorf("%s must be a positive duration (such as 30s or 2m)", key)
 		}
 		return nil
 	}
@@ -594,6 +609,26 @@ func getDecisionValue(f File, key string) (any, bool) {
 	case "decision.ready_stall_after":
 		if d.ReadyStallAfter != nil {
 			return *d.ReadyStallAfter, true
+		}
+	case "decision.timeout":
+		if d.Timeout != nil {
+			return *d.Timeout, true
+		}
+	case "decision.finished_timeout":
+		if d.FinishedTimeout != nil {
+			return *d.FinishedTimeout, true
+		}
+	case "decision.error_timeout":
+		if d.ErrorTimeout != nil {
+			return *d.ErrorTimeout, true
+		}
+	case "decision.checkin_timeout":
+		if d.CheckinTimeout != nil {
+			return *d.CheckinTimeout, true
+		}
+	case "decision.checkin_total_timeout":
+		if d.CheckinTotalTimeout != nil {
+			return *d.CheckinTotalTimeout, true
 		}
 	}
 	return nil, false

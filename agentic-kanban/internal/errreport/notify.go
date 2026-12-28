@@ -21,8 +21,8 @@ const (
 	alertBatchLineMax = 900
 	// maxConcurrentScoring bounds pre-triage fan-out per batch.
 	maxConcurrentScoring = 8
-	// decisionScoreTimeout bounds one pre-triage request.
-	decisionScoreTimeout = 4 * time.Second
+	// decisionScoreTimeout is the default limit for one pre-triage request.
+	decisionScoreTimeout = systemone.DefaultTimeout
 )
 
 // pendingAlert is one error ticket's unflushed update in the alert batch.
@@ -250,10 +250,17 @@ func (r *Reporter) requeueDeferredLocked(deferred []pendingAlert) {
 	}
 }
 
+func (r *Reporter) decisionTimeout() time.Duration {
+	if r != nil && r.cfg.DecisionTimeout > 0 {
+		return r.cfg.DecisionTimeout
+	}
+	return decisionScoreTimeout
+}
+
 // shouldWake asks the configured decision model whether a new error deserves
 // an immediate alert. Any failure or missing probability fails open (true):
 // the staff agent outranks the model.
-func (r *Reporter) shouldWake(it pendingAlert) bool {
+func (r *Reporter) shouldWake(batchCtx context.Context, it pendingAlert) bool {
 	r.notifyMu.Lock()
 	decision := r.decision
 	threshold := r.cfg.DecisionThreshold
@@ -261,7 +268,7 @@ func (r *Reporter) shouldWake(it pendingAlert) bool {
 	if decision == nil {
 		return true
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), decisionScoreTimeout)
+	ctx, cancel := systemone.ApplyCallTimeout(batchCtx, decision, r.decisionTimeout())
 	defer cancel()
 	r.mu.Lock()
 	trace := &systemone.Trace{BoardID: r.boardID, Subject: it.slug}
@@ -285,14 +292,26 @@ func (r *Reporter) shouldWake(it pendingAlert) bool {
 	return wake
 }
 
-// splitByWake scores new alerts concurrently with a bounded worker set so a
-// slow decision model costs about one timeout for a whole batch rather than
-// one timeout per alert. Non-new items pass through untouched. The original
-// order is preserved in both returned slices.
+// splitByWake scores new alerts concurrently with a bounded worker set. For
+// single-request backends like Kev, each call's timeout starts once it reaches
+// the backend so queued alerts do not eat each other's limit, bounded by an
+// overall batch cap. Non-new items pass through untouched. The original order
+// is preserved in both returned slices.
 func (r *Reporter) splitByWake(items []pendingAlert) (kept, deferred []pendingAlert) {
 	if len(items) == 0 {
 		return items, nil
 	}
+	newCount := 0
+	for i := range items {
+		if items[i].isNew {
+			newCount++
+		}
+	}
+	perCall := r.decisionTimeout()
+	batchCap := time.Duration(min(max(newCount, 1), maxConcurrentScoring)) * perCall
+	batchCtx, cancelBatch := context.WithTimeout(context.Background(), batchCap)
+	defer cancelBatch()
+
 	wake := make([]bool, len(items))
 	sem := make(chan struct{}, maxConcurrentScoring)
 	var wg sync.WaitGroup
@@ -306,7 +325,7 @@ func (r *Reporter) splitByWake(items []pendingAlert) (kept, deferred []pendingAl
 		go func(i int) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			wake[i] = r.shouldWake(items[i])
+			wake[i] = r.shouldWake(batchCtx, items[i])
 		}(i)
 	}
 	wg.Wait()

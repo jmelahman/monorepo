@@ -167,3 +167,47 @@ func TestDecisionPermissionThreshold(t *testing.T) {
 		t.Error("out-of-range threshold accepted")
 	}
 }
+
+func TestDecisionTimeouts(t *testing.T) {
+	var unset *DecisionSection
+	if unset.DecisionTimeout() != 30*time.Second ||
+		unset.FinishedCallTimeout() != 30*time.Second ||
+		unset.ErrorCallTimeout() != 30*time.Second ||
+		unset.CheckinCallTimeout() != 30*time.Second ||
+		unset.CheckinTotalLimit() != 2*time.Minute {
+		t.Fatalf("unset defaults = (%v, %v, %v, %v, %v)",
+			unset.DecisionTimeout(), unset.FinishedCallTimeout(), unset.ErrorCallTimeout(),
+			unset.CheckinCallTimeout(), unset.CheckinTotalLimit())
+	}
+
+	shared := &DecisionSection{Timeout: new("45s"), ErrorTimeout: new("20s"), CheckinTotalTimeout: new("3m")}
+	if shared.DecisionTimeout() != 45*time.Second ||
+		shared.FinishedCallTimeout() != 45*time.Second ||
+		shared.ErrorCallTimeout() != 20*time.Second ||
+		shared.CheckinCallTimeout() != 45*time.Second ||
+		shared.CheckinTotalLimit() != 3*time.Minute {
+		t.Fatalf("shared/override = (%v, %v, %v, %v, %v)",
+			shared.DecisionTimeout(), shared.FinishedCallTimeout(), shared.ErrorCallTimeout(),
+			shared.CheckinCallTimeout(), shared.CheckinTotalLimit())
+	}
+
+	bad := &DecisionSection{Timeout: new("0s"), FinishedTimeout: new("-5s"), CheckinTotalTimeout: new("nope")}
+	if bad.DecisionTimeout() != 30*time.Second || bad.FinishedCallTimeout() != 30*time.Second || bad.CheckinTotalLimit() != 2*time.Minute {
+		t.Fatalf("invalid values did not fall back: (%v, %v, %v)", bad.DecisionTimeout(), bad.FinishedCallTimeout(), bad.CheckinTotalLimit())
+	}
+
+	withUserConfig(t, "[decision]\ntimeout = \"40s\"\nfinished_timeout = \"25s\"\n")
+	f := Load(writeProject(t, "[decision]\ntimeout = \"10s\"\nerror_timeout = \"12s\"\n"))
+	if f.Decision.DecisionTimeout() != 40*time.Second || f.Decision.FinishedCallTimeout() != 25*time.Second || f.Decision.ErrorCallTimeout() != 12*time.Second {
+		t.Fatalf("merged timeouts = (%v, %v, %v)", f.Decision.DecisionTimeout(), f.Decision.FinishedCallTimeout(), f.Decision.ErrorCallTimeout())
+	}
+
+	for _, key := range []string{"decision.timeout", "decision.finished_timeout", "decision.error_timeout", "decision.checkin_timeout", "decision.checkin_total_timeout"} {
+		if _, err := NormalizeValue(key, json.RawMessage(`"15s"`)); err != nil {
+			t.Errorf("NormalizeValue(%s, 15s) = %v", key, err)
+		}
+		if _, err := NormalizeValue(key, json.RawMessage(`"0s"`)); err == nil {
+			t.Errorf("NormalizeValue(%s, 0s) should fail", key)
+		}
+	}
+}

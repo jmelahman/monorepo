@@ -25,9 +25,10 @@ import (
 	"unicode/utf8"
 )
 
-// DefaultTimeout bounds a decision request. A slow or unreachable model must
-// not hold up the caller beyond a few seconds.
-const DefaultTimeout = 3 * time.Second
+// DefaultTimeout bounds one decision-model request. The server never holds a
+// notice beyond its configured timeout, and an answer or error releases it
+// immediately.
+const DefaultTimeout = 30 * time.Second
 
 // MaxStateBytes caps the state text sent to a model. kev-go returns an
 // OverflowError for states over its token limit, and error stacks can be long,
@@ -401,12 +402,144 @@ func postJSON(ctx context.Context, client *http.Client, endpoint string, headers
 	return res, nil
 }
 
+type callTimeoutKey struct{}
+type backgroundKey struct{}
+
+// WithCallTimeout attaches a per-call execution timeout to ctx. For queued
+// single-request backends like Kev, the timer starts once the call acquires
+// the backend slot so waiting in the queue does not eat its limit (any shorter
+// deadline already on ctx still applies).
+func WithCallTimeout(ctx context.Context, d time.Duration) context.Context {
+	if d <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, callTimeoutKey{}, d)
+}
+
+func callTimeoutFromContext(ctx context.Context) time.Duration {
+	if d, ok := ctx.Value(callTimeoutKey{}).(time.Duration); ok && d > 0 {
+		return d
+	}
+	return 0
+}
+
+// WithBackground marks a decision call as background priority (such as a
+// periodic check-in) so interactive notices and permission hints waiting on
+// a single-request backend are served ahead of it.
+func WithBackground(ctx context.Context) context.Context {
+	return context.WithValue(ctx, backgroundKey{}, true)
+}
+
+func isBackgroundContext(ctx context.Context) bool {
+	bg, _ := ctx.Value(backgroundKey{}).(bool)
+	return bg
+}
+
+// queuedAsker is implemented by single-request backends (Kev and Recorders
+// wrapping Kev) that start per-call timeouts after acquiring their slot.
+type queuedAsker interface {
+	isQueuedAsker() bool
+}
+
+// ApplyCallTimeout prepares ctx for a call with execution limit d. For a
+// queued backend (Kev), d is applied after acquiring the backend's slot so
+// queued calls do not eat each other's limit; for non-queued backends (Clef
+// or test doubles), d is applied immediately via context.WithTimeout.
+func ApplyCallTimeout(ctx context.Context, asker Asker, d time.Duration) (context.Context, context.CancelFunc) {
+	if d <= 0 {
+		d = DefaultTimeout
+	}
+	if q, ok := asker.(queuedAsker); ok && q.isQueuedAsker() {
+		return WithCallTimeout(ctx, d), func() {}
+	}
+	return context.WithTimeout(ctx, d)
+}
+
+// priorityGate serializes requests to a single-request server (like kev-go or
+// llama.cpp) while letting interactive callers run ahead of queued background
+// callers (like periodic check-ins).
+type priorityGate struct {
+	mu          sync.Mutex
+	busy        bool
+	interactive []chan struct{}
+	background  []chan struct{}
+}
+
+func (g *priorityGate) acquire(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	g.mu.Lock()
+	if !g.busy {
+		g.busy = true
+		g.mu.Unlock()
+		return nil
+	}
+	ch := make(chan struct{})
+	bg := isBackgroundContext(ctx)
+	if bg {
+		g.background = append(g.background, ch)
+	} else {
+		g.interactive = append(g.interactive, ch)
+	}
+	g.mu.Unlock()
+
+	select {
+	case <-ch:
+		return nil
+	case <-ctx.Done():
+		g.mu.Lock()
+		// Remove ch if still queued; if release already handed ownership to
+		// us (closed ch), pass ownership on so the gate never deadlocks.
+		removed := removeWaiter(&g.interactive, ch) || removeWaiter(&g.background, ch)
+		if !removed {
+			g.releaseLocked()
+		}
+		g.mu.Unlock()
+		return ctx.Err()
+	}
+}
+
+func (g *priorityGate) release() {
+	g.mu.Lock()
+	g.releaseLocked()
+	g.mu.Unlock()
+}
+
+func (g *priorityGate) releaseLocked() {
+	if len(g.interactive) > 0 {
+		next := g.interactive[0]
+		g.interactive = g.interactive[1:]
+		close(next)
+		return
+	}
+	if len(g.background) > 0 {
+		next := g.background[0]
+		g.background = g.background[1:]
+		close(next)
+		return
+	}
+	g.busy = false
+}
+
+func removeWaiter(q *[]chan struct{}, target chan struct{}) bool {
+	for i, ch := range *q {
+		if ch == target {
+			*q = append((*q)[:i], (*q)[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
 // Kev is a client for a server exposing kev-go's Model.Handler (POST
-// /v1/systemone).
+// /v1/systemone). Requests are serialized through gate because local kev
+// serves one request at a time.
 type Kev struct {
 	endpoint string
 	model    string
 	client   *http.Client
+	gate     *priorityGate
 
 	mu            sync.RWMutex
 	observedModel string
@@ -414,6 +547,8 @@ type Kev struct {
 
 // Source names the configured backend for call-site notes.
 func (k *Kev) Source() string { return "kev" }
+
+func (k *Kev) isQueuedAsker() bool { return k != nil }
 
 // Model names the configured model, or the last model reported by the server
 // when none was configured.
@@ -437,7 +572,7 @@ func NewKev(endpoint string) *Kev {
 
 // NewKevWithModel returns a kev driver tagged with the configured model name.
 func NewKevWithModel(endpoint, model string) *Kev {
-	k := newKev(endpoint, &http.Client{Timeout: DefaultTimeout})
+	k := newKev(endpoint, &http.Client{})
 	k.model = strings.TrimSpace(model)
 	return k
 }
@@ -455,14 +590,13 @@ func NewFixtureKev(endpoint string) (*Kev, error) {
 		return nil, errors.New("judge endpoint requires a loopback IP and an explicit port other than 7474")
 	}
 	return newKev(endpoint, &http.Client{
-		Timeout:       DefaultTimeout,
 		Transport:     &http.Transport{},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}), nil
 }
 
 func newKev(endpoint string, client *http.Client) *Kev {
-	return &Kev{endpoint: strings.TrimSpace(endpoint), client: client}
+	return &Kev{endpoint: strings.TrimSpace(endpoint), client: client, gate: &priorityGate{}}
 }
 
 type kevRequest struct {
@@ -479,9 +613,24 @@ func (k *Kev) Ask(ctx context.Context, state string, questions []Question) (Resu
 	if err != nil {
 		return nil, err
 	}
+	if k.gate != nil {
+		if err := k.gate.acquire(ctx); err != nil {
+			return nil, fmt.Errorf("decision request failed: %w", err)
+		}
+		defer k.gate.release()
+	}
+	reqCtx := ctx
+	var cancel context.CancelFunc
+	if d := callTimeoutFromContext(ctx); d > 0 {
+		reqCtx, cancel = context.WithTimeout(ctx, d)
+		defer cancel()
+	} else if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		reqCtx, cancel = context.WithTimeout(ctx, DefaultTimeout)
+		defer cancel()
+	}
 	payload := kevRequest{State: PrepareState(state), Questions: qs}
 	var meta callMeta
-	res, err := postJSON(withCallMeta(ctx, &meta), k.client, k.endpoint, nil, payload, qs)
+	res, err := postJSON(withCallMeta(reqCtx, &meta), k.client, k.endpoint, nil, payload, qs)
 	if err == nil && meta.model != "" {
 		if k.model == "" {
 			k.mu.Lock()
@@ -512,7 +661,6 @@ func (c *Clef) Model() string { return c.model }
 // "clef".
 func NewClef(accountID, model string) *Clef {
 	return newClef("https://api.cloudflare.com/client/v4", accountID, model, &http.Client{
-		Timeout:       DefaultTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	})
 }
@@ -561,8 +709,17 @@ func (c *Clef) ask(ctx context.Context, state string, questions []Question, imag
 	if err != nil {
 		return nil, err
 	}
+	reqCtx := ctx
+	var cancel context.CancelFunc
+	if d := callTimeoutFromContext(ctx); d > 0 {
+		reqCtx, cancel = context.WithTimeout(ctx, d)
+		defer cancel()
+	} else if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		reqCtx, cancel = context.WithTimeout(ctx, DefaultTimeout)
+		defer cancel()
+	}
 	endpoint := c.baseURL + "/accounts/" + url.PathEscape(c.accountID) +
 		"/ai/run/@cf/cloudflare/" + url.PathEscape(c.model)
 	payload := clefRequest{Model: c.model, State: PrepareState(state), Questions: qs, Images: images}
-	return postJSON(ctx, c.client, endpoint, map[string]string{"Authorization": "Bearer " + token}, payload, qs)
+	return postJSON(reqCtx, c.client, endpoint, map[string]string{"Authorization": "Bearer " + token}, payload, qs)
 }

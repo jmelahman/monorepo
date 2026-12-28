@@ -304,13 +304,24 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	defer syncCancel()
 
 	errCfg := errreport.ResolveConfig("")
-	reporter := errreport.New(store, errCfg)
-	var triageAsker systemone.Asker
-	if asker, err := systemone.FromConfig(errCfg.DecisionBackend, errCfg.DecisionEndpoint, errCfg.DecisionAccountID, errCfg.DecisionModel); err != nil {
-		log.Printf("triage: decision model disabled: %v", err)
-	} else {
-		triageAsker = asker
+	var decisionAsker systemone.Asker
+	if errCfg.DecisionBackend != "" {
+		a, err := systemone.FromConfig(errCfg.DecisionBackend, errCfg.DecisionEndpoint, errCfg.DecisionAccountID, errCfg.DecisionModel)
+		if err != nil {
+			log.Printf("decision: model disabled: %v", err)
+		} else {
+			decisionAsker = a
+		}
 	}
+	// Share one decision client across every call site so single-request local
+	// kev servers serialize cleanly without queued calls colliding.
+	errCfgNoBackend := errCfg
+	errCfgNoBackend.DecisionBackend = ""
+	reporter := errreport.New(store, errCfgNoBackend)
+	if decisionAsker != nil {
+		reporter.SetDecisionModel(decisionAsker)
+	}
+	triageAsker := decisionAsker
 	reporter.SetSourceMaps(web.DistFS())
 	if err := reporter.AdoptBoard(context.Background()); err != nil {
 		log.Printf("errreport: %v", err)
@@ -332,28 +343,22 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 	}
 	defer jobQueue.Close()
 
-	// The director's notice queue uses the same optional decision-model
-	// config as error pre-triage ([sre]); an unusable config disables ranking
-	// and leaves notices in arrival order.
-	var noticeDecision systemone.Asker
-	if errCfg.DecisionBackend != "" {
-		a, err := systemone.FromConfig(errCfg.DecisionBackend, errCfg.DecisionEndpoint, errCfg.DecisionAccountID, errCfg.DecisionModel)
-		if err != nil {
-			log.Printf("director: notice attention ranking disabled: %v", err)
-		} else {
-			noticeDecision = a
-		}
-	}
 	decisionConfig := kanbantoml.Load("").Decision
 	checkinProgressing := decisionConfig.CheckinProgressing()
 	permissionThreshold := decisionConfig.PermissionMinProbability()
 	capacityAlerts := decisionConfig.CapacityAlerts()
 	idleCooldown, readyStall := decisionConfig.IdleCooldown(), decisionConfig.ReadyStall()
+	finishedTimeout := decisionConfig.FinishedCallTimeout()
+	checkinTimeout := decisionConfig.CheckinCallTimeout()
+	checkinTotalTimeout := decisionConfig.CheckinTotalLimit()
 	diskWarnGB, diskWarnPercent := kanbantoml.Load("").Disk.WarnFreeValues()
 	directors := director.New(director.Config{
 		Store:                store,
 		Sessions:             sessionMgr,
-		Decision:             noticeDecision,
+		Decision:             decisionAsker,
+		ScoreTimeout:         &finishedTimeout,
+		CheckinTimeout:       &checkinTimeout,
+		CheckinTotalTimeout:  &checkinTotalTimeout,
 		CheckinProgressing:   &checkinProgressing,
 		PermissionThreshold:  &permissionThreshold,
 		CapacityAlerts:       &capacityAlerts,
