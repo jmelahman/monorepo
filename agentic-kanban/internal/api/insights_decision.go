@@ -5,6 +5,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jmelahman/kanban/internal/board"
@@ -13,33 +14,85 @@ import (
 	"github.com/jmelahman/kanban/internal/systemone"
 )
 
+// DecisionMinReviewed is the minimum number of reviewed answers required
+// before Insights reports a site's accuracy as a percentage rather than
+// "too few reviewed".
+const DecisionMinReviewed = 10
+
+func resolveDecisionModel(configured string, asker systemone.Asker) string {
+	if s := strings.TrimSpace(configured); s != "" {
+		return s
+	}
+	if m, ok := asker.(interface{ Model() string }); ok {
+		return strings.TrimSpace(m.Model())
+	}
+	return ""
+}
+
 // InsightsDecision is the decision section of GET /api/insights: the
 // decision-model calls recorded in decision_calls during the window. Scope is
 // always "server-wide": calls are recorded per server, not per board.
 type InsightsDecision struct {
 	Scope string `json:"scope"`
-	Calls int    `json:"calls"`
+	// ConfiguredModel is the decision model currently configured on the server.
+	ConfiguredModel string `json:"configured_model,omitempty"`
+	// MinReviewed is the minimum reviewed count before accuracy is shown as a
+	// percentage (10).
+	MinReviewed int `json:"min_reviewed,omitempty"`
+	Calls       int `json:"calls"`
+	// Answered counts calls that returned a valid answer in time (Calls - Errors).
+	Answered int `json:"answered"`
+	// Timeouts counts calls that timed out (subset of Errors).
+	Timeouts int `json:"timeouts"`
 	// Errors counts calls that failed (timeout, transport, invalid answer
 	// from the backend); their call sites failed open.
 	Errors int `json:"errors"`
 	// Applied counts calls whose answer the call site acted on.
 	Applied int `json:"applied"`
 	// HitRate is Applied / Calls.
-	HitRate      *float64                 `json:"hit_rate,omitempty"`
-	LatencyP95MS *int64                   `json:"latency_p95_ms,omitempty"`
-	Sites        []InsightsDecisionSite   `json:"sites"`
-	QueueDepth   InsightsDecisionQueue    `json:"queue_depth"`
-	Outcomes     InsightsDecisionOutcomes `json:"outcomes"`
+	HitRate *float64 `json:"hit_rate,omitempty"`
+	// AnsweredRate is Answered / Calls (share answered in time).
+	AnsweredRate *float64 `json:"answered_rate,omitempty"`
+	LatencyP95MS *int64   `json:"latency_p95_ms,omitempty"`
+	// Sites holds one entry per call site for the currently configured model
+	// (or each site's latest model when none is configured). Different models
+	// are never mixed.
+	Sites []InsightsDecisionSite `json:"sites"`
+	// OtherModels keeps calls from non-configured / earlier models separate,
+	// grouped by (call_site, model).
+	OtherModels []InsightsDecisionSite   `json:"other_models,omitempty"`
+	QueueDepth  InsightsDecisionQueue    `json:"queue_depth"`
+	Outcomes    InsightsDecisionOutcomes `json:"outcomes"`
 }
 
-// InsightsDecisionSite is one call site's share of InsightsDecision.
+// InsightsDecisionQuestion is per-question review accuracy within a site.
+type InsightsDecisionQuestion struct {
+	QuestionID string   `json:"question_id"`
+	Reviewed   int      `json:"reviewed"`
+	Correct    int      `json:"correct"`
+	Wrong      int      `json:"wrong"`
+	Unsure     int      `json:"unsure"`
+	Accuracy   *float64 `json:"accuracy,omitempty"`
+}
+
+// InsightsDecisionSite is one (call_site, model) share of InsightsDecision.
 type InsightsDecisionSite struct {
-	CallSite     string   `json:"call_site"`
-	Calls        int      `json:"calls"`
-	Errors       int      `json:"errors"`
-	Applied      int      `json:"applied"`
-	HitRate      *float64 `json:"hit_rate,omitempty"`
-	LatencyP95MS *int64   `json:"latency_p95_ms,omitempty"`
+	CallSite     string                     `json:"call_site"`
+	Model        string                     `json:"model,omitempty"`
+	Calls        int                        `json:"calls"`
+	Answered     int                        `json:"answered"`
+	Timeouts     int                        `json:"timeouts"`
+	Errors       int                        `json:"errors"`
+	Applied      int                        `json:"applied"`
+	HitRate      *float64                   `json:"hit_rate,omitempty"`
+	AnsweredRate *float64                   `json:"answered_rate,omitempty"`
+	LatencyP95MS *int64                     `json:"latency_p95_ms,omitempty"`
+	Reviewed     int                        `json:"reviewed"`
+	Correct      int                        `json:"correct"`
+	Wrong        int                        `json:"wrong"`
+	Unsure       int                        `json:"unsure"`
+	Accuracy     *float64                   `json:"accuracy,omitempty"`
+	Questions    []InsightsDecisionQuestion `json:"questions,omitempty"`
 }
 
 // InsightsDecisionQueue is the director's notice-queue depth when each
@@ -69,22 +122,51 @@ type decisionTicketKey struct {
 	slug    string
 }
 
+type decisionSiteModelKey struct {
+	site  string
+	model string
+}
+
 func (h *handlers) aggregateDecision(ctx context.Context, resp *InsightsResponse, boards []db.Board, files []insightsFileBoard, since, now time.Time) error {
 	calls, err := h.store.ListDecisionCalls(ctx, since, now)
 	if err != nil {
 		return err
 	}
 	d := &resp.Decision
+	d.ConfiguredModel = h.decisionModel
+	d.MinReviewed = DecisionMinReviewed
+	if len(calls) == 0 {
+		return nil
+	}
+	reviewsByCall, err := h.store.ListDecisionReviewsInWindow(ctx, since, now)
+	if err != nil {
+		return err
+	}
+
 	var all []int64
-	bySite := map[string][]db.DecisionCall{}
+	bySiteModel := map[decisionSiteModelKey][]db.DecisionCall{}
+	siteModels := map[string]map[string]time.Time{}
 	var skims, wakes []db.DecisionCall
 	depthSum := 0
 	for _, c := range calls {
 		d.Calls++
 		all = append(all, c.LatencyMS)
-		bySite[c.CallSite] = append(bySite[c.CallSite], c)
-		if c.Error != "" {
+		key := decisionSiteModelKey{site: c.CallSite, model: c.Model}
+		bySiteModel[key] = append(bySiteModel[key], c)
+		if siteModels[c.CallSite] == nil {
+			siteModels[c.CallSite] = map[string]time.Time{}
+		}
+		if prev, ok := siteModels[c.CallSite][c.Model]; !ok || c.At.After(prev) {
+			siteModels[c.CallSite][c.Model] = c.At
+		}
+		status := c.EffectiveStatus()
+		if status == systemone.StatusOK {
+			d.Answered++
+		} else {
 			d.Errors++
+			if status == systemone.StatusTimeout {
+				d.Timeouts++
+			}
 		}
 		if c.Applied {
 			d.Applied++
@@ -102,26 +184,35 @@ func (h *handlers) aggregateDecision(ctx context.Context, resp *InsightsResponse
 		}
 	}
 	d.HitRate = decisionRatio(d.Applied, d.Calls)
+	d.AnsweredRate = decisionRatio(d.Answered, d.Calls)
 	d.LatencyP95MS = decisionP95(all)
 	if d.QueueDepth.Samples > 0 {
 		d.QueueDepth.Mean = new(float64(depthSum) / float64(d.QueueDepth.Samples))
 	}
-	for _, site := range slices.Sorted(maps.Keys(bySite)) {
-		s := InsightsDecisionSite{CallSite: site}
-		var lat []int64
-		for _, c := range bySite[site] {
-			s.Calls++
-			lat = append(lat, c.LatencyMS)
-			if c.Error != "" {
-				s.Errors++
-			}
-			if c.Applied {
-				s.Applied++
+
+	// Never mix accuracy of different models: per call site, pick the
+	// currently configured model (or the site's latest model when none is
+	// configured) for Sites, and keep all other models separate in OtherModels.
+	for _, site := range slices.Sorted(maps.Keys(siteModels)) {
+		models := siteModels[site]
+		primary := h.decisionModel
+		if primary == "" {
+			var latest time.Time
+			for _, m := range slices.Sorted(maps.Keys(models)) {
+				if latest.IsZero() || models[m].After(latest) {
+					latest = models[m]
+					primary = m
+				}
 			}
 		}
-		s.HitRate = decisionRatio(s.Applied, s.Calls)
-		s.LatencyP95MS = decisionP95(lat)
-		d.Sites = append(d.Sites, s)
+		for _, model := range slices.Sorted(maps.Keys(models)) {
+			stat := aggregateDecisionSite(site, model, bySiteModel[decisionSiteModelKey{site: site, model: model}], reviewsByCall)
+			if model == primary {
+				d.Sites = append(d.Sites, stat)
+			} else {
+				d.OtherModels = append(d.OtherModels, stat)
+			}
+		}
 	}
 
 	d.Outcomes.SkimCalls = len(skims)
@@ -143,6 +234,62 @@ func (h *handlers) aggregateDecision(ctx context.Context, resp *InsightsResponse
 		d.Outcomes.WakeNoiseRate = decisionRatio(d.Outcomes.WakeNoise, len(wakes))
 	}
 	return nil
+}
+
+func aggregateDecisionSite(site, model string, calls []db.DecisionCall, reviewsByCall map[int64][]db.DecisionReview) InsightsDecisionSite {
+	s := InsightsDecisionSite{CallSite: site, Model: model}
+	lat := make([]int64, 0, len(calls))
+	qStats := map[string]*InsightsDecisionQuestion{}
+	for _, c := range calls {
+		s.Calls++
+		lat = append(lat, c.LatencyMS)
+		status := c.EffectiveStatus()
+		if status == systemone.StatusOK {
+			s.Answered++
+			// Only answered calls contribute to accuracy; timeouts and errors
+			// are counted separately and never count as wrong answers.
+			for _, r := range reviewsByCall[c.ID] {
+				qs := qStats[r.QuestionID]
+				if qs == nil {
+					qs = &InsightsDecisionQuestion{QuestionID: r.QuestionID}
+					qStats[r.QuestionID] = qs
+				}
+				switch r.Verdict {
+				case db.DecisionVerdictCorrect:
+					s.Correct++
+					s.Reviewed++
+					qs.Correct++
+					qs.Reviewed++
+				case db.DecisionVerdictWrong:
+					s.Wrong++
+					s.Reviewed++
+					qs.Wrong++
+					qs.Reviewed++
+				case db.DecisionVerdictUnsure:
+					s.Unsure++
+					qs.Unsure++
+				}
+			}
+		} else {
+			s.Errors++
+			if status == systemone.StatusTimeout {
+				s.Timeouts++
+			}
+		}
+		if c.Applied {
+			s.Applied++
+		}
+	}
+	s.HitRate = decisionRatio(s.Applied, s.Calls)
+	s.AnsweredRate = decisionRatio(s.Answered, s.Calls)
+	s.LatencyP95MS = decisionP95(lat)
+	s.Accuracy = decisionRatio(s.Correct, s.Reviewed)
+	for _, qid := range slices.Sorted(maps.Keys(qStats)) {
+		qs := qStats[qid]
+		qs.Accuracy = decisionRatio(qs.Correct, qs.Reviewed)
+		s.Questions = append(s.Questions, *qs)
+	}
+	return s
 }
 
 // skimChangesNeeded counts skim calls followed by a CHANGES NEEDED

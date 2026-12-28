@@ -698,7 +698,7 @@ Without `--json`, a successful send prints `sent to staff <name> on board <id>`.
 kanban insights [--hours N] [--board <id>] [--json]
 ```
 
-Prints a compact, aligned business-insights report over the last `N` hours (default `24`): tickets moved to Done, landed commits, per-harness global machine-wide spend/usage (Claude Code and Codex are percent-only; OpenCode and Antigravity report tokens, and OpenCode cost), the review timeout rate per landed ticket (plus 7d-vs-previous-28d exceptions with ticket slugs), worker-hours and session starts/stops, current harness workers vs caps (zero capacity distinguished from uncapped), global server-wide Errors-board tickets filed vs closed as noise, global server-wide decision-model calls (hit rate and p95 latency overall and per call site, notice-queue depth at scoring time, and the share of "skim the diff" triage answers later met by an auto-review `CHANGES NEEDED` and of SRE wakes whose error was closed as noise).
+Prints a compact, aligned business-insights report over the last `N` hours (default `24`): tickets moved to Done, landed commits, per-harness global machine-wide spend/usage (Claude Code and Codex are percent-only; OpenCode and Antigravity report tokens, and OpenCode cost), the review timeout rate per landed ticket (plus 7d-vs-previous-28d exceptions with ticket slugs), worker-hours and session starts/stops, current harness workers vs caps (zero capacity distinguished from uncapped), global server-wide Errors-board tickets filed vs closed as noise, global server-wide decision-model calls (share answered in time, timeouts, hit rate, p95 latency, and reviewed accuracy per call site for the configured model with earlier models kept separate, notice-queue depth at scoring time, and outcome joins).
 
 It opens with a one-sentence **Summary** and the five [KPIs](/guide/insights-kpis), each with its value, the period before, its target, and better, worse, steady or too early to tell with the reason. `--json` has them under `.kpis`.
 
@@ -732,6 +732,20 @@ kanban insights targets set [--cost 2.40] [--speed 35m] [--first-pass 70%] [--fo
 ```
 
 Shows or sets the targets of the KPIs, for all boards. `--cost` is dollars per done ticket, `--speed` the typical time from Doing to Done, `--friction` minutes lost per hour worked. `none` removes a target, and those you don't name stay as they are. Only the user can change them: a director or worker is refused.
+
+## `decision`
+
+```sh
+kanban decision list [--site <site>] [--model <model>] [--unreviewed] [--since 24h] [--limit 50] [--json]
+kanban decision show <id> [--json]
+kanban decision review <id> correct|wrong|unsure [--question <id>] [--expected <answer>] [--note <text>] [--json]
+```
+
+Inspects recorded decision-model calls and records whether each answer matched what really happened (see [decision calls](/guide/configuration#decision-calls)). Director and user only; worker sessions are refused (`403`).
+
+- `list` shows recent calls with ID, time, site, model, subject, status (`ok`, `timeout`, `error`), latency, answer, and review status. `--since` accepts a Go duration (`24h`, `7d`) or RFC3339 timestamp.
+- `show <id>` prints the full call, including the bounded redacted `state` sent to the model, full answer probabilities, and any recorded reviews.
+- `review <id> correct|wrong|unsure` records a verdict for one question in the call (`--question` is required when a call has multiple questions, such as `finished_triage`'s `review_depth` and `attention_urgency`). Timeouts and errors cannot be marked wrong. Reviewed answers feed the **Decision models** accuracy column in Insights once a use has at least 10 reviewed calls for the same model.
 
 ## `friction`
 

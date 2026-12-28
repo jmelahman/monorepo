@@ -970,6 +970,7 @@ pub fn report_is_empty(resp: &InsightsResponse) -> bool {
         && quota(resp).is_empty()
         && resp.friction.days.is_empty()
         && resp.friction.fixes.is_empty()
+        && resp.decision.calls == 0
 }
 
 pub const FRICTION_DAY_COLUMNS: [(&str, &str); 6] = [
@@ -1126,6 +1127,145 @@ pub fn friction_table(resp: &InsightsResponse) -> Option<FrictionTable> {
     Some(FrictionTable {
         day_rows,
         fix_rows,
+        note: notes.join(" "),
+    })
+}
+
+pub const DECISION_COLUMNS: [(&str, &str); 5] = [
+    ("Use", "Call site where the decision model ran"),
+    ("Calls", "Total calls in the period"),
+    (
+        "In time",
+        "Share of calls that answered before the time limit",
+    ),
+    ("p95 time", "95th-percentile response time"),
+    (
+        "Accuracy",
+        "Correct share of reviewed answers (shown from 10 reviewed; timeouts and errors excluded)",
+    ),
+];
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct DecisionRow {
+    pub small: bool,
+    pub cells: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DecisionTable {
+    pub take: String,
+    pub rows: Vec<DecisionRow>,
+    pub note: String,
+}
+
+pub fn decision_site_label(site: &str) -> &str {
+    match site {
+        "finished_triage" => "Finished work",
+        "error_pretriage" => "Error alerts",
+        "notice_attention" => "Notice priority",
+        "permission_classification" => "Permission prompts",
+        "checkin_worker_state" => "Long-running check-ins",
+        other => other,
+    }
+}
+
+pub fn format_latency_ms(ms: Option<i64>) -> String {
+    match ms {
+        Some(v) if (0..1000).contains(&v) => format!("{v}ms"),
+        Some(v) if v >= 1000 => format!("{:.1}s", v as f64 / 1000.0),
+        _ => "—".to_string(),
+    }
+}
+
+/// Per-use decision-model table for the configured model; None when no calls ran.
+pub fn decision_table(resp: &InsightsResponse) -> Option<DecisionTable> {
+    let d = &resp.decision;
+    if d.calls == 0 {
+        return None;
+    }
+    let min_reviewed = if d.min_reviewed > 0 {
+        d.min_reviewed
+    } else {
+        10
+    };
+    let mut distinct_models: Vec<&str> = d
+        .sites
+        .iter()
+        .map(|s| s.model.as_str())
+        .filter(|m| !m.is_empty())
+        .collect();
+    distinct_models.sort_unstable();
+    distinct_models.dedup();
+    let header_model = if !d.configured_model.is_empty() {
+        d.configured_model.as_str()
+    } else if distinct_models.len() == 1 {
+        distinct_models[0]
+    } else {
+        ""
+    };
+
+    let rows: Vec<DecisionRow> = d
+        .sites
+        .iter()
+        .map(|s| {
+            let label = if !s.model.is_empty() && s.model != header_model {
+                format!("{} ({})", decision_site_label(&s.call_site), s.model)
+            } else {
+                decision_site_label(&s.call_site).to_string()
+            };
+            let in_time = s
+                .answered_rate
+                .map(|r| r * 100.0)
+                .or_else(|| percent(s.answered, s.calls));
+            let accuracy = if s.reviewed >= min_reviewed {
+                match s.accuracy {
+                    Some(acc) => format!(
+                        "{}% of {} reviewed",
+                        (acc * 100.0).round() as i64,
+                        s.reviewed
+                    ),
+                    None => format!("too few reviewed ({})", s.reviewed),
+                }
+            } else if s.reviewed > 0 {
+                format!("too few reviewed ({})", s.reviewed)
+            } else {
+                "too few reviewed".to_string()
+            };
+            DecisionRow {
+                small: s.reviewed < min_reviewed,
+                cells: vec![
+                    label,
+                    s.calls.to_string(),
+                    percent_text(in_time),
+                    format_latency_ms(s.latency_p95_ms),
+                    accuracy,
+                ],
+            }
+        })
+        .collect();
+
+    let take = if rows.is_empty() && !d.other_models.is_empty() {
+        if !header_model.is_empty() {
+            format!("No calls yet for {header_model} in this period.")
+        } else {
+            "No calls for the current model in this period.".to_string()
+        }
+    } else if !header_model.is_empty() {
+        format!("{header_model} · server-wide")
+    } else {
+        "server-wide".to_string()
+    };
+
+    let mut notes = Vec::new();
+    if !d.other_models.is_empty() {
+        notes.push("Earlier models are kept separate; run kanban insights to compare them.");
+    }
+    if d.sites.iter().any(|s| s.timeouts > 0 || s.errors > 0) {
+        notes.push("Timeouts and errors are excluded from accuracy.");
+    }
+    Some(DecisionTable {
+        take,
+        rows,
         note: notes.join(" "),
     })
 }
@@ -1385,5 +1525,61 @@ mod tests {
             ex["friction"]
         );
         assert_eq!(friction_table(&InsightsResponse::default()), None);
+    }
+
+    #[test]
+    fn decision_table_handles_empty_few_enough_and_separate_models() {
+        assert_eq!(decision_table(&InsightsResponse::default()), None);
+
+        let resp: InsightsResponse = serde_json::from_str(
+            r#"{"decision":{
+                "scope":"server-wide",
+                "configured_model":"kev-4b",
+                "min_reviewed":10,
+                "calls":46,
+                "answered":44,
+                "timeouts":2,
+                "errors":2,
+                "sites":[
+                    {"call_site":"finished_triage","model":"kev-4b","calls":36,"answered":34,"timeouts":2,"errors":2,"answered_rate":0.944444,"latency_p95_ms":1850,"reviewed":34,"correct":28,"wrong":6,"accuracy":0.823529},
+                    {"call_site":"error_pretriage","model":"kev-4b","calls":6,"answered":6,"answered_rate":1.0,"latency_p95_ms":420,"reviewed":4,"correct":3,"wrong":1,"accuracy":0.75},
+                    {"call_site":"checkin_worker_state","model":"kev-4b","calls":4,"answered":4,"answered_rate":1.0,"latency_p95_ms":1200,"reviewed":0}
+                ],
+                "other_models":[
+                    {"call_site":"finished_triage","model":"kev-0.8b","calls":12,"answered":12,"reviewed":12,"correct":6,"wrong":6,"accuracy":0.5}
+                ]
+            }}"#,
+        )
+        .expect("parse decision insights");
+
+        assert!(!report_is_empty(&resp));
+        let table = decision_table(&resp).expect("decision table");
+        assert_eq!(table.take, "kev-4b · server-wide");
+        assert_eq!(table.rows.len(), 3);
+        assert!(!table.rows[0].small);
+        assert_eq!(
+            table.rows[0].cells,
+            vec!["Finished work", "36", "94%", "1.9s", "82% of 34 reviewed"]
+        );
+        assert!(table.rows[1].small);
+        assert_eq!(
+            table.rows[1].cells,
+            vec!["Error alerts", "6", "100%", "420ms", "too few reviewed (4)"]
+        );
+        assert!(table.rows[2].small);
+        assert_eq!(
+            table.rows[2].cells,
+            vec![
+                "Long-running check-ins",
+                "4",
+                "100%",
+                "1.2s",
+                "too few reviewed"
+            ]
+        );
+        assert!(table.note.contains("Earlier models are kept separate"));
+        assert!(table
+            .note
+            .contains("Timeouts and errors are excluded from accuracy."));
     }
 }

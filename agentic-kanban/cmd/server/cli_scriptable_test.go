@@ -447,3 +447,55 @@ func TestFilesJSONCarriesIDActiveSessionAndNotes(t *testing.T) {
 		t.Fatalf("list = %+v", listed.Tickets)
 	}
 }
+
+func TestInsightsDecisionAccuracyAndOtherModels(t *testing.T) {
+	srv := testenv.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/insights" {
+			fmt.Fprint(w, `{
+				"generated_at":"2026-12-28T12:00:00Z",
+				"window":{"hours":24,"since":"2026-12-27T12:00:00Z","until":"2026-12-28T12:00:00Z","scope":"server"},
+				"decision":{
+					"scope":"server-wide",
+					"configured_model":"kev-4b",
+					"min_reviewed":10,
+					"calls":52,
+					"answered":50,
+					"timeouts":2,
+					"errors":2,
+					"applied":48,
+					"hit_rate":0.923077,
+					"answered_rate":0.961538,
+					"latency_p95_ms":1850,
+					"sites":[
+						{"call_site":"finished_triage","model":"kev-4b","calls":36,"answered":34,"timeouts":2,"errors":2,"applied":34,"hit_rate":0.944444,"answered_rate":0.944444,"latency_p95_ms":1850,"reviewed":34,"correct":28,"wrong":6,"accuracy":0.823529},
+						{"call_site":"error_pretriage","model":"kev-4b","calls":6,"answered":6,"applied":6,"hit_rate":1.0,"answered_rate":1.0,"latency_p95_ms":420,"reviewed":4,"correct":3,"wrong":1,"accuracy":0.75}
+					],
+					"other_models":[
+						{"call_site":"finished_triage","model":"kev-0.8b","calls":10,"answered":10,"applied":10,"hit_rate":1.0,"answered_rate":1.0,"latency_p95_ms":1900,"reviewed":10,"correct":5,"wrong":5,"accuracy":0.5}
+					]
+				}
+			}`)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+
+	out, err := runCLICommand(t, insightsCmd(), "--hours", "24", "--server", srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"[kev-4b]",
+		"Decision finished_triage (kev-4b)",
+		"in time 94.4% (2 timeouts), accuracy 82% of 34 reviewed",
+		"Decision error_pretriage (kev-4b)",
+		"accuracy too few reviewed (4)",
+		"Decision other finished_triage (kev-0.8b)",
+		"accuracy 50% of 10 reviewed",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("insights output missing %q:\n%s", want, out)
+		}
+	}
+}

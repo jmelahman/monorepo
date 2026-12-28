@@ -215,6 +215,50 @@ export type InsightsTargets = {
   friction: number | null;
 };
 
+export type InsightsDecisionQuestion = {
+  question_id: string;
+  reviewed: number;
+  correct: number;
+  wrong: number;
+  unsure: number;
+  accuracy: number | null;
+};
+
+export type InsightsDecisionSite = {
+  call_site: string;
+  model: string;
+  calls: number;
+  answered: number;
+  timeouts: number;
+  errors: number;
+  applied: number;
+  hit_rate: number | null;
+  answered_rate: number | null;
+  latency_p95_ms: number | null;
+  reviewed: number;
+  correct: number;
+  wrong: number;
+  unsure: number;
+  accuracy: number | null;
+  questions: InsightsDecisionQuestion[];
+};
+
+export type InsightsDecision = {
+  scope: string;
+  configured_model: string;
+  min_reviewed: number;
+  calls: number;
+  answered: number;
+  timeouts: number;
+  errors: number;
+  applied: number;
+  hit_rate: number | null;
+  answered_rate: number | null;
+  latency_p95_ms: number | null;
+  sites: InsightsDecisionSite[];
+  other_models: InsightsDecisionSite[];
+};
+
 export type InsightsReport = {
   generated_at: string;
   window: {
@@ -240,6 +284,7 @@ export type InsightsReport = {
   cost: InsightsCost;
   trends: { bucket: string; buckets: InsightsTrendBucket[] };
   friction: InsightsFriction;
+  decision: InsightsDecision;
   /** Null from servers older than the KPIs. */
   kpis: InsightsKpis | null;
 };
@@ -406,6 +451,52 @@ function normalizeFriction(raw: Partial<InsightsFriction>): InsightsFriction {
   };
 }
 
+function normalizeDecisionSite(raw: Partial<InsightsDecisionSite>): InsightsDecisionSite {
+  return {
+    call_site: raw.call_site ?? "",
+    model: raw.model ?? "",
+    calls: raw.calls ?? 0,
+    answered: raw.answered ?? 0,
+    timeouts: raw.timeouts ?? 0,
+    errors: raw.errors ?? 0,
+    applied: raw.applied ?? 0,
+    hit_rate: raw.hit_rate ?? null,
+    answered_rate: raw.answered_rate ?? null,
+    latency_p95_ms: raw.latency_p95_ms ?? null,
+    reviewed: raw.reviewed ?? 0,
+    correct: raw.correct ?? 0,
+    wrong: raw.wrong ?? 0,
+    unsure: raw.unsure ?? 0,
+    accuracy: raw.accuracy ?? null,
+    questions: (raw.questions ?? []).map((q) => ({
+      question_id: q.question_id ?? "",
+      reviewed: q.reviewed ?? 0,
+      correct: q.correct ?? 0,
+      wrong: q.wrong ?? 0,
+      unsure: q.unsure ?? 0,
+      accuracy: q.accuracy ?? null,
+    })),
+  };
+}
+
+function normalizeDecision(raw: Partial<InsightsDecision>): InsightsDecision {
+  return {
+    scope: raw.scope ?? "server-wide",
+    configured_model: raw.configured_model ?? "",
+    min_reviewed: raw.min_reviewed ?? 10,
+    calls: raw.calls ?? 0,
+    answered: raw.answered ?? 0,
+    timeouts: raw.timeouts ?? 0,
+    errors: raw.errors ?? 0,
+    applied: raw.applied ?? 0,
+    hit_rate: raw.hit_rate ?? null,
+    answered_rate: raw.answered_rate ?? null,
+    latency_p95_ms: raw.latency_p95_ms ?? null,
+    sites: (raw.sites ?? []).map(normalizeDecisionSite),
+    other_models: (raw.other_models ?? []).map(normalizeDecisionSite),
+  };
+}
+
 export function normalizeInsights(raw: unknown): InsightsReport {
   const r = (raw ?? {}) as Loose;
   const t = r.throughput ?? {};
@@ -444,6 +535,7 @@ export function normalizeInsights(raw: unknown): InsightsReport {
       })),
     },
     friction: normalizeFriction(r.friction ?? {}),
+    decision: normalizeDecision(r.decision ?? {}),
     kpis: r.kpis?.cards ? (r.kpis as InsightsKpis) : null,
   };
 }

@@ -263,18 +263,39 @@ the report calculations; these are **not model measurements**:
 
 The SRE off baseline is 50% precision / 100% recall (n=10) on this balanced
 corpus. Scripted review depth is correct for 7 of 10 fixtures, including one
-deliberate unsafe skim to test the matrix. No local kev model was available
-for the initial run, so kev precision, recall and latency are unmeasured
-(n=0).
+deliberate unsafe skim to test the matrix.
 
-**Rollout recommendation:** leave **SRE pre-triage off** until a held-out kev
-run shows no missed high-impact wakes, fewer false wakes than the off
-baseline, and acceptable request latency. Leave **finished-work triage off**
-for now as well. Consider trying it in advisory mode once kev reliably ranks
-urgent work ahead of routine work, avoids suggesting skims for high-risk
-work, and fits the notice scoring budget. The bundled corpus is a smoke test,
-not large or representative enough by itself to justify enabling either
-call site.
+**`kev-0.8b@bf75a6a` baseline (bundled 20-fixture corpus):**
+
+- **SRE error pre-triage (n=10):** at threshold `0.7`, caught 3 of 5 real wakes
+  with 0 false wakes (100% precision / 60% recall); at `0.5`, caught 5 of 5
+  with 4 false wakes (55.6% precision / 100% recall).
+- **Finished-work urgency (n=10):** never reached `0.5` for any of the 5 urgent
+  cases (0% recall at `>= 0.5`).
+- **Review depth (n=10):** right on 5 of 10 fixtures, and suggested `skim` for
+  2 of 5 that needed `full read plus rerun checks`.
+
+**Real-history replay (`kev-0.8b@bf75a6a`, 28 Dec, n=122):** replayed 122
+finished worker turns with known review outcome (61 sent back, 61 approved)
+using the production questions (without diffstat, commit count, harness, or
+age):
+
+| Metric | Result |
+| --- | --- |
+| `review_depth = skim` on sent-back turns | 51 / 61 (83.6%) |
+| `review_depth = skim` on approved turns | 46 / 61 (75.4%) |
+| `review_depth` separation (sent-back vs approved) | AUC 0.48 (no separation) |
+| `attention_urgency` max score | 0.51 |
+| Request latency | p50 1.7 s, p95 2.0 s (4 / 122 over the old 3 s limit) |
+
+**Rollout recommendation:** keep **SRE pre-triage in shadow mode**
+(`sre_threshold = 0`, which scores and records alerts without holding any back)
+until a larger or better-tuned model shows no missed high-impact wakes and
+fewer false wakes than the off baseline. Keep **finished-work triage advisory**
+and consider hiding the review-depth tag on notices until reviewed accuracy
+tracked in Insights (via `kanban decision review`) supports it. Timeouts now
+default to 30 seconds per call so slower local models (such as 4B or 9B) can be
+evaluated without needless timeouts.
 
 ### Result shape and baselines
 

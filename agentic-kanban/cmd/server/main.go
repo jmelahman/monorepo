@@ -387,18 +387,19 @@ func run(addr, dataDirOverride, worktreesDirOverride string, inMemory bool) erro
 
 	restartCh := make(chan struct{}, 1)
 	mux := api.NewMux(api.Deps{
-		Context:  syncCtx,
-		Store:    store,
-		Sessions: sessionMgr,
-		Hooks:    hookRunner,
-		Config:   cfg,
-		Bus:      bus,
-		Build:    api.BuildInfo(Build()),
-		Reporter: reporter,
-		Jobs:     jobQueue,
-		Director: directors,
-		Usage:    usage,
-		Triage:   triageAsker,
+		Context:       syncCtx,
+		Store:         store,
+		Sessions:      sessionMgr,
+		Hooks:         hookRunner,
+		Config:        cfg,
+		Bus:           bus,
+		Build:         api.BuildInfo(Build()),
+		Reporter:      reporter,
+		Jobs:          jobQueue,
+		Director:      directors,
+		Usage:         usage,
+		Triage:        triageAsker,
+		DecisionModel: errCfg.DecisionModel,
 		Deploy: &api.DeployConfig{
 			RequestRestart: func() {
 				select {

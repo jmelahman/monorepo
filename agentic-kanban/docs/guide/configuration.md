@@ -128,7 +128,12 @@ Configure the shared backend in `[decision]`:
 backend = "kev"                                             # "kev", "clef", or empty (off)
 endpoint = "http://127.0.0.1:8085/v1/systemone"            # kev only
 # account_id = "your-cloudflare-account-id"                 # clef only
-model = "clef"                                              # clef or clef-flash (default "clef")
+model = "kev-4b"                                            # model label for kev; "clef" or "clef-flash" for clef
+timeout = "30s"                                             # default per-call limit (default "30s")
+finished_timeout = "30s"                                    # finished-work triage override (default: timeout)
+error_timeout = "30s"                                       # SRE error pre-triage override (default: timeout)
+checkin_timeout = "30s"                                     # per-worker check-in override (default: timeout)
+checkin_total_timeout = "2m"                                # cap for a whole check-in run (default "2m")
 sre_threshold = 0.7                                         # SRE call site only (default 0.7)
 checkin_progressing_threshold = 0.8                         # director check-ins only (default 0.8)
 permission_threshold = 0.8                                  # permission classifier (kev only)
@@ -148,7 +153,13 @@ ready_stall_after = "10m"                                    # queued work not s
 - `kev` posts to a local service exposing kev-go's `POST /v1/systemone`
   handler. `endpoint` must point at it (for example
   `http://127.0.0.1:8085/v1/systemone`). Run the service separately; kanban
-  does not start it.
+  does not start it. Set `model` (for example `"kev-4b"`) so recorded calls and
+  Insights keep models separate when you swap the model behind the endpoint; if
+  `model` is unset, kanban records any `model` returned by the service. Because
+  Kev answers one request at a time, kanban queues requests through a shared
+  priority gate (interactive calls ahead of background check-ins) and starts
+  each call's timeout after it gets the slot so waiting in the queue does not
+  make later calls fail needlessly.
 - `clef` posts to Cloudflare Workers AI's hosted `@cf/cloudflare/clef` model
   using `account_id` and `model` (`clef` or `clef-flash`). The API token is
   read from the **`KANBAN_CLEF_TOKEN`** environment variable, never from the
@@ -205,12 +216,19 @@ ready_stall_after = "10m"                                    # queued work not s
   above `checkin_progressing_threshold` (default `0.8`, between 0 and 1; an
   unset or out-of-range value uses the default), the line is terser. The
   threshold only shapes the line. It is read once when the server starts. The hint never changes which tickets are listed and
-  never acts on its own. Workers are scored one at a time, each with a
-  three-second timeout.
-- All requests time out after a few seconds and fail **open**: any error,
-  missing/malformed score, or timeout leaves the SRE alert or director notice
-  unchanged, so the model can never swallow an alert or hide a finished worker.
-  A check-in entry without a score goes out without a hint.
+  never acts on its own. Workers are scored one at a time, each with
+  `checkin_timeout` (default `30s`) and capped at `checkin_total_timeout`
+  (default `2m`) for the whole check-in.
+- **Time limits and fail-open:** every decision call defaults to a **30-second**
+  limit (`timeout`), with optional per-use overrides (`finished_timeout`,
+  `error_timeout`, `checkin_timeout`) and a whole-check-in cap
+  (`checkin_total_timeout`, default `2m`). 30 seconds (or the configured limit)
+  is the most a notice may be delayed; an answer sooner releases it at once, and
+  a refused connection or transport error releases it immediately. While one
+  call waits, other notices, answers from the user, and permission prompts are
+  still delivered on time. Every error, missing/malformed answer, or timeout
+  fails **open**, leaving the SRE alert or director notice unchanged and
+  delivering check-in entries without a hint.
 - State text is capped at about 4 KB before sending, truncated safely.
 - The same configured backend also ranks pending director notices as they arrive.
   Finished notices reuse the triage `attention_urgency` as their attention
@@ -222,8 +240,10 @@ ready_stall_after = "10m"                                    # queued work not s
   a compact `[attention 0.82]` prefix showing the priority used for delivery,
   while a finished notice carries its single `[triage … urgency=…]` score.
   Each new turn gets a fresh score. A replacement keeps its pending position
-  and cancels the old request. Triage and attention share a three-second
-  deadline per board batch, also shared with permission classification.
+  and cancels the old request. Triage, attention, and permission classification
+  each get their own per-notice deadline (default `30s`, or `finished_timeout`
+  for finished work) so a slow call never blocks other notices, user answers, or
+  permission prompts.
   Up to eight notices can be scored concurrently across boards. On saturation,
   error or timeout, unscored notices follow scored ones in arrival order.
   `decision.sre_threshold`
@@ -232,26 +252,38 @@ ready_stall_after = "10m"                                    # queued work not s
 
 #### Decision calls
 
-Every SRE pre-triage, finished-work triage and notice-attention call is
-recorded in the server database's `decision_calls` table, answered or failed:
-call site (`error_pretriage`, `finished_triage`, `notice_attention`), board
-and subject (ticket slug, or `session N` for a notice without one), backend
-and model, latency, the typed answer, any error, the notice-queue depth at
-scoring time (attention only), and when it ran. When the call site acts on
-the answer, the row is marked applied with what it did: the review depth
-(`skim`, `full`, `full+checks`) for triage, `wake` or `batch` for SRE
-pre-triage. This record replaces the old free-text `Triage:` ticket note.
-A failed call still writes its error row and the call site fails open as
-before; a failed row write only logs. Stuck-worker check-in hints are not
-recorded.
+Every SRE pre-triage (`error_pretriage`), finished-work triage
+(`finished_triage`), notice-attention (`notice_attention`), permission
+pre-classification (`permission_classification`), and stuck-worker check-in
+(`checkin_worker_state`) call is recorded in the server database's
+`decision_calls` table, answered or failed: call site, board and subject
+(ticket slug, or `session N` for a notice without one), backend and model,
+latency, status (`ok`, `timeout`, or `error`), the bounded (up to 4 KB)
+already-redacted `state` text sent to the model, full answer probabilities, any
+error, the notice-queue depth at scoring time (attention only), and when it
+ran. When the call site acts on the answer, the row is marked applied with what
+it did: the review depth (`skim`, `full`, `full+checks`) for triage, `wake` or
+`batch` for SRE pre-triage. This record replaces the old free-text `Triage:`
+ticket note. A failed or timed-out call still writes its row and the call site
+fails open as before; a failed row write only logs.
 
-Rows are kept for **90 days** and capped at the newest **50,000**; each write
-prunes the rest. `--in-memory` discards them on shutdown with the rest of the
-database. `kanban insights` and `GET /api/insights` summarize them in a
-server-wide `decision` section: hit rate (applied / calls), p95 latency per
-call site, queue depth at scoring time, and outcomes — how often a "skim the
-diff" answer was followed by an auto-review `CHANGES NEEDED`, and how often a
-wake was for an error later closed as noise.
+The director or user can inspect recorded calls and record whether each answer
+matched what really happened (`correct`, `wrong`, or `unsure`, stored in
+`decision_reviews`) using [`kanban decision`](/reference/cli#decision) or the
+[`/api/decisions`](/reference/api#decision-call-review) endpoints. Workers are
+refused (`403`), and timeouts or errors cannot be marked wrong (`409`).
+
+Rows and their reviews are kept for **90 days** and capped at the newest
+**50,000**; each write prunes the rest. `--in-memory` discards them on shutdown
+with the rest of the database. `kanban insights`, `GET /api/insights`, and the
+**Decision models** section on the Insights page (web and Linux app) summarize
+them server-wide per use for the currently configured model without mixing
+different models: calls, share answered in time, p95 time, and accuracy from
+reviewed calls (shown as a percentage from 10 reviewed; timeouts, errors, and
+`unsure` reviews are excluded). Earlier models stay separate in the API
+(`other_models`) and `kanban insights`. The CLI and API also report hit rate,
+queue depth at scoring time, and outcome joins (`skim` followed by auto-review
+`CHANGES NEEDED`, and SRE wakes closed as noise).
 
 ## How the files merge
 

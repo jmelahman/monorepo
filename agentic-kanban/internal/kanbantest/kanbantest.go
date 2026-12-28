@@ -96,6 +96,8 @@ type Options struct {
 	MetaReviewRunner friction.Runner
 	// Decision overrides the pending-notice attention scorer; nil disables it.
 	Decision systemone.Asker
+	// DecisionModel overrides the configured decision-model name in Insights.
+	DecisionModel string
 	// ScoreTimeout overrides the per-notice decision timeout (nil uses default).
 	ScoreTimeout *time.Duration
 	// Sandbox leaves sessions non-direct so restricted-profile state/config
@@ -244,7 +246,7 @@ func NewWithOptions(t testing.TB, opts Options) *Env {
 		UsageNow: opts.UsageNow, InsightsNow: opts.InsightsNow, ProcRoot: opts.ProcRoot,
 		Store: store, Sessions: sessionMgr, Hooks: hookRunner, Config: cfg,
 		Bus: bus, Push: pushSvc, Jobs: jobQueue, Director: directors, Triage: opts.Triage,
-		MetaReviewRunner: opts.MetaReviewRunner, Usage: usage,
+		DecisionModel: opts.DecisionModel, MetaReviewRunner: opts.MetaReviewRunner, Usage: usage,
 	})
 	srv := testenv.NewServer(t, handler)
 

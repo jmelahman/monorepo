@@ -65,6 +65,9 @@ type Deps struct {
 	// Triage is the optional decision-model seam that scores finished worker
 	// notices; nil leaves notices unchanged.
 	Triage systemone.Asker
+	// DecisionModel is the configured decision-model name shown in Insights.
+	// Empty falls back to Triage's Model() when available.
+	DecisionModel string
 	// MetaReviewRunner overrides the headless model runner for friction
 	// meta-reviews. Nil uses the configured harness CLI.
 	MetaReviewRunner friction.Runner
@@ -150,6 +153,7 @@ func NewMux(d Deps) http.Handler {
 		procRoot:         cmp.Or(d.ProcRoot, "/proc"),
 		director:         d.Director,
 		triage:           systemone.Record(d.Triage, systemone.SiteFinishedTriage, d.Store),
+		decisionModel:    resolveDecisionModel(d.DecisionModel, d.Triage),
 		metaReviewRunner: d.MetaReviewRunner,
 		deployCfg:        d.Deploy,
 		feed:             activity.New(),

@@ -615,7 +615,8 @@ export function reportIsEmpty(r: InsightsReport): boolean {
     r.efficiency.landed_tickets === 0 &&
     quota(r).length === 0 &&
     r.friction.days.length === 0 &&
-    r.friction.fixes.length === 0
+    r.friction.fixes.length === 0 &&
+    r.decision.calls === 0
   );
 }
 
@@ -820,4 +821,100 @@ export function frictionTable(r: InsightsReport): FrictionTable | null {
     notes.push(`Fixes judged after ${f.min_worker_hours}h before and after.`);
   }
   return { dayRows, fixRows, note: notes.join(" ") };
+}
+
+export const DECISION_COLUMNS = [
+  ["Use", "Call site where the decision model ran"],
+  ["Calls", "Total calls in the period"],
+  ["In time", "Share of calls that answered before the time limit"],
+  ["p95 time", "95th-percentile response time"],
+  [
+    "Accuracy",
+    "Correct share of reviewed answers (shown from 10 reviewed; timeouts and errors excluded)",
+  ],
+] as const;
+
+export type DecisionRow = {
+  key: string;
+  small: boolean;
+  cells: string[];
+};
+
+export type DecisionTable = {
+  take: string;
+  rows: DecisionRow[];
+  note: string;
+};
+
+const DECISION_SITE_LABELS: Record<string, string> = {
+  finished_triage: "Finished work",
+  error_pretriage: "Error alerts",
+  notice_attention: "Notice priority",
+  permission_classification: "Permission prompts",
+  checkin_worker_state: "Long-running check-ins",
+};
+
+export function decisionSiteLabel(site: string): string {
+  return DECISION_SITE_LABELS[site] ?? site;
+}
+
+export function formatLatencyMs(ms: number | null): string {
+  if (ms === null || !Number.isFinite(ms) || ms < 0) return "—";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(1)}s`;
+}
+
+/** Per-use decision-model table for the configured model; null when no calls ran. */
+export function decisionTable(r: InsightsReport): DecisionTable | null {
+  const d = r.decision;
+  if (d.calls === 0) return null;
+  const minReviewed = d.min_reviewed > 0 ? d.min_reviewed : 10;
+  const distinctSiteModels = new Set(d.sites.map((s) => s.model).filter(Boolean));
+  const headerModel =
+    d.configured_model || (distinctSiteModels.size === 1 ? [...distinctSiteModels][0] : "");
+
+  const rows: DecisionRow[] = d.sites.map((s) => {
+    const label =
+      s.model && s.model !== headerModel
+        ? `${decisionSiteLabel(s.call_site)} (${s.model})`
+        : decisionSiteLabel(s.call_site);
+    const inTime = s.answered_rate !== null ? s.answered_rate * 100 : percent(s.answered, s.calls);
+    let accuracy: string;
+    if (s.reviewed >= minReviewed && s.accuracy !== null) {
+      accuracy = `${Math.round(s.accuracy * 100)}% of ${s.reviewed} reviewed`;
+    } else if (s.reviewed > 0) {
+      accuracy = `too few reviewed (${s.reviewed})`;
+    } else {
+      accuracy = "too few reviewed";
+    }
+    return {
+      key: `${s.call_site}/${s.model}`,
+      small: s.reviewed < minReviewed,
+      cells: [
+        label,
+        String(s.calls),
+        percentText(inTime),
+        formatLatencyMs(s.latency_p95_ms),
+        accuracy,
+      ],
+    };
+  });
+
+  let take: string;
+  if (rows.length === 0 && d.other_models.length > 0) {
+    take = headerModel
+      ? `No calls yet for ${headerModel} in this period.`
+      : "No calls for the current model in this period.";
+  } else {
+    take = headerModel ? `${headerModel} · server-wide` : "server-wide";
+  }
+
+  const notes: string[] = [];
+  if (d.other_models.length > 0) {
+    notes.push("Earlier models are kept separate; run kanban insights to compare them.");
+  }
+  if (d.sites.some((s) => s.timeouts > 0 || s.errors > 0)) {
+    notes.push("Timeouts and errors are excluded from accuracy.");
+  }
+  return { take, rows, note: notes.join(" ") };
 }

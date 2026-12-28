@@ -10,6 +10,7 @@ import (
 	"github.com/jmelahman/kanban/internal/api"
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/kanbantest"
 	"github.com/jmelahman/kanban/internal/systemone"
 )
 
@@ -127,5 +128,93 @@ func TestInsightsDecisionJoinsCallsToOutcomes(t *testing.T) {
 			o.WakeCalls != 2 || o.WakeNoise != 1 || *o.WakeNoiseRate != 0.5 {
 			t.Fatalf("scope %q: outcomes = %+v", query, o)
 		}
+	}
+}
+
+// TestInsightsDecisionAccuracyAndModelSeparation pins that accuracy comes only
+// from reviewed answered calls (timeouts/errors never count as wrong, unsure
+// is excluded from the accuracy denominator) and that different models are
+// never mixed: Sites holds the configured model and OtherModels keeps earlier
+// models separate.
+func TestInsightsDecisionAccuracyAndModelSeparation(t *testing.T) {
+	e := newEnvWith(t, kanbantest.Options{DecisionModel: "kev-4b"})
+	ctx := t.Context()
+	now := time.Now().UTC()
+	at := now.Add(-time.Hour)
+
+	ans := systemone.AnswerJSON(systemone.Result{
+		"worker_state": {Type: systemone.KindChoice, Choice: "progressing", Confidence: 0.9, Probabilities: map[string]float64{"progressing": 0.9, "looping": 0.1}},
+	})
+	add := func(site, model, status, errText string, latencyMS int64, verdict string) {
+		t.Helper()
+		c := systemone.Call{
+			CallSite: site,
+			Backend:  "kev",
+			Model:    model,
+			Latency:  time.Duration(latencyMS) * time.Millisecond,
+			Status:   status,
+			Error:    errText,
+			At:       at,
+		}
+		if status == systemone.StatusOK {
+			c.Answer = ans
+		}
+		id, err := e.store.RecordDecisionCall(ctx, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if verdict != "" {
+			if _, err := e.store.UpsertDecisionReview(ctx, db.DecisionReview{
+				CallID: id, QuestionID: "worker_state", Verdict: verdict, Reviewer: "director",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	// Configured model kev-4b on checkin_worker_state: 10 correct, 2 wrong, 1 unsure,
+	// 1 timeout, 1 error -> 15 calls, 13 answered, 1 timeout, 2 errors, 12 reviewed, 10/12 accuracy.
+	for range 10 {
+		add(systemone.SiteCheckinWorkerState, "kev-4b", systemone.StatusOK, "", 1200, db.DecisionVerdictCorrect)
+	}
+	for range 2 {
+		add(systemone.SiteCheckinWorkerState, "kev-4b", systemone.StatusOK, "", 1800, db.DecisionVerdictWrong)
+	}
+	add(systemone.SiteCheckinWorkerState, "kev-4b", systemone.StatusOK, "", 1500, db.DecisionVerdictUnsure)
+	add(systemone.SiteCheckinWorkerState, "kev-4b", systemone.StatusTimeout, "context deadline exceeded", 30000, "")
+	add(systemone.SiteCheckinWorkerState, "kev-4b", systemone.StatusError, "http 500", 50, "")
+
+	// Earlier model kev-0.8b on the SAME site: 5 wrong — must NEVER mix into kev-4b!
+	for range 5 {
+		add(systemone.SiteCheckinWorkerState, "kev-0.8b", systemone.StatusOK, "", 500, db.DecisionVerdictWrong)
+	}
+
+	resp := e.get("/api/insights?hours=24")
+	body := readBody(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("insights status=%d: %s", resp.StatusCode, body)
+	}
+	var got api.InsightsResponse
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	d := got.Decision
+	if d.ConfiguredModel != "kev-4b" || d.MinReviewed != api.DecisionMinReviewed {
+		t.Fatalf("configured/min = %q / %d", d.ConfiguredModel, d.MinReviewed)
+	}
+	if len(d.Sites) != 1 || len(d.OtherModels) != 1 {
+		t.Fatalf("sites=%+v other_models=%+v; want 1 each", d.Sites, d.OtherModels)
+	}
+	cur := d.Sites[0]
+	if cur.Model != "kev-4b" || cur.Calls != 15 || cur.Answered != 13 || cur.Timeouts != 1 || cur.Errors != 2 ||
+		cur.Reviewed != 12 || cur.Correct != 10 || cur.Wrong != 2 || cur.Unsure != 1 {
+		t.Fatalf("configured site = %+v", cur)
+	}
+	if cur.Accuracy == nil || *cur.Accuracy != 10.0/12.0 {
+		t.Fatalf("accuracy = %v; want 10/12 (unsure/timeouts/errors excluded)", cur.Accuracy)
+	}
+	old := d.OtherModels[0]
+	if old.Model != "kev-0.8b" || old.Calls != 5 || old.Reviewed != 5 || old.Wrong != 5 || old.Accuracy == nil || *old.Accuracy != 0 {
+		t.Fatalf("other model = %+v", old)
 	}
 }

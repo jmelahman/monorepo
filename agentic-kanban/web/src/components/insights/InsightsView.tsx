@@ -4,7 +4,13 @@ import { api, ApiError, isPreparing } from "@/api/client";
 import type { InsightsKpis, InsightsReport } from "@/api/insights";
 import type { ProjectOption } from "../studio/TopBar";
 import { InsightsDetails } from "./InsightsDetails";
-import { InTheWaySection, ModelsSection, QuotaSection, TimeSection } from "./InsightsSections";
+import {
+  DecisionSection,
+  InTheWaySection,
+  ModelsSection,
+  QuotaSection,
+  TimeSection,
+} from "./InsightsSections";
 import { reportIsEmpty } from "./insightsModel";
 import { KpiCards } from "./KpiCards";
 import { boldParts, comparedText, periodText } from "./kpiModel";
@@ -119,6 +125,7 @@ function Report({
       <ModelsSection data={data} wide={width >= 900} />
       <InTheWaySection data={data} />
       <QuotaSection data={data} />
+      <DecisionSection data={data} />
       <details className="border border-border px-3.5 py-3">
         <summary className="cursor-pointer">
           Details

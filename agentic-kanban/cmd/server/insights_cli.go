@@ -216,22 +216,39 @@ type insightsFrictionReport struct {
 	} `json:"fixes"`
 }
 
-type insightsDecisionReport struct {
-	Scope        string   `json:"scope,omitempty"`
+type insightsDecisionSiteReport struct {
+	CallSite     string   `json:"call_site"`
+	Model        string   `json:"model,omitempty"`
 	Calls        int      `json:"calls"`
+	Answered     int      `json:"answered"`
+	Timeouts     int      `json:"timeouts"`
 	Errors       int      `json:"errors"`
 	Applied      int      `json:"applied"`
 	HitRate      *float64 `json:"hit_rate,omitempty"`
+	AnsweredRate *float64 `json:"answered_rate,omitempty"`
 	LatencyP95MS *int64   `json:"latency_p95_ms,omitempty"`
-	Sites        []struct {
-		CallSite     string   `json:"call_site"`
-		Calls        int      `json:"calls"`
-		Errors       int      `json:"errors"`
-		Applied      int      `json:"applied"`
-		HitRate      *float64 `json:"hit_rate,omitempty"`
-		LatencyP95MS *int64   `json:"latency_p95_ms,omitempty"`
-	} `json:"sites"`
-	QueueDepth struct {
+	Reviewed     int      `json:"reviewed"`
+	Correct      int      `json:"correct"`
+	Wrong        int      `json:"wrong"`
+	Unsure       int      `json:"unsure"`
+	Accuracy     *float64 `json:"accuracy,omitempty"`
+}
+
+type insightsDecisionReport struct {
+	Scope           string                       `json:"scope,omitempty"`
+	ConfiguredModel string                       `json:"configured_model,omitempty"`
+	MinReviewed     int                          `json:"min_reviewed,omitempty"`
+	Calls           int                          `json:"calls"`
+	Answered        int                          `json:"answered"`
+	Timeouts        int                          `json:"timeouts"`
+	Errors          int                          `json:"errors"`
+	Applied         int                          `json:"applied"`
+	HitRate         *float64                     `json:"hit_rate,omitempty"`
+	AnsweredRate    *float64                     `json:"answered_rate,omitempty"`
+	LatencyP95MS    *int64                       `json:"latency_p95_ms,omitempty"`
+	Sites           []insightsDecisionSiteReport `json:"sites"`
+	OtherModels     []insightsDecisionSiteReport `json:"other_models,omitempty"`
+	QueueDepth      struct {
 		Samples int      `json:"samples"`
 		Mean    *float64 `json:"mean,omitempty"`
 		Max     int      `json:"max"`
@@ -748,13 +765,17 @@ func formatTrends(w io.Writer, t insightsTrendsReport) {
 	_ = tw.Flush()
 }
 
-// formatDecision prints the decision-model section: hit rate and p95 latency
-// overall and per call site, notice-queue depth at scoring time, and the
-// skim → CHANGES NEEDED and wake → noise outcome joins.
+// formatDecision prints the decision-model section: hit rate, share answered
+// in time, p95 latency, and reviewed accuracy per call site (never mixing
+// models), plus notice-queue depth and outcome joins.
 func formatDecision(tw io.Writer, d insightsDecisionReport, rate func(*float64) string) {
 	scope := d.Scope
 	if scope == "" {
 		scope = "server-wide"
+	}
+	minReviewed := d.MinReviewed
+	if minReviewed <= 0 {
+		minReviewed = api.DecisionMinReviewed
 	}
 	p95 := func(ms *int64) string {
 		if ms == nil {
@@ -762,11 +783,48 @@ func formatDecision(tw io.Writer, d insightsDecisionReport, rate func(*float64) 
 		}
 		return (time.Duration(*ms) * time.Millisecond).String()
 	}
-	fmt.Fprintf(tw, "Decision calls\t%d, %d applied (hit rate %s), %d errors, p95 %s (global (%s))\n",
+	accText := func(s insightsDecisionSiteReport) string {
+		if s.Reviewed >= minReviewed && s.Accuracy != nil {
+			return fmt.Sprintf("%.0f%% of %d reviewed", *s.Accuracy*100, s.Reviewed)
+		}
+		if s.Reviewed > 0 {
+			return fmt.Sprintf("too few reviewed (%d)", s.Reviewed)
+		}
+		return "too few reviewed"
+	}
+	fmtSite := func(label string, s insightsDecisionSiteReport) {
+		line := fmt.Sprintf("%d, %d applied (hit rate %s), %d errors, p95 %s",
+			s.Calls, s.Applied, rate(s.HitRate), s.Errors, p95(s.LatencyP95MS))
+		if s.AnsweredRate != nil {
+			line += ", in time " + rate(s.AnsweredRate)
+		}
+		if s.Timeouts > 0 {
+			line += fmt.Sprintf(" (%d timeouts)", s.Timeouts)
+		}
+		if s.Calls > 0 && (s.Reviewed > 0 || s.AnsweredRate != nil || s.Model != "") {
+			line += ", accuracy " + accText(s)
+		}
+		fmt.Fprintf(tw, "%s\t%s\n", label, line)
+	}
+	header := fmt.Sprintf("%d, %d applied (hit rate %s), %d errors, p95 %s (global (%s))",
 		d.Calls, d.Applied, rate(d.HitRate), d.Errors, p95(d.LatencyP95MS), scope)
+	if d.ConfiguredModel != "" {
+		header += " [" + d.ConfiguredModel + "]"
+	}
+	fmt.Fprintf(tw, "Decision calls\t%s\n", header)
 	for _, s := range d.Sites {
-		fmt.Fprintf(tw, "Decision %s\t%d, %d applied (hit rate %s), %d errors, p95 %s\n",
-			s.CallSite, s.Calls, s.Applied, rate(s.HitRate), s.Errors, p95(s.LatencyP95MS))
+		label := "Decision " + s.CallSite
+		if s.Model != "" {
+			label += " (" + s.Model + ")"
+		}
+		fmtSite(label, s)
+	}
+	for _, s := range d.OtherModels {
+		model := s.Model
+		if model == "" {
+			model = "unlabeled"
+		}
+		fmtSite(fmt.Sprintf("Decision other %s (%s)", s.CallSite, model), s)
 	}
 	if q := d.QueueDepth; q.Samples > 0 && q.Mean != nil {
 		fmt.Fprintf(tw, "Decision queue depth\tmean %.1f, max %d (n=%d)\n", *q.Mean, q.Max, q.Samples)

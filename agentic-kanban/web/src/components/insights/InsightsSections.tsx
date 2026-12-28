@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { InsightsReport } from "@/api/insights";
+import { DECISION_COLUMNS, decisionTable } from "./insightsModel";
 import {
   type Dot,
   inTheWay,
@@ -318,6 +319,50 @@ export function QuotaSection({ data }: { data: InsightsReport }) {
           </li>
         ))}
       </ul>
+    </Section>
+  );
+}
+
+export function DecisionSection({ data }: { data: InsightsReport }) {
+  const table = decisionTable(data);
+  if (!table) return null;
+  return (
+    <Section title="Decision models" take={table.take}>
+      {table.rows.length > 0 && (
+        <div className="mt-3.5 overflow-x-auto">
+          <table className="w-full border-collapse text-left text-[13px]">
+            <thead>
+              <tr className="text-xs text-fg-muted">
+                {DECISION_COLUMNS.map(([label, title], i) => (
+                  <th
+                    key={label}
+                    scope="col"
+                    title={title}
+                    className={`pb-1.5 font-normal ${i > 0 ? "pl-6" : ""} ${i === 1 || i === 2 || i === 3 ? "text-right" : ""}`}
+                  >
+                    {label}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {table.rows.map((row) => (
+                <tr key={row.key} className="border-t border-border">
+                  {row.cells.map((cell, i) => (
+                    <td
+                      key={DECISION_COLUMNS[i]?.[0] ?? i}
+                      className={`py-2 ${i > 0 ? "pl-6" : ""} ${i === 1 || i === 2 || i === 3 ? "text-right tabular-nums" : ""} ${i === 4 && row.small ? "text-fg-dim" : ""}`}
+                    >
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <Fine>{table.note}</Fine>
     </Section>
   );
 }

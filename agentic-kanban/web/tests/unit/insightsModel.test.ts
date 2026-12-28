@@ -5,6 +5,8 @@ import {
   COST_WEEK_COLUMNS,
   costTable,
   daily,
+  DECISION_COLUMNS,
+  decisionTable,
   FRICTION_DAY_COLUMNS,
   FRICTION_FIX_COLUMNS,
   frictionTable,
@@ -207,4 +209,100 @@ test("friction tables match the shared fixture", () => {
   expect(table?.fixRows.map((r) => r.cells)).toEqual(expected.friction.fix_rows);
   expect(table?.note).toBe(expected.friction.note);
   expect(frictionTable(normalizeInsights({}))).toBeNull();
+});
+
+test("decisionTable handles empty, few reviewed, enough reviewed, and model separation", () => {
+  expect(DECISION_COLUMNS.map(([label]) => label)).toEqual([
+    "Use",
+    "Calls",
+    "In time",
+    "p95 time",
+    "Accuracy",
+  ]);
+  expect(decisionTable(normalizeInsights({}))).toBeNull();
+
+  const r = normalizeInsights({
+    decision: {
+      scope: "server-wide",
+      configured_model: "kev-4b",
+      min_reviewed: 10,
+      calls: 46,
+      answered: 44,
+      timeouts: 2,
+      errors: 2,
+      sites: [
+        {
+          call_site: "finished_triage",
+          model: "kev-4b",
+          calls: 36,
+          answered: 34,
+          timeouts: 2,
+          errors: 2,
+          answered_rate: 34 / 36,
+          latency_p95_ms: 1850,
+          reviewed: 34,
+          correct: 28,
+          wrong: 6,
+          accuracy: 28 / 34,
+        },
+        {
+          call_site: "error_pretriage",
+          model: "kev-4b",
+          calls: 6,
+          answered: 6,
+          answered_rate: 1,
+          latency_p95_ms: 420,
+          reviewed: 4,
+          correct: 3,
+          wrong: 1,
+          accuracy: 0.75,
+        },
+        {
+          call_site: "checkin_worker_state",
+          model: "kev-4b",
+          calls: 4,
+          answered: 4,
+          answered_rate: 1,
+          latency_p95_ms: 1200,
+          reviewed: 0,
+        },
+      ],
+      other_models: [
+        {
+          call_site: "finished_triage",
+          model: "kev-0.8b",
+          calls: 12,
+          answered: 12,
+          reviewed: 12,
+          correct: 6,
+          wrong: 6,
+          accuracy: 0.5,
+        },
+      ],
+    },
+  });
+
+  expect(reportIsEmpty(r)).toBe(false);
+  const table = decisionTable(r);
+  expect(table).not.toBeNull();
+  expect(table?.take).toBe("kev-4b · server-wide");
+  expect(table?.rows).toEqual([
+    {
+      key: "finished_triage/kev-4b",
+      small: false,
+      cells: ["Finished work", "36", "94%", "1.9s", "82% of 34 reviewed"],
+    },
+    {
+      key: "error_pretriage/kev-4b",
+      small: true,
+      cells: ["Error alerts", "6", "100%", "420ms", "too few reviewed (4)"],
+    },
+    {
+      key: "checkin_worker_state/kev-4b",
+      small: true,
+      cells: ["Long-running check-ins", "4", "100%", "1.2s", "too few reviewed"],
+    },
+  ]);
+  expect(table?.note).toContain("Earlier models are kept separate");
+  expect(table?.note).toContain("Timeouts and errors are excluded from accuracy.");
 });

@@ -89,16 +89,17 @@ type handlers struct {
 	jobs     *jobs.Queue
 	procRoot string
 	// diskMu lets one clearing run at a time.
-	diskMu      sync.Mutex
-	director    *director.Director
-	triage      systemone.Asker
-	deployCfg   *DeployConfig
-	feed        *activity.Feed
-	kick        func(boardID int64)
-	sync        func(ctx context.Context, boardID int64) error
-	forgetBoard func(ctx context.Context, boardID int64) error
-	reboard     func(ctx context.Context, board *db.Board) error
-	syncer      *filesync.Syncer
+	diskMu        sync.Mutex
+	director      *director.Director
+	triage        systemone.Asker
+	decisionModel string
+	deployCfg     *DeployConfig
+	feed          *activity.Feed
+	kick          func(boardID int64)
+	sync          func(ctx context.Context, boardID int64) error
+	forgetBoard   func(ctx context.Context, boardID int64) error
+	reboard       func(ctx context.Context, board *db.Board) error
+	syncer        *filesync.Syncer
 }
 
 func (h *handlers) health(w http.ResponseWriter, r *http.Request) {

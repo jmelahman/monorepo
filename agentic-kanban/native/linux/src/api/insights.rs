@@ -341,6 +341,59 @@ pub struct InsightsResponse {
     /// Friction rates and landed-fix outcomes; empty from older servers.
     #[serde(default)]
     pub friction: InsightsFriction,
+    /// Decision-model calls and reviewed accuracy; empty from older servers.
+    #[serde(default)]
+    pub decision: InsightsDecision,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsDecisionQuestion {
+    pub question_id: String,
+    pub reviewed: i64,
+    pub correct: i64,
+    pub wrong: i64,
+    pub unsure: i64,
+    pub accuracy: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsDecisionSite {
+    pub call_site: String,
+    pub model: String,
+    pub calls: i64,
+    pub answered: i64,
+    pub timeouts: i64,
+    pub errors: i64,
+    pub applied: i64,
+    pub hit_rate: Option<f64>,
+    pub answered_rate: Option<f64>,
+    pub latency_p95_ms: Option<i64>,
+    pub reviewed: i64,
+    pub correct: i64,
+    pub wrong: i64,
+    pub unsure: i64,
+    pub accuracy: Option<f64>,
+    pub questions: Vec<InsightsDecisionQuestion>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct InsightsDecision {
+    pub scope: String,
+    pub configured_model: String,
+    pub min_reviewed: i64,
+    pub calls: i64,
+    pub answered: i64,
+    pub timeouts: i64,
+    pub errors: i64,
+    pub applied: i64,
+    pub hit_rate: Option<f64>,
+    pub answered_rate: Option<f64>,
+    pub latency_p95_ms: Option<i64>,
+    pub sites: Vec<InsightsDecisionSite>,
+    pub other_models: Vec<InsightsDecisionSite>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
