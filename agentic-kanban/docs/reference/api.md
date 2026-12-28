@@ -598,9 +598,9 @@ The targets of the Insights KPIs, for all boards. Both return `{ "targets": { "c
 
 Director and user only: requests carrying a worker session ID or any actor other than `user` or `director` return `403`.
 
-- **`GET /api/decisions?site=<site>&model=<model>&unreviewed=true&since=<rfc3339>&limit=<N>`** lists recorded decision-model calls (newest first, up to 200; default `limit` 50), each with `id`, `call_site`, `board_id`, `subject`, `backend`, `model`, `status` (`ok`, `timeout`, or `error`), `latency_ms`, `answer`, `applied`, `applied_action`, `error`, `created_at`, and attached `reviews`. `state` is omitted in list responses.
+- **`GET /api/decisions?site=<site>&model=<model>&unreviewed=true&since=<rfc3339>&limit=<N>`** lists recorded decision-model calls (newest first, up to 500; default `limit` 50), each with `id`, `call_site`, `board_id`, `subject`, `backend`, `model`, `status` (`ok`, `timeout`, or `error`), `latency_ms`, `answer`, `applied`, `applied_action`, `error`, `created_at`, and attached `reviews`. `state` is omitted in list responses.
 - **`GET /api/decisions/{id}`** returns one decision call in full, including its bounded redacted `state` text, full answer probabilities, and all recorded `reviews`. Returns `404` if not found.
-- **`POST /api/decisions/{id}/review`** records or updates a review for one question in a call. Body: `{ "verdict": "correct" | "wrong" | "unsure", "question_id"?: "<id>", "expected"?: "<answer>", "note"?: "<text>" }`. When a call has one question, `question_id` is optional and defaults to that question; multi-question calls require `question_id`. Reviewing a `timeout` or `error` call returns `409`. Invalid verdicts or unknown questions return `400`, missing calls `404`. Returns `200` with the saved review row.
+- **`POST /api/decisions/{id}/review`** records or updates a review for one question in a call. Body: `{ "verdict": "correct" | "wrong" | "unsure", "question"?: "<id>", "expected"?: "<answer>", "note"?: "<text>" }`. When a call has one question, `question` is optional and defaults to that question; multi-question calls require `question`. Reviewing a `timeout` or `error` call returns `409`. Invalid verdicts or unknown questions return `400`, missing calls `404`. Returns `200` with the saved review row.
 
 ### `GET /api/boards/{id}/director/brief`, `PUT /api/boards/{id}/director/brief`
 
