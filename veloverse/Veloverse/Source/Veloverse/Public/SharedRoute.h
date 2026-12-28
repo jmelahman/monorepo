@@ -7,6 +7,7 @@
 #pragma once
 
 #include "RouteGraph.h"
+#include "StrictJson.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -89,72 +90,20 @@ struct FFile
 
 namespace Detail
 {
-inline bool IsDigit(char C) { return C >= '0' && C <= '9'; }
+using StrictJson::IsDigit;
 
-// A reader for this one schema, without recursion: an object of fields, the stops the only array.
-struct FReader
+struct FReader : StrictJson::FCursor
 {
-	std::string_view Text;
-	std::size_t At = 0;
-
-	void Space()
-	{
-		while (At < Text.size() && (Text[At] == ' ' || Text[At] == '\t' || Text[At] == '\r' || Text[At] == '\n'))
-		{
-			++At;
-		}
-	}
-	char Peek()
-	{
-		Space();
-		return At < Text.size() ? Text[At] : '\0';
-	}
-	bool Take(char C)
-	{
-		if (Peek() != C || At >= Text.size())
-		{
-			return false;
-		}
-		++At;
-		return true;
-	}
-	bool Word(std::string_view W)
-	{
-		Space();
-		if (Text.substr(At, W.size()) != W)
-		{
-			return false;
-		}
-		At += W.size();
-		return true;
-	}
+	explicit FReader(std::string_view Text) : FCursor{Text} {}
 
 	EWhy String(std::string& Out)
 	{
-		if (!Take('"'))
+		switch (ReadString(Out, false))
 		{
-			return EWhy::NotJson;
+		case StrictJson::EError::Ok: return EWhy::Ok;
+		case StrictJson::EError::Escape: return EWhy::Escape;
+		default: return EWhy::NotJson;
 		}
-		Out.clear();
-		for (; At < Text.size(); ++At)
-		{
-			const char C = Text[At];
-			if (C == '"')
-			{
-				++At;
-				return EWhy::Ok;
-			}
-			if (C == '\\')
-			{
-				return EWhy::Escape;
-			}
-			if (static_cast<unsigned char>(C) < 0x20)
-			{
-				return EWhy::NotJson;
-			}
-			Out.push_back(C);
-		}
-		return EWhy::NotJson;
 	}
 
 	// The value here isn't of the type wanted: say how, having looked only at its start.
@@ -255,46 +204,6 @@ inline EWhy Stops(FReader& In, std::vector<std::string>& Out)
 	return In.Take(']') ? EWhy::Ok : EWhy::NotJson;
 }
 
-// The next code point of UTF-8 from At, or -1 for a byte that isn't the start of a good one.
-inline long NextCodePoint(std::string_view S, std::size_t& At)
-{
-	const auto Lead = static_cast<unsigned char>(S[At++]);
-	if (Lead < 0x80)
-	{
-		return Lead;
-	}
-	const int More = Lead >= 0xF0 && Lead <= 0xF4 ? 3 : Lead >= 0xE0 && Lead <= 0xEF ? 2 : Lead >= 0xC2 && Lead <= 0xDF ? 1 : 0;
-	if (More == 0 || At + More > S.size())
-	{
-		return -1;
-	}
-	long Code = Lead & (0x3F >> More);
-	for (int I = 0; I < More; ++I)
-	{
-		const auto Byte = static_cast<unsigned char>(S[At + I]);
-		if ((Byte & 0xC0) != 0x80)
-		{
-			return -1;
-		}
-		Code = (Code << 6) | (Byte & 0x3F);
-	}
-	const long Least = More == 1 ? 0x80 : More == 2 ? 0x800 : 0x10000;
-	if (Code < Least || Code > 0x10FFFF || (Code >= 0xD800 && Code <= 0xDFFF))
-	{
-		return -1;
-	}
-	At += More;
-	return Code;
-}
-
-// Controls, text-direction marks and other characters that hide or reorder text.
-inline bool IsHidden(long C)
-{
-	return C < 0x20 || (C >= 0x7F && C <= 0x9F) || C == 0xAD || C == 0x061C || C == 0x180E || C == 0x200B ||
-	       C == 0x200E || C == 0x200F || (C >= 0x2028 && C <= 0x202E) || (C >= 0x2060 && C <= 0x206F) || C == 0xFEFF ||
-	       (C >= 0xFFF9 && C <= 0xFFFF) || (C >= 0xE0000 && C <= 0xE0FFF);
-}
-
 inline bool IsSpace(long C)
 {
 	return C == ' ' || C == 0xA0 || C == 0x1680 || (C >= 0x2000 && C <= 0x200A) || C == 0x202F || C == 0x205F ||
@@ -312,8 +221,8 @@ inline std::string CleanName(std::string_view Name)
 	while (At < Name.size() && Count < MaxNameChars)
 	{
 		const std::size_t From = At;
-		const long C = Detail::NextCodePoint(Name, At);
-		if (C < 0 || Detail::IsHidden(C))
+		const long C = StrictJson::NextCodePoint(Name, At);
+		if (C < 0 || StrictJson::IsHidden(C))
 		{
 			continue;
 		}
