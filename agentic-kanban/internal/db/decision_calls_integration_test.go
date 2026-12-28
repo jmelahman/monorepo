@@ -3,6 +3,7 @@ package db_test
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,5 +71,75 @@ func TestDecisionCallRetention(t *testing.T) {
 	rows = listAllDecisionCalls(t, store)
 	if n != 1 || len(rows) != 2 || rows[1].Subject != "newest" || rows[0].Subject == "inside" {
 		t.Fatalf("row cap pruned %d, left %+v; want the newest 2", n, rows)
+	}
+}
+
+func TestDecisionCallStateRedactionReviewsAndPruning(t *testing.T) {
+	store, err := db.Open(filepath.Join(t.TempDir(), "kanban.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	ctx := t.Context()
+
+	// Defense-in-depth: RecordDecisionCall scrubs and bounds raw state even if
+	// called directly without Recorder.
+	longSecret := "Authorization: Bearer rawsecret42\n" + strings.Repeat("z", systemone.MaxStateBytes+100)
+	ans := systemone.AnswerJSON(systemone.Result{
+		"review_depth":      {Type: systemone.KindChoice, Choice: "skim the diff", Confidence: 0.7, Probabilities: map[string]float64{"skim the diff": 0.7, "full read": 0.3}},
+		"attention_urgency": {Type: systemone.KindNoul, Noul: 0.2, Probabilities: map[string]float64{"true": 0.2, "false": 0.8}},
+	})
+	id1, err := store.RecordDecisionCall(ctx, systemone.Call{
+		CallSite: systemone.SiteFinishedTriage,
+		Subject:  "slug-1",
+		Backend:  "kev",
+		Model:    "kev-0.8b",
+		State:    longSecret,
+		Answer:   ans,
+		Status:   systemone.StatusOK,
+		At:       time.Now().Add(-2 * time.Hour),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, revs, err := store.GetDecisionCall(ctx, id1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got.State, "rawsecret42") || !strings.Contains(got.State, "Bearer [REDACTED]") || len(got.State) > systemone.MaxStateBytes {
+		t.Fatalf("stored state not redacted/bounded: len=%d prefix=%q", len(got.State), got.State[:min(len(got.State), 100)])
+	}
+	if len(revs) != 0 {
+		t.Fatalf("initial reviews = %+v, want empty", revs)
+	}
+
+	// Reviewing one of two questions still leaves the call in --unreviewed.
+	if _, err := store.UpsertDecisionReview(ctx, db.DecisionReview{
+		CallID: id1, QuestionID: "review_depth", Verdict: db.DecisionVerdictWrong, Expected: "full read", Note: "missed edge case", Reviewer: "director",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	unrev, err := store.ListDecisionCallsFiltered(ctx, db.DecisionCallFilter{Unreviewed: true})
+	if err != nil || len(unrev) != 1 || unrev[0].Call.ID != id1 {
+		t.Fatalf("partially reviewed call should remain unreviewed: %+v, err=%v", unrev, err)
+	}
+	// Reviewing the second question removes it from --unreviewed.
+	if _, err := store.UpsertDecisionReview(ctx, db.DecisionReview{
+		CallID: id1, QuestionID: "attention_urgency", Verdict: db.DecisionVerdictCorrect, Reviewer: "director",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	unrev, err = store.ListDecisionCallsFiltered(ctx, db.DecisionCallFilter{Unreviewed: true})
+	if err != nil || len(unrev) != 0 {
+		t.Fatalf("fully reviewed call should not appear unreviewed: %+v, err=%v", unrev, err)
+	}
+
+	// Pruning the call also prunes its reviews.
+	if _, err := store.PruneDecisionCalls(ctx, time.Now(), 0); err != nil {
+		t.Fatal(err)
+	}
+	inWin, err := store.ListDecisionReviewsInWindow(ctx, time.Unix(0, 0), time.Now().Add(time.Hour))
+	if err != nil || len(inWin) != 0 {
+		t.Fatalf("pruned call left orphaned reviews: %+v, err=%v", inWin, err)
 	}
 }

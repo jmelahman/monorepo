@@ -26,6 +26,7 @@ type Decision struct {
 	Err             error
 	Score           func(state string) float64
 	SourceName      string
+	ModelName       string
 
 	mu    sync.Mutex
 	calls []Call
@@ -38,6 +39,9 @@ func (d *Decision) Source() string {
 	}
 	return "kev"
 }
+
+// Model names the configured model when set.
+func (d *Decision) Model() string { return d.ModelName }
 
 // Ask records the request and returns the configured wake probability.
 func (d *Decision) Ask(_ context.Context, state string, questions []systemone.Question) (systemone.Result, error) {
@@ -102,6 +106,7 @@ type TriageDecision struct {
 	Block             bool
 	Err               error
 	SourceName        string
+	ModelName         string
 
 	mu    sync.Mutex
 	calls []Call
@@ -114,6 +119,9 @@ func (d *TriageDecision) Source() string {
 	}
 	return "kev"
 }
+
+// Model names the configured model when set.
+func (d *TriageDecision) Model() string { return d.ModelName }
 
 // Ask records the request and returns the configured probabilities.
 func (d *TriageDecision) Ask(ctx context.Context, state string, questions []systemone.Question) (systemone.Result, error) {

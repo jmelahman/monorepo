@@ -64,6 +64,7 @@ var migrations = []migration{
 		_, err := tx.Exec("CREATE TABLE IF NOT EXISTS kpi_targets (kpi TEXT PRIMARY KEY, target REAL NOT NULL)")
 		return err
 	}},
+	{name: "add decision call state and reviews", apply: addDecisionCallStateAndReviews},
 }
 
 // addFrictionReportFixLink lets a friction report link to the ticket meant to

@@ -37,7 +37,6 @@ func ResolveConfig(repoPath string) Config {
 		Enabled:           false,
 		BoardName:         "Errors",
 		NotifyBatch:       DefaultNotifyBatch,
-		DecisionModel:     "clef",
 		DecisionThreshold: DefaultDecisionThreshold,
 	}
 	f := kanbantoml.Load(repoPath)

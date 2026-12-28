@@ -34,12 +34,33 @@ func TestRedactState(t *testing.T) {
 		{"kanban clef token env", "KANBAN_CLEF_TOKEN=cf_token_123", "KANBAN_CLEF_TOKEN=[REDACTED]"},
 		{"escaped quote in value", `password="abc\"def\"ghi" user=bob`, "password=[REDACTED] user=bob"},
 		{"escaped quote single quoted", `token='a\'b c'`, "token=[REDACTED]"},
+		{"basic auth", "Authorization: Basic dXNlcjpzZWNyZXQ=", "Authorization: Basic [REDACTED]"},
+		{"github fine-grained pat", "clone github" + "_pat_11ABCDEFGH12345678", "clone [REDACTED]"},
+		{"slack token", "hook " + "xoxb" + "-1234567890-abcdef", "hook [REDACTED]"},
+		{"google api key", "AIza" + "SyD-1234567890abcdefGHIJKL", "[REDACTED]"},
+		{"bare jwt", "eyJ" + "hbGciOiJIUzI1NiJ9." + "eyJzdWIiOiIxMjM0NTYifQ." + "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c", "[REDACTED]"},
+		{"url userinfo", "https://alice:s3cr3t@example.com/repo.git", "https://alice:[REDACTED]@example.com/repo.git"},
+		{"pem private key", "before\n" + "-----BEGIN " + "OPENSSH PRIVATE KEY-----\nabcdef123456\n-----END " + "OPENSSH PRIVATE KEY-----\nafter", "before\n[REDACTED]\nafter"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := RedactState(tc.in); got != tc.want {
 				t.Errorf("RedactState(%q) = %q; want %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestPrepareStateRedactsAndBounds(t *testing.T) {
+	raw := "Authorization: Bearer supersecret999\n" + strings.Repeat("a", MaxStateBytes+500) + "\ntoken=tailsecret"
+	got := PrepareState(raw)
+	if len(got) > MaxStateBytes {
+		t.Fatalf("len(PrepareState) = %d; cap is %d", len(got), MaxStateBytes)
+	}
+	if strings.Contains(got, "supersecret999") || strings.Contains(got, "tailsecret") {
+		t.Fatalf("PrepareState leaked secret: %q", got[:min(len(got), 120)])
+	}
+	if !strings.Contains(got, "Bearer [REDACTED]") || !strings.HasSuffix(got, "[truncated]") {
+		t.Fatalf("PrepareState missing redaction or truncation marker")
 	}
 }
 

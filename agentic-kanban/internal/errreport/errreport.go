@@ -110,7 +110,7 @@ func New(store *db.Store, cfg Config) *Reporter {
 	if cfg.BoardName == "" {
 		cfg.BoardName = "Errors"
 	}
-	if cfg.DecisionModel == "" {
+	if cfg.DecisionBackend == "clef" && cfg.DecisionModel == "" {
 		cfg.DecisionModel = "clef"
 	}
 	cfg.DecisionThreshold = effectiveDecisionThreshold(cfg.DecisionThreshold, cfg.DecisionThresholdSet)

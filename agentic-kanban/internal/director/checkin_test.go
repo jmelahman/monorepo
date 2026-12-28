@@ -3,11 +3,13 @@ package director
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/systemone"
 )
@@ -204,7 +206,7 @@ func TestAnnotateCheckin(t *testing.T) {
 	}
 	screens := map[int64][]string{1: {"$ go test ./...", "FAIL", "$ go test ./...", "FAIL"}}
 	in := runningCheckin("stuck", "moving", "bogus", "badconf", "down")
-	c := annotateCheckin(context.Background(), asker, in, func(id int64) []string { return screens[id] }, 0.8)
+	c := annotateCheckin(context.Background(), asker, 1, in, func(id int64) []string { return screens[id] }, 0.8)
 
 	if in.Running[0].Scored {
 		t.Error("annotateCheckin mutated its input")
@@ -255,7 +257,7 @@ func TestAnnotateCheckinAllProgressing(t *testing.T) {
 		"a": choice("progressing", 0.9),
 		"b": choice("progressing", 0.85),
 	}}
-	c := annotateCheckin(context.Background(), asker, runningCheckin("a", "b"), nil, 0.8)
+	c := annotateCheckin(context.Background(), asker, 1, runningCheckin("a", "b"), nil, 0.8)
 	if !c.AllProgressing {
 		t.Fatal("every worker progressing above the threshold should be terse")
 	}
@@ -263,7 +265,7 @@ func TestAnnotateCheckinAllProgressing(t *testing.T) {
 		t.Errorf("terse line = %q", got)
 	}
 	// Below the configured threshold the full line goes out.
-	c = annotateCheckin(context.Background(), asker, runningCheckin("a", "b"), nil, 0.88)
+	c = annotateCheckin(context.Background(), asker, 1, runningCheckin("a", "b"), nil, 0.88)
 	if c.AllProgressing {
 		t.Error("0.85 is below the 0.88 threshold")
 	}
@@ -271,7 +273,7 @@ func TestAnnotateCheckinAllProgressing(t *testing.T) {
 		t.Errorf("full line = %q", got)
 	}
 	// One unscored worker keeps the full line.
-	c = annotateCheckin(context.Background(), asker, runningCheckin("a", "unknown"), nil, 0.8)
+	c = annotateCheckin(context.Background(), asker, 1, runningCheckin("a", "unknown"), nil, 0.8)
 	if c.AllProgressing {
 		t.Error("an unscored worker is not known to be progressing")
 	}
@@ -281,17 +283,17 @@ func TestAnnotateCheckinFailsOpen(t *testing.T) {
 	in := runningCheckin("a")
 	in.Idle = []CheckinEntry{{Slug: "idle", Column: "Review", State: checkinStopped, For: time.Hour}}
 	plain := FormatCheckin(in)
-	if got := FormatCheckin(annotateCheckin(context.Background(), nil, in, nil, 0.8)); got != plain {
+	if got := FormatCheckin(annotateCheckin(context.Background(), nil, 1, in, nil, 0.8)); got != plain {
 		t.Errorf("nil asker changed the line:\n%q\n%q", got, plain)
 	}
 	down := &fakeAsker{errs: map[string]error{"a": errors.New("timeout")}}
-	if got := FormatCheckin(annotateCheckin(context.Background(), down, in, nil, 0.8)); got != plain {
+	if got := FormatCheckin(annotateCheckin(context.Background(), down, 1, in, nil, 0.8)); got != plain {
 		t.Errorf("asker error changed the line:\n%q\n%q", got, plain)
 	}
 	// Idle tickets are never scored.
 	idleOnly := Checkin{After: time.Hour, Idle: in.Idle}
 	asker := &fakeAsker{}
-	annotateCheckin(context.Background(), asker, idleOnly, nil, 0.8)
+	annotateCheckin(context.Background(), asker, 1, idleOnly, nil, 0.8)
 	if len(asker.states) != 0 {
 		t.Errorf("asked about idle tickets: %v", asker.states)
 	}
@@ -314,6 +316,55 @@ func TestEnqueueLineDeliversAndReplaces(t *testing.T) {
 	}
 	if got := pty.received(1); len(got) != 1 || got[0] != "[kanban] check-in: new" {
 		t.Errorf("received %q", got)
+	}
+}
+
+func TestCheckinRecordsWorkerStateCall(t *testing.T) {
+	store, err := db.Open(filepath.Join(t.TempDir(), "kanban.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+
+	asker := &fakeAsker{
+		answers: map[string]systemone.Answer{
+			"stuck": {
+				Type:       systemone.KindChoice,
+				Choice:     "looping",
+				Confidence: 0.77,
+				Probabilities: map[string]float64{
+					"progressing":         0.10,
+					"waiting_for_input":   0.05,
+					"unsent_prompt_text":  0.03,
+					"looping":             0.77,
+					"finished_unreported": 0.05,
+				},
+			},
+		},
+	}
+	d := New(Config{Store: store, Decision: asker, StateDir: t.TempDir()})
+	screens := map[int64][]string{1: {"Authorization: Bearer secret-in-pty", "FAIL loop"}}
+	c := annotateCheckin(context.Background(), d.checkinDecision, 7, runningCheckin("stuck"), func(id int64) []string { return screens[id] }, 0.8)
+	if !c.Running[0].Scored || c.Running[0].Verdict != "looping" {
+		t.Fatalf("entry = %+v", c.Running[0])
+	}
+	rows, err := store.ListDecisionCalls(context.Background(), time.Unix(0, 0), time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("recorded rows = %d; want 1", len(rows))
+	}
+	row := rows[0]
+	if row.CallSite != systemone.SiteCheckinWorkerState || row.BoardID != 7 || row.Subject != "stuck" || !row.Applied || row.Outcome != "looping" {
+		t.Fatalf("row = %+v", row)
+	}
+	if strings.Contains(row.State, "secret-in-pty") || !strings.Contains(row.State, "Bearer [REDACTED]") {
+		t.Fatalf("stored check-in state leaked secret: %q", row.State)
+	}
+	ans := systemone.ParseAnswer(row.Answer)["worker_state"]
+	if ans.Choice != "looping" || ans.Probabilities["looping"] != 0.77 || ans.Probabilities["progressing"] != 0.10 {
+		t.Fatalf("recorded answer probabilities = %+v", ans)
 	}
 }
 

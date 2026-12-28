@@ -295,14 +295,14 @@ func TestDecodeAnswersRejectsMalformedValues(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := decodeAnswers([]byte(`{"answers":{"q":`+tc.body+`}}`), expected); err == nil {
+		if _, _, err := decodeAnswers([]byte(`{"answers":{"q":`+tc.body+`}}`), expected); err == nil {
 			t.Errorf("accepted %s for %s", tc.body, tc.kind)
 		}
 	}
 }
 
 func TestDecodeExplicitZeroNoul(t *testing.T) {
-	res, err := decodeAnswers([]byte(`{"answers":{"q":{"type":"noul","noul":0}}}`), map[string]wireQuestion{"q": {Type: KindNoul}})
+	res, _, err := decodeAnswers([]byte(`{"answers":{"q":{"type":"noul","noul":0}}}`), map[string]wireQuestion{"q": {Type: KindNoul}})
 	if err != nil || res["q"].Probabilities["false"] != 1 {
 		t.Fatalf("zero noul: %v, %v", res, err)
 	}

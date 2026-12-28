@@ -18,6 +18,7 @@ var expectedTables = []string{
 	"boards",
 	"columns",
 	"decision_calls",
+	"decision_reviews",
 	"friction_reports",
 	"harness_limit_notices",
 	"harness_limits",

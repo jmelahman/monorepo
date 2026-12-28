@@ -147,13 +147,14 @@ type Status struct {
 
 // Director starts, stops and talks to the boards' directors.
 type Director struct {
-	readUsage    func(context.Context) (map[string]usage.Limit, error)
-	limited      map[string]db.HarnessLimitNotice
-	limitsLoaded bool
-	cfg          Config
-	notices      *noticeQueue
-	checkins     *checkinTracker
-	disk         diskMonitor
+	readUsage       func(context.Context) (map[string]usage.Limit, error)
+	limited         map[string]db.HarnessLimitNotice
+	limitsLoaded    bool
+	cfg             Config
+	notices         *noticeQueue
+	checkinDecision systemone.Asker
+	checkins        *checkinTracker
+	disk            diskMonitor
 
 	mu        sync.Mutex
 	sbs       map[int64]*sandbox.Sandbox
@@ -193,13 +194,14 @@ func New(cfg Config) *Director {
 	}
 	notices.permissionThreshold = (&kanbantoml.DecisionSection{PermissionThreshold: cfg.PermissionThreshold}).PermissionMinProbability()
 	d := &Director{
-		cfg:      cfg,
-		codex:    make(map[int64]*codexStart),
-		notices:  notices,
-		checkins: newCheckinTracker(),
-		sbs:      map[int64]*sandbox.Sandbox{},
-		agy:      map[int64]agyStart{},
-		staff:    map[staffKey]staffRun{},
+		cfg:             cfg,
+		codex:           make(map[int64]*codexStart),
+		notices:         notices,
+		checkinDecision: systemone.Record(cfg.Decision, systemone.SiteCheckinWorkerState, cfg.Store),
+		checkins:        newCheckinTracker(),
+		sbs:             map[int64]*sandbox.Sandbox{},
+		agy:             map[int64]agyStart{},
+		staff:           map[staffKey]staffRun{},
 	}
 	notices.onDrop = d.onNoticeDropped
 	notices.onDelivered = d.onNoticeDelivered

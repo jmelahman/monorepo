@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -105,7 +107,7 @@ func FromConfig(backend, endpoint, accountID, model string) (Asker, error) {
 		if strings.TrimSpace(endpoint) == "" {
 			return nil, errors.New("decision.endpoint is required for the kev backend")
 		}
-		return NewKev(strings.TrimSpace(endpoint)), nil
+		return NewKevWithModel(strings.TrimSpace(endpoint), strings.TrimSpace(model)), nil
 	case "clef":
 		if strings.TrimSpace(accountID) == "" {
 			return nil, errors.New("decision.account_id is required for the clef backend")
@@ -239,7 +241,7 @@ type wireResponse struct {
 
 func validProbability(p *float64) bool { return p != nil && *p >= 0 && *p <= 1 }
 
-func decodeAnswers(body []byte, expected map[string]wireQuestion) (Result, error) {
+func decodeAnswers(body []byte, expected map[string]wireQuestion) (Result, string, error) {
 	raw := body
 	// Cloudflare's REST endpoint may wrap the model output in its standard
 	// {success, result} envelope; accept either that or the direct schema.
@@ -249,7 +251,7 @@ func decodeAnswers(body []byte, expected map[string]wireQuestion) (Result, error
 	}
 	if err := json.Unmarshal(body, &envelope); err == nil && envelope.Success != nil {
 		if !*envelope.Success {
-			return nil, errors.New("decision endpoint reported success=false")
+			return nil, "", errors.New("decision endpoint reported success=false")
 		}
 		if len(envelope.Result) > 0 {
 			raw = envelope.Result
@@ -257,28 +259,28 @@ func decodeAnswers(body []byte, expected map[string]wireQuestion) (Result, error
 	}
 	var resp wireResponse
 	if err := json.Unmarshal(raw, &resp); err != nil {
-		return nil, fmt.Errorf("decode decision response: %w", err)
+		return nil, "", fmt.Errorf("decode decision response: %w", err)
 	}
 	out := make(Result, len(expected))
 	for id, q := range expected {
 		wa, ok := resp.Answers[id]
 		if !ok {
-			return nil, fmt.Errorf("decision response is missing answer %q", id)
+			return nil, "", fmt.Errorf("decision response is missing answer %q", id)
 		}
 		if wa.Type != q.Type {
-			return nil, fmt.Errorf("answer %q: expected %q, got %q", id, q.Type, wa.Type)
+			return nil, "", fmt.Errorf("answer %q: expected %q, got %q", id, q.Type, wa.Type)
 		}
 		ans := Answer{Type: wa.Type, Choice: wa.Choice, Probabilities: map[string]float64{}}
 		if wa.Confidence != nil {
 			if !validProbability(wa.Confidence) {
-				return nil, fmt.Errorf("answer %q: invalid confidence", id)
+				return nil, "", fmt.Errorf("answer %q: invalid confidence", id)
 			}
 			ans.Confidence = *wa.Confidence
 		}
 		switch q.Type {
 		case KindNoul:
 			if !validProbability(wa.Noul) {
-				return nil, fmt.Errorf("answer %q: missing or invalid noul", id)
+				return nil, "", fmt.Errorf("answer %q: missing or invalid noul", id)
 			}
 			ans.Noul = *wa.Noul
 			ans.Probabilities["true"] = ans.Noul
@@ -291,11 +293,11 @@ func decodeAnswers(body []byte, expected map[string]wireQuestion) (Result, error
 					labels = append(labels, opt.Label)
 				}
 				if wa.Confidence == nil || !slices.Contains(labels, wa.Choice) {
-					return nil, fmt.Errorf("answer %q: missing confidence or invalid choice", id)
+					return nil, "", fmt.Errorf("answer %q: missing confidence or invalid choice", id)
 				}
 			case []string:
 				if wa.Score == nil {
-					return nil, fmt.Errorf("answer %q: missing score", id)
+					return nil, "", fmt.Errorf("answer %q: missing score", id)
 				}
 				ans.Score = *wa.Score
 				for i := range criteria {
@@ -303,27 +305,58 @@ func decodeAnswers(body []byte, expected map[string]wireQuestion) (Result, error
 				}
 			}
 			if len(labels) == 0 || len(wa.Probabilities) != len(labels) {
-				return nil, fmt.Errorf("answer %q: unexpected probability keys", id)
+				return nil, "", fmt.Errorf("answer %q: unexpected probability keys", id)
 			}
 			var sum float64
 			for _, label := range labels {
 				p := wa.Probabilities[label]
 				if !validProbability(p) {
-					return nil, fmt.Errorf("answer %q: missing or invalid probability for %q", id, label)
+					return nil, "", fmt.Errorf("answer %q: missing or invalid probability for %q", id, label)
 				}
 				ans.Probabilities[label] = *p
 				sum += *p
 			}
 			// Allow for kev rounding each probability to four decimal places.
 			if math.Abs(sum-1) > 0.00005*float64(len(labels))+1e-12 {
-				return nil, fmt.Errorf("answer %q: probabilities do not sum to one", id)
+				return nil, "", fmt.Errorf("answer %q: probabilities do not sum to one", id)
 			}
 		default:
-			return nil, fmt.Errorf("answer %q: unknown type %q", id, q.Type)
+			return nil, "", fmt.Errorf("answer %q: unknown type %q", id, q.Type)
 		}
 		out[id] = ans
 	}
-	return out, nil
+	return out, strings.TrimSpace(resp.Model), nil
+}
+
+type callMetaKey struct{}
+
+type callMeta struct {
+	model string
+}
+
+func withCallMeta(ctx context.Context, m *callMeta) context.Context {
+	return context.WithValue(ctx, callMetaKey{}, m)
+}
+
+func setCallMetaModel(ctx context.Context, model string) {
+	if model == "" {
+		return
+	}
+	if m, _ := ctx.Value(callMetaKey{}).(*callMeta); m != nil {
+		m.model = model
+	}
+}
+
+// IsTimeout reports whether a failed decision-model call timed out rather than
+// failing for another reason (transport error, HTTP status, invalid answer).
+func IsTimeout(err error, ctxErr error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(ctxErr, context.DeadlineExceeded) {
+		return true
+	}
+	if ne, ok := errors.AsType[net.Error](err); ok && ne.Timeout() {
+		return true
+	}
+	return false
 }
 
 func readLimited(r io.Reader) ([]byte, error) {
@@ -360,23 +393,53 @@ func postJSON(ctx context.Context, client *http.Client, endpoint string, headers
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("decision endpoint returned HTTP %d", resp.StatusCode)
 	}
-	return decodeAnswers(respBody, expected)
+	res, model, err := decodeAnswers(respBody, expected)
+	if err != nil {
+		return nil, err
+	}
+	setCallMetaModel(ctx, model)
+	return res, nil
 }
 
 // Kev is a client for a server exposing kev-go's Model.Handler (POST
 // /v1/systemone).
 type Kev struct {
 	endpoint string
+	model    string
 	client   *http.Client
+
+	mu            sync.RWMutex
+	observedModel string
 }
 
 // Source names the configured backend for call-site notes.
 func (k *Kev) Source() string { return "kev" }
 
+// Model names the configured model, or the last model reported by the server
+// when none was configured.
+func (k *Kev) Model() string {
+	if k == nil {
+		return ""
+	}
+	if k.model != "" {
+		return k.model
+	}
+	k.mu.RLock()
+	defer k.mu.RUnlock()
+	return k.observedModel
+}
+
 // NewKev returns a kev driver posting to endpoint (for example
 // http://127.0.0.1:8085/v1/systemone).
 func NewKev(endpoint string) *Kev {
-	return newKev(endpoint, &http.Client{Timeout: DefaultTimeout})
+	return NewKevWithModel(endpoint, "")
+}
+
+// NewKevWithModel returns a kev driver tagged with the configured model name.
+func NewKevWithModel(endpoint, model string) *Kev {
+	k := newKev(endpoint, &http.Client{Timeout: DefaultTimeout})
+	k.model = strings.TrimSpace(model)
+	return k
 }
 
 // NewFixtureKev restricts offline fixture runs to a local kev endpoint. It
@@ -416,8 +479,18 @@ func (k *Kev) Ask(ctx context.Context, state string, questions []Question) (Resu
 	if err != nil {
 		return nil, err
 	}
-	payload := kevRequest{State: TruncateState(RedactState(state)), Questions: qs}
-	return postJSON(ctx, k.client, k.endpoint, nil, payload, qs)
+	payload := kevRequest{State: PrepareState(state), Questions: qs}
+	var meta callMeta
+	res, err := postJSON(withCallMeta(ctx, &meta), k.client, k.endpoint, nil, payload, qs)
+	if err == nil && meta.model != "" {
+		if k.model == "" {
+			k.mu.Lock()
+			k.observedModel = meta.model
+			k.mu.Unlock()
+		}
+		setCallMetaModel(ctx, meta.model)
+	}
+	return res, err
 }
 
 // Clef is a client for Cloudflare Workers AI's hosted clef model. The auth
@@ -490,6 +563,6 @@ func (c *Clef) ask(ctx context.Context, state string, questions []Question, imag
 	}
 	endpoint := c.baseURL + "/accounts/" + url.PathEscape(c.accountID) +
 		"/ai/run/@cf/cloudflare/" + url.PathEscape(c.model)
-	payload := clefRequest{Model: c.model, State: TruncateState(RedactState(state)), Questions: qs, Images: images}
+	payload := clefRequest{Model: c.model, State: PrepareState(state), Questions: qs, Images: images}
 	return postJSON(ctx, c.client, endpoint, map[string]string{"Authorization": "Bearer " + token}, payload, qs)
 }

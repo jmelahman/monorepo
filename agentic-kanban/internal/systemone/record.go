@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -12,10 +13,19 @@ import (
 // Call sites recorded with every decision-model call. They are stored as-is,
 // so renaming one splits its history.
 const (
-	SiteFinishedTriage  = "finished_triage"
-	SiteNoticeAttention = "notice_attention"
-	SitePermission      = "permission_classification"
-	SiteErrorPreTriage  = "error_pretriage"
+	SiteFinishedTriage     = "finished_triage"
+	SiteNoticeAttention    = "notice_attention"
+	SitePermission         = "permission_classification"
+	SiteErrorPreTriage     = "error_pretriage"
+	SiteCheckinWorkerState = "checkin_worker_state"
+)
+
+// Call statuses recorded on decision_calls so timeouts and errors stay
+// distinct from answered calls and never count as wrong answers.
+const (
+	StatusOK      = "ok"
+	StatusTimeout = "timeout"
+	StatusError   = "error"
 )
 
 // recordTimeout bounds a row write. The write runs on a context detached
@@ -33,8 +43,12 @@ type Call struct {
 	Backend string
 	Model   string
 	Latency time.Duration
+	// State is the bounded, already-redacted state text sent to the model.
+	State string
 	// Answer is AnswerJSON of the result; empty when the call failed.
 	Answer string
+	// Status is StatusOK, StatusTimeout or StatusError.
+	Status string
 	// Error is the call's error text; empty when it answered.
 	Error string
 	// QueueDepth is the target queue's length at scoring time, or nil when
@@ -141,21 +155,33 @@ func (r *Recorder) Model() string {
 
 // Ask calls the inner Asker and records the call.
 func (r *Recorder) Ask(ctx context.Context, state string, questions []Question) (Result, error) {
+	safeState := PrepareState(state)
+	var meta callMeta
 	start := r.now()
-	res, err := r.inner.Ask(ctx, state, questions)
+	res, err := r.inner.Ask(withCallMeta(ctx, &meta), safeState, questions)
 	c := Call{
 		CallSite: r.site,
 		Backend:  r.Source(),
 		Model:    r.Model(),
+		State:    safeState,
 		Latency:  r.now().Sub(start),
 		At:       start,
+	}
+	if c.Model == "" && meta.model != "" {
+		c.Model = meta.model
 	}
 	if c.Backend == "" {
 		c.Backend = "unknown"
 	}
 	if err != nil {
 		c.Error = err.Error()
+		if IsTimeout(err, ctx.Err()) {
+			c.Status = StatusTimeout
+		} else {
+			c.Status = StatusError
+		}
 	} else {
+		c.Status = StatusOK
 		c.Answer = AnswerJSON(res)
 	}
 	tr, _ := ctx.Value(traceKey{}).(*Trace)
@@ -177,25 +203,33 @@ func (r *Recorder) Ask(ctx context.Context, state string, questions []Question) 
 
 // RecordedAnswer is one question's answer as AnswerJSON stores it.
 type RecordedAnswer struct {
-	Type       Kind     `json:"type"`
-	Choice     string   `json:"choice,omitempty"`
-	Confidence *float64 `json:"confidence,omitempty"`
-	Noul       *float64 `json:"noul,omitempty"`
-	Score      *float64 `json:"score,omitempty"`
+	Type          Kind               `json:"type"`
+	Choice        string             `json:"choice,omitempty"`
+	Confidence    *float64           `json:"confidence,omitempty"`
+	Noul          *float64           `json:"noul,omitempty"`
+	Score         *float64           `json:"score,omitempty"`
+	Probabilities map[string]float64 `json:"probabilities,omitempty"`
 }
 
-// AnswerJSON renders a result compactly for storage: per question id, the
-// chosen option and its confidence, the noul probability, or the score.
+// AnswerJSON renders a result for storage: per question id, the chosen option
+// and its confidence, the noul probability, or the score, plus the full
+// probability distribution.
 func AnswerJSON(res Result) string {
 	out := make(map[string]RecordedAnswer, len(res))
 	for id, a := range res {
 		ra := RecordedAnswer{Type: a.Type}
+		if len(a.Probabilities) > 0 {
+			ra.Probabilities = maps.Clone(a.Probabilities)
+		}
 		switch a.Type {
 		case KindChoice:
 			ra.Choice = a.Choice
 			ra.Confidence = new(a.Confidence)
 		case KindNoul:
 			ra.Noul = new(a.Noul)
+			if len(ra.Probabilities) == 0 {
+				ra.Probabilities = map[string]float64{"true": a.Noul, "false": 1 - a.Noul}
+			}
 		case KindScore:
 			ra.Score = new(a.Score)
 		}

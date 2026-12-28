@@ -321,7 +321,7 @@ func renderCheckinState(e CheckinEntry, screen []string) string {
 // changes which entries are listed. A nil asker, an error, or an answer
 // outside the question's options leaves that entry unscored. screen returns
 // a session's screen tail; it may be nil.
-func annotateCheckin(ctx context.Context, asker systemone.Asker, c Checkin, screen func(sessionID int64) []string, progressing float64) Checkin {
+func annotateCheckin(ctx context.Context, asker systemone.Asker, boardID int64, c Checkin, screen func(sessionID int64) []string, progressing float64) Checkin {
 	if asker == nil || len(c.Running) == 0 {
 		return c
 	}
@@ -337,8 +337,13 @@ func annotateCheckin(ctx context.Context, asker systemone.Asker, c Checkin, scre
 		if screen != nil {
 			lines = screen(e.SessionID)
 		}
+		subject := e.Slug
+		if subject == "" {
+			subject = fmt.Sprintf("session %d", e.SessionID)
+		}
+		trace := &systemone.Trace{BoardID: boardID, Subject: subject}
 		askCtx, cancel := context.WithTimeout(ctx, systemone.DefaultTimeout)
-		res, err := asker.Ask(askCtx, renderCheckinState(*e, lines), checkinQuestions())
+		res, err := asker.Ask(systemone.WithTrace(askCtx, trace), renderCheckinState(*e, lines), checkinQuestions())
 		cancel()
 		if err != nil {
 			log.Printf("director: check-in score failed for session %d (%s), leaving it unannotated: %v", e.SessionID, e.Slug, err)
@@ -351,6 +356,7 @@ func annotateCheckin(ctx context.Context, asker systemone.Asker, c Checkin, scre
 			all = false
 			continue
 		}
+		trace.Applied(ans.Choice)
 		e.Verdict, e.Confidence, e.Scored = ans.Choice, ans.Confidence, true
 		if ans.Choice != "progressing" || ans.Confidence < progressing {
 			all = false
@@ -910,9 +916,9 @@ func (d *Director) markCheckinDue(boardID, target int64, now time.Time, interval
 
 func (d *Director) buildCheckin(ctx context.Context, boardID int64, now time.Time, lim board.Director, quotas map[string]usage.Limit, tickets []checkinTicket, capacity capacitySnapshot, free string, stallAfter, stallAge time.Duration, fSince time.Time) Checkin {
 	c := selectCheckin(now, lim.CheckinAfter(), tickets)
-	c = annotateCheckin(ctx, d.cfg.Decision, c, d.checkinScreen, d.checkinProgressing())
+	c = annotateCheckin(ctx, d.checkinDecision, boardID, c, d.checkinScreen, d.checkinProgressing())
 	d.checkins.mu.Lock()
-	c, nextReported := filterCheckin(now, d.checkins.reported[boardID], c, d.cfg.Decision != nil, d.checkinProgressing())
+	c, nextReported := filterCheckin(now, d.checkins.reported[boardID], c, d.checkinDecision != nil, d.checkinProgressing())
 	if len(nextReported) == 0 {
 		delete(d.checkins.reported, boardID)
 	} else {
