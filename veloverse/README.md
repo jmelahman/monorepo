@@ -4,6 +4,8 @@
 
 **[veloverse.app](https://veloverse.app)** · **[Source](https://github.com/Veloverse/Veloverse)**
 
+**Rider help:** [Connect Strava](docs/strava.html) · [Use your phone as a bike computer](docs/phone.html)
+
 ### Coming to Steam
 
 Veloverse is coming to Steam for Windows and Linux.

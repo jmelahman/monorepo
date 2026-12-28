@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phone companion — Veloverse Help</title>
+<meta name="description" content="Open the local Veloverse bike computer on your phone, pair Bluetooth sensors, and control your ride.">
+<meta name="theme-color" content="#0a0e0c">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="preload" href="fonts/source-serif-4-semibold-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<header>
+  <nav class="wrap" aria-label="Main">
+    <a class="brand" href="index.html"><span class="brand-dot" aria-hidden="true"></span>Veloverse</a>
+    <a href="strava.html">Strava help</a>
+  </nav>
+</header>
+
+<main class="wrap">
+  <p class="eyebrow">Rider help</p>
+  <h1>Use your phone as a bike computer</h1>
+  <p class="lede">See live ride numbers and control your ride from your phone. You can also use the phone to relay Bluetooth data from a trainer, power meter or heart-rate strap. No Bluetooth pairing is needed to use the remote alone.</p>
+
+  <h2>1. Open the phone bridge</h2>
+  <ol>
+    <li>Start Veloverse on your Windows or Linux computer. Put the phone and computer on the same trusted home network.</li>
+    <li>On the start screen, select the trainer status chip at the top right. If you're riding, pause and choose <strong>Trainer and sensors</strong>.</li>
+    <li>Find the row that starts <strong>Phone bridge:</strong>. Type its full address in your phone's browser, including <code>https://</code> (or <code>http://</code> if shown) and the port after the colon. Use the address in your own game, not the example below.</li>
+  </ol>
+  <figure>
+    <a href="img/help-phone-sensors.webp">
+      <picture>
+        <source media="(max-width: 520px)" srcset="img/help-phone-address.webp" width="342" height="58">
+        <img src="img/help-phone-sensors.webp" width="686" height="307" alt="Phone bridge row in the game showing the example address https://192.0.2.10:8443.">
+      </picture>
+    </a>
+    <figcaption>Step 1. Find your own address in <strong>Trainer and sensors</strong>.</figcaption>
+  </figure>
+  <p>Your browser may warn you about the HTTPS certificate. Veloverse makes its own certificate for this local address. A public certificate authority did not sign it. If you are on your trusted network and the address exactly matches the game, use your browser's advanced option to continue, if offered. Do not bypass warnings for a different address.</p>
+  <p>Look for <strong>Found Veloverse on this Wi-Fi</strong>. Keep the game running while you use the page. If the game shows only HTTP, you can try it as a remote, but Android Chrome needs HTTPS for Bluetooth.</p>
+
+  <h2>2. Pair sensors, or skip pairing</h2>
+  <p>For Bluetooth on the phone, the game points to <strong>Chrome on Android</strong> at the HTTPS address, or <strong>Bluefy on iPhone or iPad</strong>. Safari and ordinary iOS Chrome do not offer Web Bluetooth. A phone browser without it can still be used as a remote if it can reach the page.</p>
+  <ol>
+    <li>Turn on the phone's Bluetooth. Pedal to wake an FTMS smart trainer or Bluetooth power meter. If you are using a heart-rate strap, put it on. Disconnect the sensor from any other app or device that is holding its Bluetooth connection.</li>
+    <li>On <strong>Pair your bike</strong>, tap <strong>Pair</strong> beside <strong>Smart trainer</strong> or <strong>Heart rate</strong> and select your device in the browser's chooser. Check for watts, RPM or BPM as you pedal. Use <strong>Details</strong> if pairing fails.</li>
+    <li>Tap <strong>Open bike computer</strong>. If your sensors already connect to the computer, skip straight to this button. Keep the phone page open while you ride.</li>
+  </ol>
+  <figure class="phone-shot">
+    <img src="img/help-phone-pair.webp" width="640" height="1179" alt="Pair your bike page with a green Found Veloverse status, two Pair buttons, and Open bike computer.">
+    <figcaption>Step 2. Pair a sensor here, or just open the bike computer.</figcaption>
+  </figure>
+
+  <h2>3. Ride and control the game</h2>
+  <p>Choose <strong>Ride</strong> on your computer. The <strong>Ride</strong> screen shows three-second power, speed, cadence, grade, heart rate when available, and the route's elevation profile. Tap the route name or profile to open <strong>Switch route</strong>. Pick another route. Your time, distance and workout keep going.</p>
+  <p>Use <strong>−</strong> and <strong>+</strong> under <strong>Trainer difficulty</strong> to change how hard the slopes feel. Tap <strong>Pause</strong> or <strong>Resume</strong>, the camera button (which shows the current view), or <strong>HUD on</strong> / <strong>HUD off</strong> to control the game.</p>
+  <p>Start a workout from <strong>Workouts</strong> on the computer. On the phone, <strong>Workout</strong> shows the target watts, time left in the step, and interval blocks. Use <strong>−</strong> or <strong>+</strong> under <strong>Intensity</strong> to change the target in five-point steps. Use <strong>Skip step</strong> to move on, or tap <strong>ERG on</strong> / <strong>ERG off</strong> to toggle the trainer's target-power mode.</p>
+  <div class="gallery">
+    <figure class="phone-shot">
+      <img src="img/phone_ride.jpg" width="600" height="1231" alt="Ride screen with live power, speed, cadence, grade and heart rate, plus elevation profile and ride controls.">
+      <figcaption>Step 3. Ride: see the profile, change routes and control the ride.</figcaption>
+    </figure>
+    <figure class="phone-shot">
+      <img src="img/phone_workout.jpg" width="600" height="1231" alt="Workout screen with 225 target watts, interval blocks, intensity buttons, Skip step and ERG on.">
+      <figcaption>Step 3. Workout: adjust the target, step and ERG mode.</figcaption>
+    </figure>
+  </div>
+
+  <h2>4. Add a home screen shortcut</h2>
+  <p>Open <strong>Pair your bike</strong> again. Tap <strong>Install app</strong> if it appears. Otherwise, look in your browser's menu for an install or add-to-home-screen option. On an iPhone using Safari as a remote, look in the Share menu. A shortcut remembers the address; if the game's address changes, open the new one and make a fresh shortcut.</p>
+
+  <h2>If your phone can't connect</h2>
+  <ul>
+    <li><strong>Check the address:</strong> Copy the current address from <strong>Trainer and sensors</strong>. The port can change if the default is busy. The bridge tries TCP ports <code>8443–8453</code> for HTTPS and <code>8765–8775</code> for HTTP.</li>
+    <li><strong>Check the network:</strong> Avoid guest Wi-Fi. It can block devices from talking to each other even when both have internet. Make sure your phone isn't using only mobile data.</li>
+    <li><strong>Check the firewall:</strong> Allow Veloverse on your trusted private network. If you set rules by port, allow the TCP port shown in the game. On Windows, check that the game is allowed on private networks. Do not open the port to the internet.</li>
+    <li><strong>Page opens but pairing fails:</strong> Check Bluetooth permissions, try the browser listed in step 2, and make sure the trainer or strap is awake and not already connected elsewhere.</li>
+  </ul>
+  <p class="note"><strong>Not tested here:</strong> A real trainer or strap on Windows, physical phone pairing, home screen installation, and device-specific certificate or firewall prompts. The phone page was checked in a browser against the local demo game.</p>
+</main>
+
+<footer>
+  <nav class="wrap" aria-label="Footer">
+    <a href="index.html">Veloverse home</a>
+    <a href="strava.html">Strava help</a>
+    <a href="privacy.html">Privacy</a>
+  </nav>
+</footer>
+</body>
+</html>

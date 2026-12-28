@@ -1,0 +1,77 @@
+:root {
+  color-scheme: dark;
+  --bg: #0a0e0c;
+  --surface: #121815;
+  --ink: #f3eee4;
+  --muted: #bdb6a8;
+  --accent: #ffbe70;
+  --line: rgba(243, 238, 228, 0.14);
+  --display: "Source Serif 4", "Source Serif Fallback", Georgia, serif;
+  --sans: "Inter", "Inter Fallback", system-ui, sans-serif;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 1rem/1.65 var(--sans);
+}
+.wrap { width: min(100%, 810px); margin-inline: auto; padding-inline: clamp(1.25rem, 4vw, 2rem); }
+header { border-bottom: 1px solid var(--line); padding-block: 1.1rem; }
+nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem 1.3rem; }
+a { color: var(--accent); text-underline-offset: 0.2em; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-right: auto;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  text-decoration: none;
+  color: var(--ink);
+}
+.brand-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 14px #ffad5099;
+}
+main { padding-block: clamp(2rem, 6vw, 4rem); }
+.eyebrow {
+  margin-bottom: 0.4rem;
+  color: var(--accent);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+h1 { margin: 0 0 0.8rem; font: 600 clamp(2.2rem, 6vw, 3.6rem)/1.1 var(--display); }
+h2 {
+  margin: 2rem 0 0.75rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--line);
+  font: 600 clamp(1.45rem, 3vw, 1.9rem)/1.2 var(--display);
+}
+p, li { color: var(--muted); }
+p { margin: 0 0 0.85rem; }
+.lede { font-size: 1.1rem; }
+strong { color: var(--ink); }
+code {
+  padding: 0.1em 0.3em;
+  border-radius: 4px;
+  background: var(--surface);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+ul, ol { margin: 0 0 1rem; padding-left: 1.35rem; }
+li + li { margin-top: 0.5rem; }
+figure { margin: 1.25rem 0; }
+figure img { display: block; max-width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--line); }
+figcaption { margin-top: 0.5rem; color: var(--muted); font-size: 0.875rem; }
+.phone-shot { width: min(100%, 320px); }
+.gallery { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); gap: 0 1rem; }
+.note { padding: 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+footer { padding-block: 1.3rem 2.2rem; border-top: 1px solid var(--line); font-size: 0.9rem; }

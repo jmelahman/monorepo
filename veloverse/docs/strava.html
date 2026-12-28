@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strava setup — Veloverse Help</title>
+<meta name="description" content="Connect Strava to Veloverse, upload a ride, and add photos in Strava.">
+<meta name="theme-color" content="#0a0e0c">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="preload" href="fonts/source-serif-4-semibold-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="help.css">
+</head>
+<body>
+<header>
+  <nav class="wrap" aria-label="Main">
+    <a class="brand" href="index.html"><span class="brand-dot" aria-hidden="true"></span>Veloverse</a>
+    <a href="phone.html">Phone help</a>
+  </nav>
+</header>
+
+<main class="wrap">
+  <p class="eyebrow">Rider help</p>
+  <h1>Connect Strava</h1>
+  <p class="lede">Send saved rides to Strava from Veloverse. To skip setup and upload a file yourself, <a href="#manual">go to step 4</a>.</p>
+
+  <h2>1. Create a Strava API app</h2>
+  <p>In Veloverse, open <strong>Settings</strong> → <strong>Strava</strong>. Choose <strong>Open Strava's API page</strong> and sign in. This is where you create your own app. If Strava asks for a subscription, you can still upload by hand without creating an app.</p>
+  <p>Give the app a name, such as <strong>Veloverse</strong>. If asked for a website, you can enter <code>https://veloverse.app</code>. Set the <strong>Authorization Callback Domain</strong> to <code>localhost</code>, with no scheme or port. Save the app, then find its client ID and client secret. Keep the secret private.</p>
+
+  <h2>2. Approve the connection</h2>
+  <ol>
+    <li>Back in <strong>Settings</strong> → <strong>Strava</strong>, click <strong>Client ID</strong> and paste the number with <kbd>Ctrl+V</kbd>. Do the same for <strong>Client secret</strong>. The secret is hidden as you type.</li>
+    <li>Choose <strong>Connect Strava</strong>. In the browser on the same computer, leave the activity-upload permission ticked and approve access. If the browser did not open, choose <strong>Copy the approval link</strong> and paste it into that computer's browser.</li>
+    <li>Return to the game. Look for <strong>Connected to Strava</strong>.</li>
+  </ol>
+  <figure>
+    <a href="img/help-strava-settings.webp">
+      <picture>
+        <source media="(max-width: 520px)" srcset="img/help-strava-fields.webp" width="334" height="162">
+        <img src="img/help-strava-settings.webp" width="1368" height="524" alt="Strava setup with empty Client ID and Client secret fields and the Connect Strava button.">
+      </picture>
+    </a>
+    <figcaption>Step 2. Enter the app details in the Strava tab. Select the image for a closer look.</figcaption>
+  </figure>
+
+  <h2>3. Upload a saved ride</h2>
+  <p>Pause and choose <strong>End and save</strong>. To send an earlier ride, open <strong>Ride history</strong> from the start screen and pick it under <strong>Past rides</strong>. In the ride review, choose <strong>Upload to Strava</strong>. When it's ready, choose <strong>View on Strava</strong>.</p>
+  <figure>
+    <a href="img/help-strava-upload.webp"><img src="img/help-strava-upload.webp" width="551" height="74" alt="Top of a demo ride review showing Upload to Strava beside Export .gpx and Open rides folder."></a>
+    <figcaption>Step 3. Find <strong>Upload to Strava</strong> at the top of the ride review.</figcaption>
+  </figure>
+  <p>Want every new ride sent when you save it? In <strong>Settings</strong> → <strong>Strava</strong>, set <strong>Upload rides automatically</strong> to <strong>On</strong>. It starts <strong>Off</strong>. Use the ride review for older rides.</p>
+  <p>Veloverse sends the <code>.fit</code> file as a <strong>Virtual Ride</strong>. The title is <strong>Veloverse -</strong> followed by the workout name, or the route you started on. If neither is saved, the title is <strong>Veloverse Ride</strong>. The game sends virtual route positions for the map, not your home's location. A file without positions, such as some imported indoor rides, has no route to map.</p>
+
+  <h2 id="manual">4. Upload by hand instead</h2>
+  <ol>
+    <li>In <strong>Settings</strong> → <strong>Strava</strong>, choose <strong>Upload a ride by hand</strong>. The game opens Strava's file upload page and the rides folder. On the ride review, <strong>Upload to Strava</strong> does the same when you're not connected. After a failed upload, use <strong>Upload by hand</strong>.</li>
+    <li>In Strava, sign in and pick the ride's <code>.fit</code> file from that folder. Match the filename to the ride's date and start time. Review the activity details and save it on Strava.</li>
+  </ol>
+
+  <h2>5. Add photos in Strava</h2>
+  <p>Strava's API cannot add photos. After the ride appears, open it in Strava and edit the activity. Use the option to add photos or media, pick the images, and save the activity.</p>
+
+  <h2>Disconnect or change apps</h2>
+  <p>Open <strong>Settings</strong> → <strong>Strava</strong> and choose <strong>Disconnect</strong>. This removes the sign-in from the game and asks Strava to revoke access. Choose <strong>Forget my app</strong> to remove the saved client ID and secret as well. You can also remove the app in <a href="https://www.strava.com/settings/apps">Strava's connected-app settings</a>. Disconnecting does not delete past uploads.</p>
+
+  <h2>If it doesn't work</h2>
+  <ul>
+    <li><strong>Sign-in refused:</strong> Check that the client ID is a number and that the secret is from the same app. Check the callback domain is <code>localhost</code>.</li>
+    <li><strong>No reply or no upload permission:</strong> Choose <strong>Connect Strava</strong> again and approve on the game computer within three minutes. Leave the upload permission ticked.</li>
+    <li><strong>Still processing:</strong> Wait a little and choose <strong>Check Strava</strong> on the review. If the upload failed, try <strong>Retry upload</strong> or upload the file by hand.</li>
+    <li><strong>Request limit:</strong> Wait 15 minutes before retrying. If the game says the ride is already on Strava, check there before uploading it again.</li>
+    <li><strong>No ride or no FIT file:</strong> Rides under 30 seconds are not saved. Check the rides folder for the matching <code>.fit</code> file.</li>
+  </ul>
+  <p class="note"><strong>Not tested here:</strong> A real trainer on Windows, live Strava sign-in and upload, Strava's map display, and its current app setup and photo screens. The upload tests use a local fake server.</p>
+</main>
+
+<footer>
+  <nav class="wrap" aria-label="Footer">
+    <a href="index.html">Veloverse home</a>
+    <a href="phone.html">Phone help</a>
+    <a href="privacy.html">Privacy</a>
+  </nav>
+</footer>
+</body>
+</html>
