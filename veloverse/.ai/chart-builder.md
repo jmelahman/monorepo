@@ -4,8 +4,8 @@ Keep the existing summaries. **Edit graphs** at “More ways to see your rides�
 numbered two-column list with **Add graph**, **Hidden graphs**, and per-card **Earlier**,
 **Later**, **Edit** (local) or **Make a copy** (built-in), and **Hide**. Earlier/Later swap
 neighbours in numbered order, even across rows; disable at ends. Focus and scroll follow
-the card. Hide never deletes; offer Undo until the next layout change or leaving edit mode.
-Hidden graphs can always be restored at the end. Locals also have **Delete** in edit mode
+the card. Ellipsize long names before the buttons. Hide offers Undo until another layout
+change or exit. Restore appends. Locals also have **Delete** in edit mode
 (use a second action row if necessary). Confirm with Keep graph focused: “Move this file to
 Charts / Deleted?” Move without overwriting; leave the card if the move fails. Recover by
 moving the file back manually. Done returns to viewing.
@@ -17,12 +17,12 @@ instead of the copy action. Externally obtained files go in the local Charts fol
 Saving a new graph appends it; the original and its position are unaffected.
 
 ## Exactly what the simple builder writes
-
 One validated v1 file, one `history` stream from `rides`, one XY view and one accent layer.
 Defaults: Weekly distance, Total distance, Week, Line, Last 90 days, All rides, Off.
 Selectors open one list at a time. The Stats timeframe tabs do not apply to these cards;
 hide them while arranging and say “Each graph has its own date range” at the section.
-Name writes `title`: 1–80 UTF-8 bytes, nonblank, existing plain-text rules.
+Names follow the choices until overridden (explicit default accent marks automatic names).
+Custom titles are nonblank, 1–80 UTF-8 bytes. Repeat titles are fine; files get suffixes.
 
 **What to show** picks one metric. Use `["value",op,field]` for grouped rides and
 `["linear",unit,label]` for y. Each ride uses the same source field directly (Ride count
@@ -82,8 +82,8 @@ Keep Cancel and Save visible on the same two-panel canvas at 1080p and 720p.
   such as `one`; never patch selected, implicit, or input scopes or guess a shared range.
   Offer the standard range choices plus the current value if different. Patch only changed
   top-level title and eligible scope token spans in the original bytes, validate again,
-  never regenerate from the compiled chart. Show the whole graph in the normal renderer
-  with its existing inputs and ride selector, and explain which settings stay as-is.
+  never regenerate from the compiled chart. Preview normally with existing inputs and
+  ride selector; explain what stays as-is.
   A copy is exact bytes when unchanged. Offer Show file location after saving.
 - **Name and date range (6):** Power zones by week; Easy, moderate and hard by week;
   Monthly efficiency; Monthly power and heart-rate drift; Power after 1,000 and 2,000 kJ;
@@ -107,8 +107,8 @@ Keep Cancel and Save visible on the same two-panel canvas at 1080p and 720p.
 
 - Use `<rider profile>/Charts/<id>.chart.json`. Generate a lowercase ASCII title slug
   (fallback `graph`), valid identifier up to 32 chars, add a collision suffix within the cap
-  and check case-insensitively. Skip OS-reserved names; no arbitrary paths, links, or
-  renaming existing files when the title changes. Shipped files are read-only.
+  and check case-insensitively, skipping OS-reserved names. No arbitrary paths, links,
+  or renaming files for title changes. Shipped files are read-only.
 - Save through a same-directory exclusive temporary file (not a chart suffix): validate
   bytes, flush, then atomically replace an unchanged local original, or publish with
   no-clobber for a new file; report failures without losing the draft. Recheck source
@@ -120,14 +120,14 @@ Keep Cancel and Save visible on the same two-panel canvas at 1080p and 720p.
   the shipped 17 in current order plus discovered locals; append newly discovered IDs in
   deterministic order, retain missing IDs as placeholders in preferences but omit their
   cards. Publish the graph before updating layout; if that update fails the new file still
-  appears by discovery. Write layout atomically; report errors and keep prior state.
+  appears by discovery. Write atomically; on damage, set it aside and use defaults.
+  A newer layout also uses defaults but stays untouched and cannot be saved over.
 - **No Steam Cloud in this delivery.** Keep both files and layout local together.
-  The five existing Auto-Cloud patterns in `steam-release/README.md` do not cover Charts;
-  no Steamworks, profile or device-file changes.
+  The five Auto-Cloud patterns in `steam-release/README.md` do not cover Charts.
 - Click, Tab/Shift+Tab or D-pad/stick between visible actions; Enter/A activates.
   Selectors trap focus until selection or Esc/B; arrows/D-pad navigate options.
-  Name uses normal keyboard text entry or a focusable on-screen keyboard (system
-  text entry where supported, in-game fallback); Esc/B first closes the inner control.
+  Use physical keyboard text entry, or system text entry where Steam already provides it;
+  no in-game keyboard. Automatic names make typing optional. Esc/B closes the inner control.
   Keep the visible focus ring, scroll the focused row into view, return to the originating
   card or Add on close, and never make reordering or undo depend on drag or hover.
   “Show file location” reveals the safe local file in the desktop file manager where

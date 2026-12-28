@@ -44,6 +44,13 @@ inline const char* Message(EError Error)
 	return "";
 }
 
+struct FDiagnostic
+{
+	StrictJson::FSpan Bytes;
+	std::size_t Line = 0, Column = 0; // 1-based Unicode columns; 0 means no location.
+	std::string Reason;
+};
+
 enum class EType { Null, Number, Text, Bool };
 enum class ESource { Rides, Samples, Zones, Segments, Efforts, Days, Intervals, PlanSessions, One };
 struct FField { std::string_view Name; EType Type = EType::Number; };
@@ -222,6 +229,13 @@ class FCompiler
 	int ExprNodes = 0, Steps = 0, Layers = 0;
 	EError Error = EError::Invalid;
 	std::string Where, Reason;
+	StrictJson::FSpan At;
+
+	bool RefuseAt(const J& V, std::string Why)
+	{
+		At = V.Span;
+		return Refuse(std::move(Why));
+	}
 
 	bool Refuse(std::string Why)
 	{
@@ -244,7 +258,7 @@ class FCompiler
 		if (V.Kind != K::Object) return Refuse("expected an object");
 		for (const auto& [Key, Item] : V.Object)
 			if (std::find(Keys.begin(), Keys.end(), Key) == Keys.end())
-				return Refuse("unknown key" + KnownName(Key));
+				{ At = Item.KeySpan; return Refuse("unknown key" + KnownName(Key)); }
 		return true;
 	}
 
@@ -258,9 +272,16 @@ class FCompiler
 	int Output(FSchema& Schema, const J& V, EType Type)
 	{
 		std::string Name;
-		if (!String(&V, Name, true) ||
-		    std::any_of(Schema.begin(), Schema.end(), [&](const auto& C) { return C.Name == Name; }))
+		if (!String(&V, Name, true))
+		{
+			RefuseAt(V, "expected an output field name");
 			return -1;
+		}
+		if (std::any_of(Schema.begin(), Schema.end(), [&](const auto& C) { return C.Name == Name; }))
+		{
+			RefuseAt(V, "output field already exists" + KnownName(Name));
+			return -1;
+		}
 		if (Schema.size() >= 64) { Error = EError::Limit; return -1; }
 		return Add(Schema, std::move(Name), Type);
 	}
@@ -273,8 +294,13 @@ class FCompiler
 	}
 	int Field(const FSchema& Schema, const J& V)
 	{
-		if (V.Kind == K::String) return Field(Schema, std::string_view(V.String));
-		Refuse("expected a field name");
+		if (V.Kind == K::String)
+		{
+			const int Id = Field(Schema, std::string_view(V.String));
+			if (Id < 0) At = V.Span;
+			return Id;
+		}
+		RefuseAt(V, "expected a field name");
 		return -1;
 	}
 	EType Type(int Id) const { return Id < 0 ? EType::Null : Chart.Types[Id]; }
@@ -299,6 +325,8 @@ class FCompiler
 	}
 	bool Expr(const J& V, const FSchema& Schema, FExpr& Out, bool Prev, int Depth = 1)
 	{
+		const auto ParentLocation = At;
+		At = V.Span;
 		if (Depth > 12 || ++ExprNodes > 2048 || Out.size() >= 64)
 		{
 			Error = EError::Limit;
@@ -360,7 +388,7 @@ class FCompiler
 			if (!Tuple(V, 2, 4) || V.Array[0].Kind != K::String) return false;
 			const auto It = std::find_if(std::begin(Operators), std::end(Operators),
 			    [&](const auto& O) { return O.Name == V.Array[0].String; });
-			if (It == std::end(Operators)) return Refuse("unknown operator" + KnownName(V.Array[0].String));
+			if (It == std::end(Operators)) return RefuseAt(V.Array[0], "unknown operator" + KnownName(V.Array[0].String));
 			if (V.Array.size() != static_cast<std::size_t>(It->Arity + 1)) return Refuse("wrong number of operands");
 			Node.Op = It->Op;
 			Node.Type = It->Result;
@@ -370,7 +398,7 @@ class FCompiler
 				if (!Expr(V.Array[I+1], Schema, Out, Prev, Depth + 1)) return false;
 				Node.Args[I] = static_cast<int>(Out.size()) - 1;
 				Args[I] = Out.back().Type;
-				if (It->Arg != Any && !Compatible(It->Arg, Args[I])) return Refuse("wrong operand type");
+				if (It->Arg != Any && !Compatible(It->Arg, Args[I])) return RefuseAt(V.Array[I+1], "wrong operand type");
 			}
 			if (Node.Op == EOp::If && !Compatible(B, Args[0])) return false;
 			if (Node.Op == EOp::If || Node.Op == EOp::Coalesce || Node.Op == EOp::Eq || Node.Op == EOp::Ne)
@@ -383,6 +411,7 @@ class FCompiler
 		else if (V.Kind != K::Null) return false;
 		if (Out.size() >= 64) { Error = EError::Limit; return false; }
 		Out.push_back(std::move(Node));
+		At = ParentLocation;
 		return true;
 	}
 
@@ -400,6 +429,7 @@ class FCompiler
 
 	bool Step(const J& V, FStream& StreamSpec)
 	{
+		At = V.Span;
 		if (++Steps > 24) { Error = EError::Limit; return false; }
 		if (!Tuple(V, 2, 7) || V.Array[0].Kind != K::String) return false;
 		const auto& A = V.Array;
@@ -468,7 +498,8 @@ class FCompiler
 			{
 				if (!Tuple(Agg, 3, 4) || Agg.Array[1].Kind != K::String) return false;
 				const auto& Name = Agg.Array[1].String;
-				if (!OneOf(Name, {"sum","mean","max","percentile","count"})) return false;
+				if (!OneOf(Name, {"sum","mean","max","percentile","count"}))
+					return RefuseAt(Agg.Array[1], "unknown summary operation" + KnownName(Name));
 				const auto Kind = Name == "sum" ? EAggregate::Sum : Name == "mean" ? EAggregate::Mean :
 				    Name == "max" ? EAggregate::Max : Name == "count" ? EAggregate::Count : EAggregate::Percentile;
 				const int In = Agg.Array[2].Kind == K::Null ? -1 : Field(Schema, Agg.Array[2]);
@@ -520,26 +551,26 @@ class FCompiler
 			}
 			return true;
 		}
-		if (!OneOf(Op, {"total","mean","ewma","lag","diff"})) return Refuse("unknown transform" + KnownName(Op));
+		if (!OneOf(Op, {"total","mean","ewma","lag","diff"})) return RefuseAt(A[0], "unknown transform" + KnownName(Op));
 		if (A.size() < 3) return Refuse("wrong number of transform arguments");
 		S.Op = Op == "total" ? EStep::Total : Op == "mean" ? EStep::Mean : Op == "ewma" ? EStep::Ewma :
 		       Op == "lag" ? EStep::Lag : EStep::Diff;
 		S.Field = Field(Schema, A[1]);
 		if (S.Field < 0 || (S.Op != EStep::Lag && !Numeric(S.Field))) return false;
-		std::size_t At = 3;
+		std::size_t Arg = 3;
 		if (S.Op == EStep::Mean || S.Op == EStep::Ewma)
 		{
-			if (At == A.size()) return false;
-			if (S.Op == EStep::Mean ? !Int(A[At], S.N, 1, 1024) :
-			    (!Num(&A[At], S.Param) || S.Param < 1 || S.Param > 3650)) return false;
-			++At;
+			if (Arg == A.size()) return false;
+			if (S.Op == EStep::Mean ? !Int(A[Arg], S.N, 1, 1024) :
+			    (!Num(&A[Arg], S.Param) || S.Param < 1 || S.Param > 3650)) return false;
+			++Arg;
 		}
-		else if ((S.Op == EStep::Lag || S.Op == EStep::Diff) && At < A.size())
+		else if ((S.Op == EStep::Lag || S.Op == EStep::Diff) && Arg < A.size())
 		{
-			if (!Int(A[At++], S.N, 1, 1024)) return false;
+			if (!Int(A[Arg++], S.N, 1, 1024)) return false;
 		}
-		if (At < A.size() && !Keys(A[At++], Schema, S.Keys)) return false;
-		return At == A.size() && (S.Out = Output(Schema, A[2], S.Op == EStep::Lag ? Type(S.Field) : EType::Number)) >= 0;
+		if (Arg < A.size() && !Keys(A[Arg++], Schema, S.Keys)) return false;
+		return Arg == A.size() && (S.Out = Output(Schema, A[2], S.Op == EStep::Lag ? Type(S.Field) : EType::Number)) >= 0;
 	}
 
 	bool StreamSpec(const J& V)
@@ -565,6 +596,7 @@ class FCompiler
 			const bool RideBacked = S.Source != ESource::One && S.Source != ESource::PlanSessions;
 			if (Scope)
 			{
+				At = Scope->Span;
 				if (!RideBacked) return false;
 				if (Scope->Kind == K::String)
 				{
@@ -587,7 +619,8 @@ class FCompiler
 		else
 		{
 			S.Parent = Stream(From);
-			if (Scope || S.Parent < 0) return false;
+			if (Scope) return RefuseAt(*Scope, "a derived stream cannot set a scope");
+			if (S.Parent < 0) return RefuseAt(*V.Find("from"), "unknown source or earlier stream" + KnownName(From));
 			S.Schema = Chart.Streams[S.Parent].Schema;
 			S.Source = Chart.Streams[S.Parent].Source;
 			S.UsesSamples = Chart.Streams[S.Parent].UsesSamples;
@@ -597,7 +630,7 @@ class FCompiler
 		Read.clear();
 		if (const auto* List = V.Find("steps"))
 		{
-			if (List->Kind != K::Array) return false;
+			if (List->Kind != K::Array) return RefuseAt(*List, "expected a list of transforms");
 			const auto StreamLocation = Where;
 			for (std::size_t I = 0; I < List->Array.size(); ++I)
 			{
@@ -613,6 +646,7 @@ class FCompiler
 	bool Axis(const J* V, FAxis& Out)
 	{
 		std::string Scale;
+		if (V) At = V->Span;
 		if (!V || !Tuple(*V, 3, 4) || !String(&V->Array[0], Scale) || !String(&V->Array[1], Out.Unit) ||
 		    !Unit(Out.Unit) || !String(&V->Array[2], Out.Label) || !OneOf(Scale, {"linear","log","time","category"}))
 			return false;
@@ -633,17 +667,20 @@ class FCompiler
 		return true;
 	}
 
-	bool Layer(const J& V, FView& View, const std::string& Facet)
+	bool Layer(const J& V, FView& View, const J* Facet)
 	{
+		At = V.Span;
 		if (++Layers > 8) { Error = EError::Limit; return false; }
 		FLayer L;
 		std::string Data, Mark;
 		if (!Shape(V, {"data","mark","x","y","x2","y2","series","role","color","size","stack","label","text","tip","style","series_style","x_range","y_range"}) ||
-		    !String(V.Find("data"), Data) || (L.Stream = Stream(Data)) < 0 || !String(V.Find("mark"), Mark))
+		    !String(V.Find("data"), Data) || !String(V.Find("mark"), Mark))
 			return false;
 		constexpr std::string_view Marks[] = {"line","area","bar","point","cell","rule","band","text","arc"};
+		L.Stream = Stream(Data);
+		if (L.Stream < 0) return RefuseAt(*V.Find("data"), "unknown stream" + KnownName(Data));
 		const auto M = std::find(std::begin(Marks), std::end(Marks), Mark);
-		if (M == std::end(Marks)) return false;
+		if (M == std::end(Marks)) return RefuseAt(*V.Find("mark"), "unknown chart mark" + KnownName(Mark));
 		L.Mark = static_cast<EMark>(M - std::begin(Marks));
 		const auto& Schema = Chart.Streams[L.Stream].Schema;
 		const auto Bind = [&](std::string_view Key, int& Id)
@@ -654,7 +691,7 @@ class FCompiler
 		if (!Bind("x", L.X) || !Bind("y", L.Y) || !Bind("x2", L.X2) || !Bind("y2", L.Y2) ||
 		    !Bind("series", L.Series) || !Bind("color", L.Color) || !Bind("size", L.Size) || !Bind("text", L.Text))
 			return false;
-		if (!Facet.empty() && (L.Facet = Field(Schema, Facet)) < 0) return false;
+		if (Facet && (L.Facet = Field(Schema, *Facet)) < 0) return false;
 		if (const auto* Role = V.Find("role"); Role &&
 		    (!String(Role, L.Role) || !OneOf(L.Role, {"accent","ink","muted","sky","heart","fatigue","ok","zones"}))) return false;
 		if (const auto* Label = V.Find("label"); Label && !String(Label, L.Label)) return false;
@@ -709,12 +746,22 @@ class FCompiler
 		    (L.Color >= 0 && (!Numeric(L.Color) || !OneOf(Mark, {"point","cell","bar","arc"}))) ||
 		    (L.Size >= 0 && (!Numeric(L.Size) || L.Mark != EMark::Point)) ||
 		    (View.Polar ? !OneOf(Mark, {"arc","point"}) : L.Mark == EMark::Arc)) return false;
-		const auto Position = [&](const FAxis& AxisSpec, int Primary, int Secondary)
+		const auto Position = [&](const FAxis& AxisSpec, int Primary, int Secondary,
+		                          std::string_view Key, std::string_view SecondKey)
 		{
-			return AxisSpec.Scale == EScale::Category ? Secondary < 0 && (AxisSpec.Unit != "ride-date" || Numeric(Primary)) :
-			    ((Primary < 0 || Numeric(Primary)) && (Secondary < 0 || Numeric(Secondary)));
+			if (AxisSpec.Scale == EScale::Category)
+			{
+				if (Secondary >= 0) return RefuseAt(*V.Find(SecondKey), "category axes cannot bind a second position");
+				// A rule/band may not bind this axis at all; keep the existing ride-date rule.
+				if (AxisSpec.Unit == "ride-date" && !Numeric(Primary))
+					return RefuseAt(Primary < 0 ? V : *V.Find(Key), "ride dates need a numeric field");
+				return true;
+			}
+			if (Primary >= 0 && !Numeric(Primary)) return RefuseAt(*V.Find(Key), "this axis needs a numeric field");
+			if (Secondary >= 0 && !Numeric(Secondary)) return RefuseAt(*V.Find(SecondKey), "this axis needs a numeric field");
+			return true;
 		};
-		if (!Position(View.X, L.X, L.X2) || !Position(View.Y, L.Y, L.Y2) ||
+		if (!Position(View.X, L.X, L.X2, "x", "x2") || !Position(View.Y, L.Y, L.Y2, "y", "y2") ||
 		    (OneOf(Mark, {"area","bar","arc"}) &&
 		     (!Numeric(L.Y) || View.Y.Scale == EScale::Category || (!Y2 && View.Y.Scale == EScale::Log))) ||
 		    (L.Stack && (!OneOf(Mark, {"area","bar"}) || L.Series < 0 || Y2 ||
@@ -726,7 +773,8 @@ class FCompiler
 	bool View(const J& V)
 	{
 		FView Spec;
-		std::string Coord, Facet;
+		std::string Coord, FacetName;
+		At = V.Span;
 		if (!Shape(V, {"x","y","coord","facet","layers"}) || !Axis(V.Find("x"), Spec.X) || !Axis(V.Find("y"), Spec.Y))
 			return false;
 		if (const auto* C = V.Find("coord"))
@@ -736,7 +784,8 @@ class FCompiler
 		}
 		if (Spec.Polar && (Spec.X.Scale != EScale::Linear || !Spec.X.Fixed || Spec.Y.Scale != EScale::Linear ||
 		    (Spec.Y.Fixed && Spec.Y.Low != 0))) return false;
-		if (const auto* F = V.Find("facet"); F && !String(F, Facet, true)) return false;
+		const auto* Facet = V.Find("facet");
+		if (Facet && !String(Facet, FacetName, true)) return RefuseAt(*Facet, "expected a facet field name");
 		const auto* List = V.Find("layers");
 		if (!List || !Tuple(*List, 1, 8)) return false;
 		EType FacetType = EType::Null, XType = EType::Null, YType = EType::Null;
@@ -770,25 +819,39 @@ class FCompiler
 	}
 
 public:
-	EError Run(const J& Root, FChart& Out, std::string* Explanation)
+	EError Run(const J& Root, FChart& Out, FDiagnostic* Info, std::string* Explanation)
 	{
 		const auto Why = Compile(Root, Out);
 		if (Explanation) *Explanation = Why == EError::Invalid ? Diagnostic() : Message(Why);
+		if (Why != EError::Ok && Info)
+		{
+			Info->Bytes = At;
+			Info->Reason = Why == EError::Invalid ? (Reason.empty() ? "unsupported field or value" : Reason) : Message(Why);
+		}
 		return Why;
 	}
 
 private:
 	EError Compile(const J& Root, FChart& Out)
 	{
-		if (Root.Kind != K::Object) return Error;
+		At = Root.Span;
+		if (Root.Kind != K::Object) { Refuse("expected a chart object"); return Error; }
 		const auto* Version = Root.Find("version");
+		if (Version) At = Version->Span;
 		if (!Version || Version->Kind != K::Number || !Version->Integer)
 		{
 			Refuse("expected an integer version");
 			return Error;
 		}
 		if (Version->Number != 1) return Version->Number > 1 ? EError::Newer : EError::Older;
-		if (!Shape(Root, {"version","title","inputs","data","views","empty","ride_needs","readouts"}) || !String(Root.Find("title"), Chart.Title)) return Error;
+		At = Root.Span;
+		if (!Shape(Root, {"version","title","inputs","data","views","empty","ride_needs","readouts"})) return Error;
+		if (const auto* T = Root.Find("title"); !String(T, Chart.Title))
+		{
+			if (T) At = T->Span;
+			Refuse("expected a chart name of 1 to 80 UTF-8 bytes");
+			return Error;
+		}
 		if (const auto* E = Root.Find("empty"); E && !String(E,Chart.Empty)) return Error;
 		if (const auto* N = Root.Find("ride_needs"); N &&
 		    (!String(N,Chart.RideNeeds) || !OneOf(Chart.RideNeeds,{"workout","cadence","heart-rate","power"}))) return Error;
@@ -799,6 +862,7 @@ private:
 			{
 				Where = "input " + std::to_string(I + 1);
 				const auto& V = List->Array[I];
+				At = V.Span;
 				FInput Control{};
 				if (!Shape(V, {"id","label","default","min","max"}) || !String(V.Find("id"), Control.Id, true) ||
 				    Profile(Control.Id) >= 0 || Control.Id == "prev" || Input(Control.Id) >= 0 ||
@@ -810,10 +874,23 @@ private:
 		}
 		const auto* Data = Root.Find("data");
 		const auto* Views = Root.Find("views");
-		if (!Data || !Tuple(*Data, 1, 6) || !Views || !Tuple(*Views, 1, 2)) return Error;
+		At = Root.Span;
+		if (!Data || !Tuple(*Data, 1, 6))
+		{
+			if (Data) At = Data->Span;
+			Refuse("expected 1 to 6 data streams");
+			return Error;
+		}
+		if (!Views || !Tuple(*Views, 1, 2))
+		{
+			if (Views) At = Views->Span;
+			Refuse("expected 1 or 2 chart views");
+			return Error;
+		}
 		for (std::size_t I = 0; I < Data->Array.size(); ++I)
 		{
 			Where = "data " + std::to_string(I + 1);
+			At = Data->Array[I].Span;
 			if (!StreamSpec(Data->Array[I])) return Error;
 		}
 		Read.clear();
@@ -826,9 +903,11 @@ private:
 		if (const auto* Readouts = Root.Find("readouts"))
 		{
 			Where = "readouts";
+			At = Readouts->Span;
 			if (!Tuple(*Readouts,1,3)) return Error;
 			for (const auto& Row : Readouts->Array)
 			{
+				At = Row.Span;
 				std::string StreamId;
 				FReadout A{};
 				if (!Tuple(Row,4,4) || !String(&Row.Array[0],StreamId,true) || (A.Stream=Stream(StreamId)) < 0 ||
@@ -849,21 +928,62 @@ private:
 };
 } // namespace Detail
 
-// On failure Out is unchanged. Evaluate only charts obtained from Parse.
-inline EError Parse(std::string_view Text, FChart& Out, std::string* Explanation = nullptr)
+// Resolve offsets only for diagnostics, not while parsing every token.
+inline void Locate(std::string_view Text, FDiagnostic& Info)
 {
+	Info.Line = Info.Column = 1;
+	for (std::size_t I = 0, End = std::min(Info.Bytes.First, Text.size()); I < End;)
+	{
+		const auto C = StrictJson::NextCodePoint(Text, I);
+		if (C == '\r' || C == '\n')
+		{
+			if (C == '\r' && I < End && Text[I] == '\n') ++I;
+			++Info.Line;
+			Info.Column = 1;
+		}
+		else ++Info.Column;
+	}
+}
+
+// The lossless editor needs the very same parsed document that was validated.
+// Both outputs are unchanged on failure. Evaluate only charts validated here.
+inline EError ParseDocument(std::string_view Text, StrictJson::FValue& Document, FChart& Out,
+                            FDiagnostic* Info = nullptr, std::string* Explanation = nullptr)
+{
+	if (Info) *Info = {};
 	StrictJson::FValue Root;
 	std::size_t Offset = 0;
 	const auto Why = StrictJson::Parse(Text, Root, MaxBytes, 20, Magnitude, &Offset);
-	if (Why == StrictJson::EError::Ok) return Detail::FCompiler{}.Run(Root, Out, Explanation);
-	const bool Large = Why == StrictJson::EError::Size || Why == StrictJson::EError::Depth;
-	if (Explanation)
+	if (Why == StrictJson::EError::Ok)
 	{
-		const char* Reason = Why == StrictJson::EError::Duplicate ? "duplicate key" :
-		                     Why == StrictJson::EError::Number ? "number out of range" : "malformed JSON";
+		const auto Result = Detail::FCompiler{}.Run(Root, Out, Info, Explanation);
+		if (Result == EError::Ok) Document = std::move(Root);
+		else if (Info) Locate(Text, *Info);
+		return Result;
+	}
+	const bool Large = Why == StrictJson::EError::Size || Why == StrictJson::EError::Depth;
+	const char* Reason = Why == StrictJson::EError::Duplicate ? "duplicate key" :
+	                     Why == StrictJson::EError::Number ? "number out of range" :
+	                     Why == StrictJson::EError::Depth ? "chart is nested too deeply" :
+	                     Why == StrictJson::EError::Size ? "chart file is too large" : "malformed JSON";
+	if (Explanation)
 		*Explanation = Large ? Message(EError::Limit) :
 		    "Chart file is invalid: byte " + std::to_string(Offset + 1) + ": " + Reason + ".";
+	if (Info)
+	{
+		Info->Reason = Reason;
+		if (Why != StrictJson::EError::Size)
+		{
+			Info->Bytes = {Offset, std::min(Text.size(), Offset + 1)};
+			Locate(Text, *Info);
+		}
 	}
 	return Large ? EError::Limit : EError::Invalid;
+}
+
+inline EError Parse(std::string_view Text, FChart& Out, std::string* Explanation = nullptr)
+{
+	StrictJson::FValue Document;
+	return ParseDocument(Text, Document, Out, nullptr, Explanation);
 }
 } // namespace Veloverse::Charts

@@ -201,6 +201,7 @@ struct FCursor
 };
 
 enum class EKind { Null, Bool, Number, String, Array, Object };
+struct FSpan { std::size_t First = 0, End = 0; }; // Half-open UTF-8 byte offsets.
 struct FValue
 {
 	EKind Kind = EKind::Null;
@@ -209,6 +210,7 @@ struct FValue
 	std::string String;
 	std::vector<FValue> Array;
 	std::map<std::string, FValue, std::less<>> Object;
+	FSpan Span, KeySpan;
 
 	const FValue* Find(std::string_view Key) const
 	{
@@ -223,6 +225,15 @@ struct FReader : FCursor
 	double MaxMagnitude;
 
 	EError Value(FValue& Out, std::size_t Depth)
+	{
+		Space();
+		Out.Span.First = At;
+		const auto Why = ReadValue(Out, Depth);
+		Out.Span.End = At;
+		return Why;
+	}
+
+	EError ReadValue(FValue& Out, std::size_t Depth)
 	{
 		switch (Peek())
 		{
@@ -240,12 +251,16 @@ struct FReader : FCursor
 				FValue* Item;
 				if (Object)
 				{
+					Space();
+					const auto KeyStart = At;
 					std::string Key;
 					if (auto Why = ReadString(Key); Why != EError::Ok) return Why;
+					const FSpan KeySpan{KeyStart, At};
 					if (!Take(':')) return EError::Syntax;
 					const auto [It, Inserted] = Out.Object.try_emplace(std::move(Key));
-					if (!Inserted) return EError::Duplicate;
+					if (!Inserted) { At = KeyStart; return EError::Duplicate; }
 					Item = &It->second;
+					Item->KeySpan = KeySpan;
 				}
 				else Item = &Out.Array.emplace_back();
 				if (auto Why = Value(*Item, Depth + 1); Why != EError::Ok) return Why;
