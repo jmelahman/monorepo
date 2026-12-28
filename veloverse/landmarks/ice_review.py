@@ -95,10 +95,10 @@ for d, lens in [(50, 16), (128, 28), (150, 32), (300, 43), (1000, 50)]:
     shoot(
         f"front_{d}", (-20 if d == 50 else 0, -20 - d, 24 if d == 50 else 20.55), (0, -12, 36), lens
     )
-shoot("above", (-151, -183, 162), (0, 5, 34), 30)
-shoot("left", (-190, -35, 24), (0, 5, 31), 29)
-shoot("right", (190, -35, 24), (0, 5, 31), 29)
-shoot("back", (0, 190, 104), (0, 32, 40), 33)
+shoot("above", (-233, -244, 260), (0, 68, 54), 29)
+shoot("left", (-312, 32, 39), (0, 74, 53), 28)
+shoot("right", (312, 32, 39), (0, 74, 53), 28)
+shoot("back", (0, 382, 225), (0, 111, 65), 30)
 shoot("crevasse", (-24, -6, 76), (-11.45, 13.27, 42), 30)
 for level, screen in enumerate((0.19, 0.078), 1):
     mesh = objects[0]
@@ -106,7 +106,7 @@ for level, screen in enumerate((0.19, 0.078), 1):
     radius = max((v.co - center).length for v in mesh.data.vertices)
     distance = radius * 16 / 9 / screen
     print("switch", level, distance)
-    shoot(f"lod{level}", (0, -distance, 13.55), (0, 0, 36), 18, level)
+    shoot(f"lod{level}", center + Vector((0, -distance, 0)), center, 18, level)
 
 
 def comparison(root):
@@ -146,7 +146,7 @@ def comparison(root):
     bounds = [ref.matrix_world @ Vector(v) for v in ref.bound_box]
     mid = sum(bounds, Vector()) / 8
     ref.location += Vector((78 - mid.x, -32 - mid.y, 7 - min(v.z for v in bounds)))
-    shoot("compare", (9.860, -192.517, 25.10), (16, -7, 31), 31)
+    shoot("compare", (3.852, -192.950, 25.65), (16, -7, 31), 31)
     ref.hide_render = True
 
 
@@ -158,7 +158,7 @@ def valley(plan):
     import numpy as np  # ty: ignore[unresolved-import]
 
     h = (np.fromfile(plan / "height.r16", "<u2").reshape(4065, 4065).astype(float) - 32768) * 0.04
-    yy, xx = np.mgrid[1110:1290, 2180:2370]
+    yy, xx = np.mgrid[1070:1330, 2120:2420]
     x = (xx - 2032) * 7 - 1640.48
     y = (yy - 2032) * 7 + 5832.77
     c, s = np.cos(np.deg2rad(225)), np.sin(np.deg2rad(225))
@@ -173,11 +173,16 @@ def valley(plan):
     bpy.context.collection.objects.link(land)
     mesh.materials.append(m)
     ground.hide_render = True
-    shoot("road", (9.860, -192.517, 25.10), (0, 0, 31), 37)
+    shoot("road", (3.852, -192.950, 25.65), (0, 0, 31), 37)
     shoot("bend", (-51, -194.44, 31), (0, 0, 31), 37)
-    shoot("join", (-130, -177, 183), (0, 5, 37), 30)
-    shoot("headwall", (47, 161, 147), (0, 49, 49), 29)
+    shoot("road_minus_150", (-133.820, -151.187, 40.70), (0, 0, 38), 37)
+    shoot("road_plus_150", (151.469, -204.686, 11.42), (0, 0, 38), 37)
+    shoot("join", (-177, -225, 274), (0, 68, 53), 30)
+    shoot("headwall", (-57, 300, 267), (-9, 108, 72), 31)
 
 
-if any(v in args for v in ("road", "bend", "join", "headwall", "all")):
+if any(
+    v in args
+    for v in ("road", "road_minus_150", "road_plus_150", "bend", "join", "headwall", "all")
+):
     valley(Path.home() / ".cache/veloverse/world_gen/ride_hub")

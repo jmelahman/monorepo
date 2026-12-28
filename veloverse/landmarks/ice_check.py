@@ -10,7 +10,7 @@ from mathutils.bvhtree import BVHTree  # ty: ignore[unresolved-import]
 
 out = Path(sys.argv[sys.argv.index("--") + 1])
 stats = json.loads((out / "geometry.json").read_text())
-for level, limit in enumerate((80000, 20000, 5000)):
+for level, limit in enumerate((100000, 20000, 5000)):
     stem = "Glacier" + (f"_LOD{level}" if level else "")
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.fbx(filepath=str(out / (stem + ".fbx")), colors_type="LINEAR")

@@ -11,7 +11,7 @@ def sat(a):
 
 
 def channel(y):
-    return -12 + 4 * np.sin(y * 0.16) + 0.12 * y
+    return -12 + 3.1 * np.sin((y + 17) * 0.14) + 0.059 * y
 
 
 def tongue(out):
@@ -22,9 +22,9 @@ def tongue(out):
     x, t = np.meshgrid(np.linspace(-69, 65, 501), np.linspace(-78, 123, 751))
     shape = x.shape
 
-    def noise(a, b, scale, order=1):
+    def noise(a, b, scale, order=1, mode="wrap"):
         return map_coordinates(
-            rng.standard_normal((256, 256)), [a / scale, b / scale], order=order, mode="wrap"
+            rng.standard_normal((256, 256)), [a / scale, b / scale], order=order, mode=mode
         )
 
     # A folded surface coordinate. Raise the middle strip into the cliff, then
@@ -85,23 +85,17 @@ def tongue(out):
         - depth * (2.5 + 10 * rise) * np.clip(1.2 - 0.007 * t, 0.39, 1)
     )
     z -= portal * 5
-    # At y=65 the plan snowfield is 39-49 m above the pivot in the
-    # trough, rising to 52-58 m at y=85. Run the firn into this slope
-    # before the rear skirt turns down, rather than making a second cliff.
-    blend = sat((y - 15 + 0.009 * x**2) / 58)
-    blend = blend**2 * (3 - 2 * blend)
-    neve = 49 - 0.045 * y - 0.002 * x**2 + 0.76 * roll - 2.7 * depth
-    z += blend * (neve - z)
     # Hummocky till, ice-cored lateral ridges, incised meltwater bed.
     dist = abs(x - channel(y))
-    bed = sat((5 + 0.72 * roll - dist) / 3)
-    bank = 1.69 * np.exp(-(((dist - 6) / 3.6) ** 2))
-    base = 15 + 0.128 * (t + 74) + 0.038 * x + bank + 0.83 * roll + 0.36 * grain - 4.7 * bed
+    bed = sat((8.2 + 0.44 * roll - dist) / 4.8)
+    bank = 0.35 * np.exp(-(((dist - 6) / 3.6) ** 2))
+    base = 15 + 0.128 * (t + 74) + 0.038 * x + bank + 0.54 * roll + 0.22 * grain - 0.58 * bed
     base += 3.1 * np.exp(-(((abs(x + 9) - 42) / 11) ** 2))
     # Planar cuts through irregular angular rubble, from grit mounds
     # to house-sized toppled seracs. Each has a root in the apron.
     height = np.zeros(shape)
     berg = np.zeros(shape)
+    clast = np.zeros(shape)
     for count, lo, hi, low, high, frozen in [
         (2700, 0.27, 1.28, -72, -12, 0),
         (157, 0.92, 2.8, -59, -10, 0),
@@ -111,7 +105,7 @@ def tongue(out):
             cx = rng.uniform(-60, 55)
             cy = rng.uniform(low, high) + 0.004 * (cx + 12) ** 2
             size = rng.uniform(lo, hi)
-            if abs(cx - channel(cy)) < 3 + size * 0.45:
+            if abs(cx - channel(cy)) < 5.4 + size * 0.94:
                 continue
             j, i = np.searchsorted(t[:, 0], cy), np.searchsorted(x[0], cx)
             w = int(size * 6) + 2
@@ -130,18 +124,55 @@ def tongue(out):
                 * (1 + 0.55 * frozen)
                 * np.minimum(plane * 4.1, 0.8 + rng.uniform(-0.52, 0.52) * r + 0.22 * s)
             )
+            if not frozen:
+                # Leave lanes of finer sediment between the larger stones.
+                h *= 1.15 if size > 1.25 else 0.55
+                if size > 1.25 and np.any(height[region][plane > 0.05] > 1.0):
+                    continue
+                clast[region] = np.where(
+                    h > height[region], sat(h * 2) * (0.36 + 0.6 * (angle / 6.28)), clast[region]
+                )
             berg[region] = np.where(h > height[region], frozen * sat(h / size * 2), berg[region])
             height[region] = np.maximum(h, height[region])
-    base += height * (1 - 0.18 * bed)
+    # Boulders stranded along the two banks. Cut a bevel at the foot,
+    # leaving a strip of lower, finer bed exposed between the banks.
+    stones = np.zeros(shape)
+    tumble = np.random.default_rng(314)
+    for side in (-1, 1):
+        for k in range(280):
+            cy = tumble.uniform(-72, -25)
+            radius = tumble.uniform(1.1, 2.65) if k < 35 else tumble.uniform(0.29, 1.06)
+            cx = channel(cy) + side * (tumble.uniform(3.2, 15) + radius)
+            j, i = np.searchsorted(t[:, 0], cy), np.searchsorted(x[0], cx)
+            w = int(radius * 6) + 2
+            region = np.s_[max(0, j - w) : j + w, i - w : i + w]
+            a, b = (x[region] - cx) / radius, (t[region] - cy) / radius
+            angle = tumble.uniform(0, 6.28)
+            r = a * np.cos(angle) + b * np.sin(angle)
+            s = (b * np.cos(angle) - a * np.sin(angle)) * tumble.uniform(0.84, 1.64)
+            plane = np.minimum.reduce(
+                [1 - abs(r), 1 - abs(s), 1.43 - abs(r + s), 1.22 - abs(r - s)]
+            )
+            if np.any(stones[region][plane > -0.1] > 0.15) or np.any(berg[region][plane > 0] > 0.1):
+                continue
+            top = 0.92 + tumble.uniform(-0.36, 0.36) * r + tumble.uniform(-0.41, 0.41) * s
+            h = radius * tumble.uniform(0.7, 1.48) * np.minimum(plane * 4.7, top)
+            stones[region] = np.maximum(stones[region], h)
+            clast[region] = np.where(h > 0, tumble.uniform(0.3, 0.98), clast[region])
+    base += height * (1 - 0.88 * bed)
+    base += bed * (15.2 + 0.135 * (y + 74) + 0.11 * grain - base) * 0.91
+    base += stones
+    height += stones
     z = np.maximum(base, base * (1 - ice) + ice * z)
     exposed = ice * sat((z - base) / 1.7)
     # Feather all four edges under the mapped valley walls. No exposed
     # vertical closure, even where the snowfield crosses the rear saddle.
-    rim = np.minimum.reduce([x + 69, 65 - x, t + 78, 123 - t])
+    rim = np.minimum.reduce([x + 69, 65 - x, t + 78])
     z = 3 + (z - 3) * sat(rim / 13) * (0.46 + 0.54 * margin)
     # Smooth the youngest fractures less than the old ice.
-    oval = 1 - ((x + 5 + 0.087 * t) / 69) ** 2 - ((t - 27) / 110) ** 2
+    oval = 1 - ((x + 5 + 0.087 * t) / 69) ** 2 - (np.minimum(t - 27, 0) / 110) ** 2
     z = 3 + (z - 3) * sat(oval * 3.1 + 0.065 * roll)
+    z -= sat((z - 4) / 7) * sat((-y - 47) / 22) ** 2 * sat((y + 78) / 10) * 3.4
     x = x + 0.063 * grain + 0.052 * (z - 24) * np.sin(0.18 * x + 0.025 * t) * exposed
     # Preserve the planar tops and edges of freshly dropped clasts.
     z += (gaussian_filter(z, 0.81) - z) * (1 - 0.78 * sat(height * 2.6)) + 0.17 * fine * sat(
@@ -155,10 +186,56 @@ def tongue(out):
     weight = sat(rim / 6)
     x = weight * x + (1 - weight) * np.linspace(-69, 65, 501)
     y = weight * y + (1 - weight) * (t - 28 * rise)
+    # Continue the same skin past the icefall. In the carved plan a spur
+    # splits the upper basin at y=130. The left trough runs to x=-50,
+    # the narrower tributary to x=30. Both run under the snow saddle.
+    extra = np.arange(95.5, 241, 0.5)
+    xx, yy = np.meshgrid(x[0], extra)
+    x = np.vstack([x, xx])
+    y = np.vstack([y, yy])
+
+    def extend(field):
+        return np.vstack([field, np.zeros_like(xx)])
+
+    z, depth, exposed, bed, berg, clast = map(extend, (z, depth, exposed, bed, berg, clast))
+    # Widen the shoulders without moving the central pillars or apron.
+    x += np.sign(x) * np.maximum(abs(x) - 29, 0) * 0.42
+    # Keep the perimeter convex for the buried underside.
+    x[:, 0], x[:, -1] = -85.8, 80.12
+    blend = sat((y - 12) / 60)
+    blend = blend**2 * (3 - 2 * blend)
+    # Use periodic grid interpolation across the broad continuous sheet.
+    drift = noise(x, y, 9, 3, "grid-wrap")
+    flow = x + 9 + 14 * np.sin((y - 50) * 0.019)
+    phase = y - 0.0055 * flow**2 + 3.5 * np.sin(0.075 * x + 0.041 * y) + drift * 1.32
+    phase += 2.8 * np.sin(0.096 * y + 0.038 * x) + 2.4 * np.sin(phase * 0.066) + 0.001 * phase**2
+    age = sat((y - 52) / 165)
+    cuts = sat(1 - abs(np.sin(phase * 0.172)) / (0.57 - 0.28 * age)) ** 1.6
+    cuts *= sat(0.8 + 0.48 * noise(x, y, 13, 3, "grid-wrap")) * (1 - 0.89 * age)
+    crown = np.interp(
+        y, [10, 42, 75, 110, 150, 186, 217, 240], [54, 61, 72, 84, 101, 117, 122, 124]
+    )
+    # The shoulder at the left of the basin is lower than the right.
+    firn = crown + 1.1 * drift + 0.23 * noise(x, y, 2, mode="grid-wrap") - 7.3 * cuts + 0.042 * x
+    firn -= 0.0032 * (x + 5) ** 2 * (1 - 0.76 * age)
+    firn -= 23 * sat((y - 193) / 43) ** 2
+    rim = np.minimum.reduce([x + 85.8, 80.12 - x, 240.5 - y])
+    cuts *= sat((rim - 12) / 16)
+    firn = 3 + (firn - 3) * sat(rim / 22)
+    z += blend * (firn - z)
+    depth += blend * (cuts - depth)
+    exposed += blend * (1 - exposed)
     points = np.stack((x, y, z), axis=-1).reshape(-1, 3)
     masks = np.stack(
-        [np.maximum(exposed, berg), depth * exposed, bed * (1 - exposed), berg], axis=-1
+        [
+            np.maximum(exposed, berg),
+            depth * exposed + clast * (1 - exposed) * (1 - berg),
+            bed * (1 - exposed),
+            berg,
+        ],
+        axis=-1,
     )
+    shape = x.shape
     ids = np.arange(x.size).reshape(shape)
     ring = np.concatenate([ids[0, :-1], ids[:-1, -1], ids[-1, :0:-1], ids[:0:-1, 0]])
     bottom = len(points) + np.arange(len(ring))

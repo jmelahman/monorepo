@@ -12,21 +12,45 @@ def unwrap(obj, out):
     # Give the nearest apron, fallen ice and free face their own atlas.
     # This split only changes density. Both sides evaluate the same fields.
     mesh = obj.data
+    groups = []
     for face in mesh.polygons:
-        face.material_index = int(face.center.y < -5 and face.center.z > 6)
-    for slot in range(2):
+        _x, y, z = face.center
+        hidden = z < 6 or (y > 35 and z < 0.39 * y - 1)
+        face.material_index = int(y < -6 and not hidden)
+        groups.append(3 if hidden else 0 if face.material_index else 1 if y < 47 else 2)
+    groups = np.array(groups)
+    # Pack the underside and the snowfield at lower density, keeping
+    # near-isotropic projections and a full atlas for the free face.
+    for group, scale in enumerate((1, 1, 0.65, 0.15)):
         bpy.ops.object.mode_set(mode="EDIT")
         bpy.ops.mesh.select_mode(type="FACE")
         bpy.ops.mesh.select_all(action="DESELECT")
-        obj.active_material_index = slot
-        bpy.ops.object.material_slot_select()
+        bpy.ops.object.mode_set(mode="OBJECT")
+        mesh.polygons.foreach_set("select", groups == group)
+        bpy.ops.object.mode_set(mode="EDIT")
         bpy.ops.uv.smart_project(
-            angle_limit=1.04,
-            island_margin=0.094,
+            angle_limit=1.025,
+            island_margin=0.046,
             margin_method="ADD",
             rotate_method="AXIS_ALIGNED_Y",
         )
         bpy.ops.object.mode_set(mode="OBJECT")
+        for face in mesh.polygons:
+            if groups[face.index] == group:
+                for k in face.loop_indices:
+                    mesh.uv_layers.active.data[k].uv *= scale
+    bpy.ops.object.mode_set(mode="EDIT")
+    for slot in range(2):
+        bpy.ops.mesh.select_all(action="DESELECT")
+        obj.active_material_index = slot
+        bpy.ops.object.material_slot_select()
+        bpy.ops.mesh.hide(unselected=True)
+        bpy.ops.uv.select_all(action="SELECT")
+        bpy.ops.uv.pack_islands(
+            rotate=True, margin_method="ADD", margin=0.00045, shape_method="CONVEX"
+        )
+        bpy.ops.mesh.reveal(select=False)
+    bpy.ops.object.mode_set(mode="OBJECT")
     np.save(out / "slots.npy", np.array([f.material_index for f in mesh.polygons]))
     mesh = obj.data
     mesh.calc_tangents()
@@ -57,16 +81,17 @@ def untangle(mesh):
     bm = bmesh.new()
     bm.from_mesh(mesh)
     bm.faces.ensure_lookup_table()
+    coarse = len(bm.faces) < 6000
     for step in range(45):
         tree = BVHTree.FromBMesh(bm)
         overlaps = tree.overlap(tree)
         if not overlaps:
             break
         verts = {v for i, _ in overlaps for v in bm.faces[i].verts}
-        for _ in range(min(3, 1 + step // 6)):
+        for _ in range(min(3, int(not coarse) + step // 6)):
             verts.update([e.other_vert(v) for v in verts for e in v.link_edges])
         verts = {v for v in verts if v.co.z > 1}
-        for _ in range(2):
+        for _ in range(1 if coarse else 2):
             bmesh.ops.smooth_vert(
                 bm,
                 verts=list(verts),
@@ -97,14 +122,22 @@ masks = np.zeros((len(mesh.vertices), 4), "f")
 masks[: len(source["masks"])] = source["masks"]
 attr.data.foreach_set("color", masks.ravel())
 stats = {}
-for level, budget in enumerate([79800, 19800, 4980]):
+for level, budget in enumerate([97800, 19800, 4980]):
     obj.name = "Glacier" + (f"_LOD{level}" if level else "")
+    # Downweight distance along the flow for the far mesh: keep the
+    # transverse profile of the thin shoulders instead of folding their lips.
+    if level == 2:
+        for v in obj.data.vertices:
+            v.co.y *= 0.75
+        obj.data.update()
     mod = obj.modifiers.new("Collapse", "DECIMATE")
     mod.ratio = budget / len(obj.data.loop_triangles)
     mod.use_collapse_triangulate = True
     bpy.ops.object.modifier_apply(modifier=mod.name)
     mesh = obj.data
     for v in mesh.vertices:
+        if level == 2:
+            v.co.y /= 0.75
         v.co.z = max(v.co.z, 0)
     untangle(mesh)
     mesh.polygons.foreach_set("use_smooth", np.ones(len(mesh.polygons), bool))

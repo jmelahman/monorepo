@@ -28,6 +28,8 @@ def noise(x, y, z, k):
 def surface(points, normals, masks, stone):
     x, y, z = points.T
     ice, depth, bed, berg = masks.T
+    clast = depth * (1 - ice)
+    depth = depth * ice
     nz = normals[:, 2]
     broad = noise(x, y, z, 0.19)
     chips = noise(x, y, z, 1.55)
@@ -64,11 +66,17 @@ def surface(points, normals, masks, stone):
         + 0.31 * crack
         + 0.12 * ribbon
     )
+    blue *= 0.72 + 0.28 * sat(depth * 2.5)
     snow = sat((nz - 0.42) * 2.45 + 0.23 * chips + 0.25 * broad - 0.58 * depth) * sat(
         0.52 + 0.021 * (z - 29) + 0.3 * broad
     )
     snow = np.maximum(snow, sat((y - 29) / 32) * sat(1.3 * nz - 0.34 * depth))
-    snow *= 1 - 0.68 * berg
+    snow *= (1 - 0.53 * berg) * (1 - sat((y - 24) / 35) * sat(depth * 1.32))
+    # Snow bridges thin at the lips; carry a subdued blue trace up
+    # each transverse joint even as its vertical relief diminishes.
+    lip = sat((y - 29) / 32) * sat(depth * 2.8) * sat((212 - y) / 72)
+    snow *= 1 - 0.72 * lip
+    blue = np.maximum(blue, 0.81 * lip)
     colour = (
         np.array([198, 214, 221], "f")
         + blue[:, None] * [-147, -73, -42]
@@ -78,16 +86,21 @@ def surface(points, normals, masks, stone):
     # Medial and lateral debris trails, with folded dirty annual layers
     # outcropping on steep faces and fine dust retained at the toe.
     medial = abs(flow - 13 - 3.8 * np.sin(y * 0.063))
-    stripe = sat(1.3 - medial / 4.2) + sat((abs(flow) - 39) / 9)
+    streaks = noise(flow * 0.45, y * 0.04, z * 0.08, 1)
+    stripe = sat(1.12 - medial / 4.8) + sat((abs(flow) - 37) / 9) * sat(
+        0.46 + 0.48 * streaks + 0.22 * ribbon
+    )
     dirt = sat(
-        stripe * (0.78 + 0.34 * chips + 0.26 * grit)
+        stripe * (0.63 + 0.21 * chips + 0.13 * grit)
         + band * 0.43
         + sat((ribbon - 1.03) * 2) * 0.46
-        + sat((33 - z) / 12) * (0.58 + 0.3 * broad + 0.18 * chips)
+        + sat((33 - z) / 12) * (0.35 + 0.24 * broad + 0.16 * chips)
     )
-    dirt *= 1 - 0.53 * snow
+    dirt = np.minimum(0.71, dirt) * (1 - 0.57 * snow)
     dirt *= 1 - sat((y - 28) / 38) * snow * 0.91
-    till = stone * 0.86 + (grit * 30 + grain * 21 + facet * 21 + chips * 16 + broad * 11)[:, None]
+    till = stone * 0.87 + (grit * 25 + grain * 18 + facet * 9 + chips * 12 + broad * 9)[:, None]
+    # The depth channel carries a lithology per individual rock on the apron.
+    till += (sat(clast * 4) * (clast - 0.65) * 119)[:, None]
     # Sample clasts in warped 3-D coordinates rather than laying a
     # repeating photograph over the apron.
     gravel = np.zeros(len(x), "f")
@@ -103,17 +116,22 @@ def surface(points, normals, masks, stone):
         gravel[select] = (0.05 + 0.068 * size - 0.17 * dist[:, 0]) * (1 - contact) - 0.07 * contact
         edges[select] = contact
         till[select] += (32 * size - 37 * contact)[:, None]
-    till *= 1 - 0.46 * bed[:, None]
-    frost = sat((nz - 0.56) * 3) * sat(broad + 0.26 * chips - 0.37 * grit - 0.31) * (1 - bed)
-    till += (np.array([197, 206, 214]) - till) * frost[:, None] * 0.83
+    gravel *= (1 - 0.93 * sat(clast * 3)) * 0.43
+    till *= 1 - 0.14 * bed[:, None]
+    frost = (
+        sat((nz - 0.31) * 2.5)
+        * sat(0.56 + 0.88 * broad + 0.34 * chips - 0.24 * grit - 0.23 * clast)
+        * (1 - bed)
+    )
+    till += (np.array([197, 206, 214]) - till) * frost[:, None] * 0.96
     colour += (till - colour) * dirt[:, None]
     colour = till + (colour - till) * ice[:, None]
     rough = 0.83 - 0.24 * ice + 0.2 * snow + 0.052 * grit - 0.18 * bed
     h = (
-        0.063 * facet - 0.104 * crack - 0.062 * band + 0.038 * chips + 0.019 * grit + 0.028 * flutes
+        0.015 * facet - 0.048 * crack - 0.023 * band + 0.026 * chips + 0.012 * grit + 0.013 * flutes
     ) * (1 - 0.68 * snow)
     h += (1 - ice) * (
-        0.018 * grain + 0.015 * facet - 0.045 * joint + 0.013 * grit + gravel
+        0.012 * grain + 0.011 * facet - 0.018 * joint + 0.009 * grit + gravel
     ) + 0.008 * grain
     return h, colour, rough, crack * 0.8 + depth * 0.39 + (1 - ice) * (0.34 * joint + 0.83 * edges)
 
@@ -122,6 +140,10 @@ def atlas(out, stone, label, target, facies):
     faces, weights = pixels(target["uv"])
     valid = faces >= 0
     rows, cols = np.nonzero(valid)
+    # Headless packing can include both materials despite face selection.
+    # Reject a half-density bake even when all UVs are within bounds.
+    if len(rows) < 7_000_000:
+        raise ValueError(f"{label}: only {len(rows)} occupied texels; check slot isolation")
     # Process adjacent face ranges together. No ray cage: a projected point
     # and its exact microtriangle share barycentric coordinates by construction.
     order = np.argsort(faces[valid], kind="stable")
@@ -145,7 +167,7 @@ def atlas(out, stone, label, target, facies):
 
         points = (grid @ target["points"][start:stop]).reshape(-1, 3)
         base = unit(grid @ target["normals"][start:stop]).reshape(-1, 3)
-        height, rgb, rough, joint = surface(
+        height, _, _, joint = surface(
             points, base, (grid @ facies[start:stop]).reshape(-1, 4), stone
         )
         dense = points + base * height[:, None]
@@ -162,18 +184,27 @@ def atlas(out, stone, label, target, facies):
         corners = np.stack([lookup[u, v], lookup[u + du, v], lookup[u, v + du]], axis=1) + idx[
             :, None
         ] * len(grid)
-        a, b, d = dense[corners].transpose(1, 0, 2)
-        high = unit(np.cross(b - a, d - a))
+        blend = np.column_stack((1 - f.sum(axis=1), f))
         n = unit(interp("normals"))
         tangent = unit(interp("tangent"))
         bitangent = np.cross(n, tangent) * interp("sign")
-        # Guard against inverted microfaces at the steepest recesses.
-        high = unit(high + n * np.maximum(0.22 - dot(high, n), 0)[:, None])
-        # Attenuate near-grazing microfacets in compact ice to avoid
-        # isolated black flecks on the sunlit faces.
-        high = unit(high + n * (0.54 * facies[start:stop, :, 0].mean(axis=1)[idx, None]))
+        # A single microface can cover many texels on long triangles.
+        # Average incident displaced face normals before interpolation,
+        # limiting slopes where displacement folds a thin triangle.
+        lattice = dense.reshape(-1, len(grid), 3)
+        smooth = np.zeros_like(lattice)
+        for step in (1, -1):
+            keep = (i + step >= 0) & (j - i + step >= 0) & (j + step <= DIV)
+            a = lookup[j[keep] - i[keep], i[keep]]
+            b = lookup[j[keep] - i[keep] + step, i[keep]]
+            d = lookup[j[keep] - i[keep], i[keep] + step]
+            cross = unit(np.cross(lattice[:, b] - lattice[:, a], lattice[:, d] - lattice[:, a]))
+            for k in (a, b, d):
+                smooth[:, k] += cross
+        high = unit((unit(smooth.reshape(-1, 3))[corners] * blend[:, :, None]).sum(axis=1))
+        # Bound extreme slopes continuously rather than clipping dark pixels.
+        high = unit(high + n * np.maximum(0.68 - dot(high, n), 0.20)[:, None])
         normal = np.stack([dot(high, tangent), dot(high, bitangent), dot(high, n)], axis=1)
-        blend = np.column_stack((1 - f.sum(axis=1), f))
         # Multi-ring cavity from the relief of surrounding high mesh vertices.
         heights = height.reshape(-1, len(grid))
         cavity = np.zeros_like(heights)
@@ -197,8 +228,12 @@ def atlas(out, stone, label, target, facies):
             return (blend * data[corners]).sum(axis=1)
 
         ao = 1 - 0.72 * sample(shadow)
-        colour = (blend[:, :, None] * rgb[corners]).sum(axis=1) * np.sqrt(ao[:, None])
-        gloss = sample(rough) + 0.16 * (1 - ao)
+        # Evaluate colour and fine grit at the actual texel, not at
+        # the fixed 16 samples per edge of the displacement lattice.
+        masks = (facies[start:stop][idx] * w[:, :, None]).sum(axis=1)
+        _, rgb, rough, _ = surface(interp("points"), n, masks, stone)
+        colour = rgb * np.sqrt(ao[:, None])
+        gloss = rough + 0.16 * (1 - ao)
         result[r, c] = np.column_stack(
             (colour, (normal + 1) * 127.5, ao * 255, gloss * 255, np.zeros(len(r)))
         ).clip(0, 255)

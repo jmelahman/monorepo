@@ -33,8 +33,8 @@ def preflight(src):
         or stats["source_triangles"] != stats["Glacier"]["triangles"] * 256
     ):
         raise ValueError("Inconsistent glacier bake")
-    previous = 80001
-    for stem, budget in zip(STEMS, (80000, 20000, 5000), strict=True):
+    previous = 100001
+    for stem, budget in zip(STEMS, (100000, 20000, 5000), strict=True):
         checked(stem + ".fbx", b"Kaydara FBX Binary  \x00\x1a\x00")
         info = stats[stem]
         count = info["triangles"]
@@ -42,7 +42,7 @@ def preflight(src):
             raise ValueError(f"{stem}: triangle budget or LOD order")
         previous = count
         x, y, z = info["size_m"]
-        if info["slots"] != list(SLOTS) or not (130 < x < 140 and 168 < y < 178 and 65 < z < 82):
+        if info["slots"] != list(SLOTS) or not (160 < x < 171 and 315 < y < 322 and 105 < z < 130):
             raise ValueError(f"{stem}: wrong slots or scale")
 
 
