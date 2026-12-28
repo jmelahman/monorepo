@@ -63,8 +63,8 @@ timeout "${OC_TIMEOUT:-360}" env HOME="$ue_home" XDG_CONFIG_HOME="$ue_home/.conf
 	"-RideTour=$out" "-RideTourCharts=$batch" -RideTourSettle=25 >"$out/editor.log" 2>&1 </dev/null
 grep -aE 'RIDE shot|RIDE Stats bench|Stats chart:' "$out/editor.log"
 case $batch in
-full) need=10 ;;
-small) need=9 ;;
+full) need=9 ;;
+small) need=8 ;;
 bench_*) need=0 ;;
 *) need=1 ;;
 esac

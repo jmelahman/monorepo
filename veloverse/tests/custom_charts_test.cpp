@@ -239,6 +239,8 @@ static void Examples()
 		Near(Get(Durability, 0, "power", I), 1000);
 	}
 	const auto Fit = Run("critical-power", C, S);
+	Near(Get(Fit, 1, "critical"), 240); // intermediate stream used by the card readouts
+	Near(Get(Fit, 1, "reserve"), 12);
 	Near(Get(Fit, 2, "critical"), 240);
 	Near(Get(Fit, 2, "reserve"), 12);
 	Near(Get(Fit, 2, "prediction"), 300);
@@ -615,6 +617,11 @@ static void CompactCards()
 	assert(Priority.Legend.size()==3 && Priority.Legend[0].Text=="Easy" &&
 	       Priority.Legend[1].Text=="Moderate" && Priority.Legend[2].Text=="Hard");
 	assert(Priority.Legend[0].Role=="zone2" && Priority.Legend[2].Role=="zone6");
+	assert(ZonePaletteIndex(Priority.Legend[0])==1 && ZonePaletteIndex(Priority.Legend[2])==5);
+	for (const auto& Legend : P.Legend)
+		assert(ZonePaletteIndex(Legend)==Legend.Variant-1);
+	const auto Efficiency=Plot("monthly-efficiency");
+	assert(!Efficiency.Panels.empty() && Efficiency.Panels.front().TickGutter>=91.f);
 	const auto Ramp=Plot("ramp");
 	assert(Ramp.Panels.size()==2);
 	const auto& Upper=Ramp.Panels[0];

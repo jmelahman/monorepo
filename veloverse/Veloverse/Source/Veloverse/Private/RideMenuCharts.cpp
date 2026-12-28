@@ -268,7 +268,7 @@ struct FWorker
 				float LegendWidth=0;
 				for (const auto& Legend : Card->Plot.Legend)
 					if (!Legend.Text.empty() && !Legend.Guide)
-						LegendWidth += std::min(155.f,25.f+static_cast<float>(Legend.Text.size())*8.f);
+						LegendWidth += std::min(290.f,30.f+static_cast<float>(Legend.Text.size())*8.f);
 				if (LegendWidth+75.f+static_cast<float>(Card->Chart.Title.size())*12.f>Q.Width)
 				{
 					Card->LegendHeight = LegendWidth > Q.Width-35 ? 36.f : 20.f;
@@ -297,8 +297,7 @@ FLinearColor ChartColour(const Ch::FLegend& L, const FLinearColor& Accent)
 {
 	const FLinearColor Roles[] = {Accent, Ink, Muted, Sky, Heart, Fatigue, Ok};
 	const std::string_view Names[] = {"accent", "ink", "muted", "sky", "heart", "fatigue", "ok"};
-	if (L.Role.size()==5 && L.Role.starts_with("zone")) return Hex(ZoneHex[L.Role.back()-'1']);
-	if (L.Role == "zones") return Hex(ZoneHex[FMath::Clamp(L.Variant, 1, 7) - 1]);
+	if (const int Zone = Ch::ZonePaletteIndex(L); Zone >= 0) return Hex(ZoneHex[Zone]);
 	const auto At = std::find(std::begin(Names), std::end(Names), L.Role) - std::begin(Names);
 	return Roles[(At + FMath::Max(0, L.Variant)) % std::size(Roles)];
 }
@@ -438,7 +437,7 @@ void ChartPlot(const FPainter& P, const FCard& Card, float X, float Y, const FLi
 			for (const auto& T : Panel.Y)
 			{
 				if (!Calendar) P.Rect(Snap(Left),Snap(Y+T.At),Snap(Left+R.W)-Snap(Left),1.f/Pixel,InkA(.15f));
-				P.Text(Left - 8, Y + T.At + 5, P.Fit(ToText(T.Label), Font, (R.W<320 ? 72.f : Ch::AxisGutter)-11), Font, Soft, EAlign::Right);
+				P.Text(Left - 8, Y + T.At + 5, P.Fit(ToText(T.Label), Font, Panel.TickGutter-11), Font, Soft, EAlign::Right);
 			}
 			float End = Left - Ch::AxisEndGutter;
 			for (const auto& T : Panel.X)
@@ -641,10 +640,11 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float Origin, float Section
 			P.Border(X+2,Y+2,W-4,CardH-4,13,Ink,2.f);
 		const auto TitleFont=P.Font("Bold",22.f);
 		float LegendWidth=0.f;
+		const float LegendLabelLimit = FMath::Min(260.f,W-62.f);
 		if (Card)
 			for (const auto& L : Card->Plot.Legend)
 				if (!L.Text.empty() && !L.Guide)
-					LegendWidth += P.Width(P.Fit(ToText(L.Text),Font,125),Font)+30;
+					LegendWidth += P.Width(P.Fit(ToText(L.Text),Font,LegendLabelLimit),Font)+30;
 		const bool Inline = Card && Card->LegendHeight==0 && LegendWidth>0;
 		P.Text(X+18,Y+34,P.Fit(Title,TitleFont,W-38-(Inline ? LegendWidth+12 : 0)),TitleFont,Ink);
 		C.Hit(Key,X+2,Y+2,W-4,40).OnClick = [Menu = &C.Menu, Id, Key, Title] {
@@ -678,7 +678,7 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float Origin, float Section
 		for (const auto& Legend : Card->Plot.Legend)
 		{
 			if (Legend.Text.empty() || Legend.Guide) continue;
-			const auto Label=P.Fit(ToText(Legend.Text),Font,125);
+			const auto Label=P.Fit(ToText(Legend.Text),Font,LegendLabelLimit);
 			const float Width=P.Width(Label,Font)+30;
 			if (!Inline && Lx+Width>X+W-14) {Lx=X+18; Ly+=16;}
 			if (!Inline && Ly>Y+53+Card->LegendHeight-5) break;

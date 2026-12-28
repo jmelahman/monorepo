@@ -867,6 +867,7 @@ class FEvaluator
 
 	bool Run()
 	{
+		for (const auto& Readout : Chart.Readouts) Display[Readout.Stream] = true;
 		if (!CivilDay(Context.Today)) return Budget.Fail(EError::Source);
 		Constants = {Number(Context.Ftp), Number(Context.Weight), Number(Context.MaxBpm),
 		             static_cast<double>(Context.Today), 0, 0, 0, 0};

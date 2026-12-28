@@ -28,12 +28,20 @@ struct FTick { float At; std::string Label; };
 inline constexpr float AxisGutter = 91;
 inline constexpr float AxisEndGutter = 40;
 struct FLegend { std::string Text; std::string Role; int Variant; bool Ramp; bool Sized; bool Guide; };
+inline int ZonePaletteIndex(const FLegend& L)
+{
+	if (L.Role == "zones") return std::clamp(L.Variant, 1, 7) - 1;
+	if (L.Role.size() == 5 && L.Role.starts_with("zone") && L.Role.back() >= '1' && L.Role.back() <= '7')
+		return L.Role.back() - '1';
+	return -1;
+}
 struct FPanel
 {
 	FRect Plot;
 	std::vector<FTick> X, Y;
 	std::string Name, XLabel, YLabel;
 	bool Polar = false;
+	float TickGutter = AxisGutter;
 };
 struct FVertex
 {
@@ -382,7 +390,7 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 			const double VX = R.Get(L.Stream,L.X,I), VY = R.Get(L.Stream,L.Y,I);
 			if (L.X >= 0 && !X.Good(VX)) continue;
 			if (L.Y >= 0 && !Y.Good(VY) && !Path) continue;
-			if ((V.Polar && VY < 0) || (L.Style == "inset" && VY == 0)) continue;
+			if ((V.Polar && VY < 0) || ((L.Style == "inset" || L.Style == "tick") && VY == 0)) continue;
 			const double EX = R.Get(L.Stream,L.X2,I), EY = R.Get(L.Stream,L.Y2,I);
 			if ((L.X2 >= 0 && (!X.Good(EX) || EX <= VX)) ||
 			    (L.Y2 >= 0 && (!Y.Good(EY) || (L.Mark != EMark::Area && EY <= VY)))) continue;
@@ -432,13 +440,16 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 	else Y.High = std::ceil(Y.High / std::max(1.,std::pow(10.,std::floor(std::log10(Y.High)))*.5)) *
 	                         std::max(1.,std::pow(10.,std::floor(std::log10(Y.High)))*.5);
 	std::vector<FTick> Bins;
+	double LastDateBin = X.Low;
+	for (const auto& D : Rows)
+		if (V.X.Scale == EScale::Time && V.Layers[D.Layer].X2 >= 0) LastDateBin = std::max(LastDateBin,D.X);
 	for (const auto& D : Rows)
 	{
 		const auto& L=V.Layers[D.Layer];
 		if (L.X2<0 || (L.Mark!=EMark::Bar && L.Mark!=EMark::Cell)) continue;
 		const bool Time=V.X.Scale==EScale::Time;
 		const auto AddEdge=[&](double Vx,double At) {
-			const auto Label=Time ? ChartDate(Vx,false,ChartYear(X.Low)!=ChartYear(X.High)) :
+			const auto Label=Time ? ChartDate(Vx,false,ChartYear(X.Low)!=ChartYear(LastDateBin)) :
 			                      FormatUnit(Vx,V.X.Unit,V.X.Scale,Imperial);
 			Bins.push_back({static_cast<float>(X.Position(At)),Label});
 		};
@@ -472,6 +483,13 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 		if (!P.Polar)
 		{
 			if (P.Y.size() < 3 && Height >= 195) P.Y=Y.Ticks(7,Imperial);
+			P.TickGutter = Width < 460 ? 91.f : 105.f;
+			if (C.Views.size() == 1)
+				for (const auto& T : P.Y)
+					P.TickGutter = std::max(P.TickGutter, 12.f + 8.6f*static_cast<float>(T.Label.size()));
+			P.TickGutter = std::min(P.TickGutter, Width*.32f);
+			P.Plot.X += P.TickGutter-Gutter;
+			P.Plot.W -= P.TickGutter-Gutter;
 			if (!Bins.empty())
 			{
 				const float Min=60.f/P.Plot.W;

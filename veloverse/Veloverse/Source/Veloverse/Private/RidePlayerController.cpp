@@ -1173,12 +1173,12 @@ void ARidePlayerController::ChartTour()
 		return;
 	}
 	const bool Fixture = Batch == TEXT("empty") || Batch == TEXT("single") || Batch == TEXT("broken");
-	const int32 Count = Fixture ? 1 : Batch == TEXT("small") ? 9 : 10;
+	const int32 Count = Fixture ? 1 : Batch == TEXT("small") ? 8 : 9;
 	const int32 Shot = (TourStep-1)/3;
 	if (Shot >= Count) { Quit(); return; }
 	const int32 Phase = (TourStep-1)%3;
-	const bool Tooltip = Shot == 9;
-	const int32 Id = Batch == TEXT("broken") ? 17 : Tooltip ? 1 : 2*Shot;
+	const bool Tooltip = !Fixture && Shot == 8;
+	const int32 Id = Batch == TEXT("broken") ? 17 : Tooltip ? 1 : Shot == 7 ? 16 : 2*Shot;
 	if (Phase == 0)
 	{
 		if (!Menu->PlaceChartForTour(Id)) return;
