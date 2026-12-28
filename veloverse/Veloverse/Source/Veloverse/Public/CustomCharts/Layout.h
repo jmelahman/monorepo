@@ -14,6 +14,8 @@ struct FRect
 	bool Contains(FPoint P) const { return P.X >= X && P.X <= X + W && P.Y >= Y && P.Y <= Y + H; }
 };
 struct FTick { float At; std::string Label; };
+inline constexpr float AxisGutter = 116;
+inline constexpr float AxisEndGutter = 58;
 struct FLegend { std::string Text; std::string Role; int Variant; bool Ramp; bool Sized; };
 struct FPanel
 {
@@ -41,6 +43,7 @@ struct FHit
 {
 	int Shape, Vertex;
 	FPoint At;
+	float Angle = -1; // sorted by clock hour rather than screen x in polar panels
 };
 struct FLayout
 {
@@ -89,7 +92,7 @@ struct FLayout
 			const auto& Other = Hits[I];
 			const auto& S = Shapes[Other.Shape];
 			const int Panel = S.Panel - G.Panel, Group = S.Group - G.Group;
-			const float X = Other.At.X - H.At.X;
+			const float X = Other.Angle >= 0 && H.Angle >= 0 ? Other.Angle - H.Angle : Other.At.X - H.At.X;
 			double Distance;
 			if (Facet)
 			{
@@ -223,17 +226,39 @@ struct FDomain
 				AddTick(std::chrono::sys_days(Month / 1).time_since_epoch().count());
 			if (Out.empty()) AddTick(std::ceil(Low));
 		}
+		else if (Axis.Scale == EScale::Time && High - Low >= 28)
+		{
+			// Unix day 4 is a Monday; keep week-labelled charts on actual week boundaries.
+			const double Step = 7 * std::ceil((High - Low) / (7 * MaxTicks));
+			const double Start = 4 + std::ceil((Low - 4) / Step) * Step;
+			for (int I = 0; I <= MaxTicks; ++I) AddTick(Start + I * Step);
+		}
 		else
 		{
 			const double Raw = (High - Low) / std::max(1, MaxTicks - 1);
 			const double Base = std::pow(10., std::floor(std::log10(Raw)));
 			const double Ratio = Raw / Base;
 			double Step = (Ratio <= 1 ? 1 : Ratio <= 2 ? 2 : Ratio <= 5 ? 5 : 10) * Base;
+			double Finer = (Ratio <= 1 ? .5 : Ratio <= 2 ? 1 : Ratio <= 5 ? 2 : 5) * Base;
+			if (Axis.Unit == "s" && Raw >= 60 && Raw <= 86400)
+			{
+				constexpr double Durations[] = {30,60,120,180,300,600,900,1800,3600,7200,10800,21600,43200,86400};
+				const auto Next = std::lower_bound(std::begin(Durations),std::end(Durations),Raw);
+				Step = *Next;
+				Finer = *(Next-1);
+			}
 			if (!std::isfinite(Step) || Step <= 0) return Out;
-			if (Axis.Scale == EScale::Time) Step = std::max(1., std::ceil(Step));
-			const double Start = std::ceil(Low / Step) * Step;
-			for (int I = 0; I <= MaxTicks; ++I) AddTick(Start + I * Step);
+			const auto AddSeries = [&](double Every)
+			{
+				if (Axis.Scale == EScale::Time) Every = std::max(1., std::ceil(Every));
+				const double Start = std::ceil(Low / Every - 1e-8) * Every;
+				for (int I = 0; I <= MaxTicks; ++I) AddTick(Start + I * Every);
+			};
+			if (Finer > 0 && (High - Low) / Finer <= MaxTicks) AddSeries(Finer);
+			else AddSeries(Step);
 		}
+		// Converted/rounded unit labels can coincide. Never paint them more than once.
+		Out.erase(std::unique(Out.begin(),Out.end(),[](const auto& A,const auto& B){ return A.Label == B.Label; }),Out.end());
 		return Out;
 	}
 };
@@ -376,7 +401,7 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 	for (int I = 0; I < static_cast<int>(Facets.size()); ++I)
 	{
 		const float X0 = Area.X + (I % Columns) * Width, Y0 = Area.Y + (I / Columns) * Height;
-		FPanel P{{X0+82,Y0+(Faceted ? 22.f : 6.f),Width-108,Height-(Faceted ? 72.f : 56.f)},
+		FPanel P{{X0+AxisGutter,Y0+(Faceted ? 22.f : 6.f),Width-AxisGutter-AxisEndGutter,Height-(Faceted ? 72.f : 56.f)},
 		         X.Ticks(Width < 500 ? 3 : 6, Imperial),Y.Ticks(Height < 195 ? 3 : 5, Imperial),
 		         Faceted ? CellLabel(C,R,FacetField,Facets[I]) : "",V.X.Label,V.Y.Label,V.Polar};
 		if (V.Polar)
@@ -430,7 +455,7 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 				           Item.Rect.Y - std::cos(Item.Angle+Item.Sweep/2)*Item.Radius*.6f} :
 				    FPoint{std::clamp(Item.Rect.X+Item.Rect.W*.5f,P.X,P.X+P.W),
 				           std::clamp(Item.Rect.Y+Item.Rect.H*.5f,P.Y,P.Y+P.H)};
-				Out.Hits.push_back({Si,-1,H});
+				Out.Hits.push_back({Si,-1,H,V.Polar ? static_cast<float>(X.Position(D.X)) : -1.f});
 			}
 			Out.Shapes.push_back(std::move(Item));
 		};
@@ -512,7 +537,10 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 		else
 		{
 			const float Diameter = L.Size < 0 ? 7 : 3 + 7 * std::max(0.f,Fraction(D.Size,Scale[2],Scale[3]));
-			G.Rect = {Xp-Diameter/2,Yp-Diameter/2,Diameter,Diameter};
+			if (L.Mark == EMark::Point && P.Contains({Xp,Yp}))
+				G.Rect = {std::clamp(Xp,P.X+Diameter/2,P.X+P.W-Diameter/2)-Diameter/2,
+				          std::clamp(Yp,P.Y+Diameter/2,P.Y+P.H-Diameter/2)-Diameter/2,Diameter,Diameter};
+			else G.Rect = {Xp-Diameter/2,Yp-Diameter/2,Diameter,Diameter};
 		}
 		Push(std::move(G));
 	}

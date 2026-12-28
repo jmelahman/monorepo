@@ -374,20 +374,21 @@ void ChartPlot(const FPainter& P, const FCard& Card, float X, float Y, const FLi
 		const auto& R = Panel.Plot;
 		const float Left = X + R.X, Top = Y + R.Y;
 		if (!Panel.Name.empty())
-			P.Text(Left, Top - 24, P.Fit(ToText(Panel.Name), Font, R.W), Font, Ink);
+			P.Text(Left, Top - 24, P.Fit(ToText(Panel.Name) + TEXT("  ·  ") + ToText(Panel.YLabel),
+			                            Font, R.W), Font, Ink);
 		if (!Panel.Polar)
 		{
 			for (const auto& T : Panel.Y)
 			{
 				P.Rect(Left, Y + T.At, R.W, 1.f, InkA(.14f));
-				P.Text(Left - 8, Y + T.At + 5, P.Fit(ToText(T.Label), Font, 69), Font, Soft, EAlign::Right);
+				P.Text(Left - 8, Y + T.At + 5, P.Fit(ToText(T.Label), Font, Ch::AxisGutter - 10), Font, Soft, EAlign::Right);
 			}
 			float End = Left - 35;
 			for (const auto& T : Panel.X)
 			{
 				const auto Label = ToText(T.Label);
 				const float W = P.Width(Label, Font);
-				if (X + T.At - W/2 < End || X + T.At + W/2 > Left + R.W + 36) continue;
+				if (X + T.At - W/2 < End || X + T.At + W/2 > Left + R.W + Ch::AxisEndGutter - 8) continue;
 				End = X + T.At + W/2 + 7;
 				P.Text(X + T.At, Top + R.H + 19, Label, Font, Soft, EAlign::Centre);
 			}
@@ -408,6 +409,7 @@ void ChartPlot(const FPainter& P, const FCard& Card, float X, float Y, const FLi
 					Ring.Emplace(Cx + FMath::Cos(A)*Rad*Tick.At, Cy + FMath::Sin(A)*Rad*Tick.At);
 				}
 				P.Lines(MoveTemp(Ring),InkA(.15f),1.f);
+				P.Text(Cx+.707f*Rad*Tick.At+6, Cy-.707f*Rad*Tick.At, ToText(Tick.Label), Font, Soft);
 			}
 			P.Text(Cx, Cy-Rad-7, TEXT("00:00"), Font, Soft, EAlign::Centre);
 			P.Text(Cx+Rad+8, Cy+5, TEXT("06:00"), Font, Soft);
@@ -444,9 +446,8 @@ void ChartPlot(const FPainter& P, const FCard& Card, float X, float Y, const FLi
 						          X+A.Base.X,Y+A.Base.Y, WithAlpha(C,.27f).ToFColor(true));
 					}
 				}
-				Mesh.Flush();
-				if (Line.Num() == 1) P.Round(Line[0].X-3, Line[0].Y-3, 6, 6, 3, C);
-				else P.Lines(MoveTemp(Line), C, 2.f);
+				if (Line.Num() == 1) Mesh.Fan(Line[0].X, Line[0].Y, 3, 0, 2*PI, 8, C.ToFColor(true));
+				else { Mesh.Flush(); P.Lines(MoveTemp(Line), C, 2.f); }
 				break;
 			}
 			case Ch::EMark::Bar: case Ch::EMark::Cell: case Ch::EMark::Rule: case Ch::EMark::Band:
@@ -487,7 +488,7 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float X, float W, float Sta
 		return Start;
 	}
 	constexpr float CardH = 750, Gap = 16, Header = 62;
-	ChartsTop = Start + 52 - Top - 72;
+	ChartsTop = Start + 52 - Top - 100;
 	const float StartY = Start + 52 - Scroll;
 	const float Pitch = CardH + Gap;
 	const int Count = static_cast<int>(std::size(BuiltIns)) + (CustomCharts ? CustomCharts->Shown.Local.size() : 0);

@@ -18,7 +18,10 @@ mkdir -p -- "$out"
 ue_ddc
 ue_library
 demo=$(mktemp -d)
+gus=$UE_DIR/Veloverse/Saved/Config/LinuxEditor/GameUserSettings.ini
+if [ -f "$gus" ]; then cp -p "$gus" "$demo/GameUserSettings.ini"; fi
 cleanup() {
+	if [ -f "$demo/GameUserSettings.ini" ]; then cp -p "$demo/GameUserSettings.ini" "$gus"; fi
 	rm -rf -- "$demo"
 	ue_home_release
 }

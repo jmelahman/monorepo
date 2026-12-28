@@ -1183,7 +1183,13 @@ void ARidePlayerController::ChartTour()
 	}
 	else if (Phase == 1)
 	{
-		if (!Menu->ChartReadyForTour(Id)) return;
+		if (!Menu->ChartReadyForTour(Id))
+		{
+			// Local files are discovered when the first built-in cards become visible.
+			// Its destination may be below the original scroll extent.
+			Menu->PlaceChartForTour(Id);
+			return;
+		}
 		if (Tooltip)
 		{
 			Menu->FocusChartForTour(Id);

@@ -565,6 +565,17 @@ static void LayoutContract()
 	assert(Plot.Navigate(0,1,0,0) != 0);
 	assert(Plot.Hit({-1,-1}) == -1);
 	assert(Layout(Chart,Result,{0,0,500,300},false,[] { return true; }).Shapes.empty());
+
+	const FAxis Date{EScale::Time,"day","Day"};
+	const Detail::FDomain Calendar{Date,Result,EType::Number,0,105,{}};
+	const auto Weeks = Calendar.Ticks(6,false);
+	assert(Weeks.size() >= 3 && Weeks.size() <= 6);
+	assert(Weeks.front().Label == "1970-01-05");
+	for (const auto& Week : Weeks)
+		assert((std::lround(Week.At * 105) - 4) % 7 == 0);
+	const FAxis Duration{EScale::Linear,"s","Duration"};
+	const Detail::FDomain Hours{Duration,Result,EType::Number,0,36000,{}};
+	assert(Hours.Ticks(5,false)[1].Label == "2:00");
 }
 
 int main()

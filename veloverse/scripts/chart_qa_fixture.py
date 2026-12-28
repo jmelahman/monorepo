@@ -78,6 +78,20 @@ def prepare(home, mode):
             ride["summary"]["decoupling_pct"] = 100 * (first - second) / first
         write(path, ride)
 
+    if mode == "demo":
+        # The durability window is only 14 days. Move a long template into it, keeping
+        # the sample stream and summary together so both work bands are exercised.
+        long_path = max(files, key=lambda f: json.loads(f.read_bytes())["summary"]["kj"])
+        long_ride = json.loads(long_path.read_bytes())
+        when = dt.datetime.now().replace(hour=7, minute=0, second=0, microsecond=0) - dt.timedelta(
+            days=9
+        )
+        long_ride["started"] = when.isoformat(timespec="seconds")
+        moved = rides / f"{when:%Y%m%d-%H%M%S}.json"
+        write(moved, long_ride)
+        if moved != long_path:
+            long_path.unlink()
+
     if mode == "thousand":
         templates = [json.loads(path.read_bytes()) for path in files]
         for path in files:
