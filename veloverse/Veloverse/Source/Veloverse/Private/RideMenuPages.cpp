@@ -2706,7 +2706,6 @@ void URideMenu::PaintStats(FPaintContext& C) const
 		       P.Font("Medium", 17.f), Muted, EAlign::Centre);
 	}
 
-	ContentBottomUnscrolled = PaintCustomCharts(C, Margin, TotalW, ContentBottomUnscrolled, ScrollY, ScrollTop, ScrollBottom);
 	StatsScrollMax = FMath::Max(0.f, ContentBottomUnscrolled - ScrollBottom);
 	P.Out.PopClip();
 

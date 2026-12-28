@@ -21,8 +21,7 @@ namespace Ch = Veloverse::Charts;
 using namespace VeloverseMenu;
 struct FBuiltIn { const char* File; const char* Title; };
 constexpr FBuiltIn BuiltIns[] = {
-    {"fitness", "Fitness, fatigue and form"}, {"calendar", "Ride calendar"},
-    {"power-comparison", "Best power across two periods"}, {"cadence", "Power vs cadence"},
+    {"calendar", "Ride calendar"}, {"cadence", "Power vs cadence"},
     {"zones", "Power zones by week"}, {"hour", "When you ride"},
     {"heart-drift", "Heart-rate drift within a ride"}, {"histogram", "Ride average power"},
     {"ramp", "Ride load and weekly fitness ramp"}, {"intervals", "Interval targets and actual power"},
@@ -50,12 +49,17 @@ void AnnounceChart(const FString& Text)
 }
 using FInputs = decltype(Ch::FContext::Inputs);
 
+struct FRideChoice { std::string Id, Name, Date; };
 struct FCard
 {
 	Ch::FChart Chart;
 	Ch::FResult Data;
 	Ch::FLayout Plot;
 	std::string Problem;
+	std::vector<FRideChoice> Choices;
+	std::vector<std::pair<std::string,std::string>> Readouts;
+	float ControlsHeight = 0, LegendHeight = 0;
+	int Pick = 0;
 	bool Skipped = false;
 };
 struct FQuery
@@ -63,6 +67,7 @@ struct FQuery
 	std::vector<int> Visible;
 	std::vector<std::string> Local;
 	std::map<int, FInputs> Inputs;
+	std::map<int,std::string> Selection;
 	std::string Selected, Plan, Enrollment;
 	double Ftp = 175, Weight = 80, MaxBpm = 190;
 	uint64 Done = 0;
@@ -75,12 +80,13 @@ struct FBatch
 {
 	std::map<int, std::shared_ptr<const FCard>> Cards;
 	std::vector<std::string> Local;
-	std::vector<std::string> Rides;
+	bool NoRides = false;
 };
 
 std::size_t ResultBytes(const FCard& Card)
 {
-	std::size_t Bytes = Ch::MaxBytes + Card.Data.Usage.Bytes;
+	std::size_t Bytes = Ch::MaxBytes + Card.Data.Usage.Bytes + Card.Choices.capacity() * sizeof(FRideChoice);
+	for (const auto& R : Card.Choices) Bytes += R.Id.capacity()+R.Name.capacity()+R.Date.capacity();
 	for (const auto& Shape : Card.Plot.Shapes) Bytes += Shape.Path.capacity() * sizeof(Ch::FVertex);
 	return Bytes + Card.Plot.Shapes.capacity() * sizeof(Ch::FGeometry) +
 	       Card.Plot.Hits.capacity() * sizeof(Ch::FHit) + Card.Plot.Panels.capacity() * (sizeof(Ch::FPanel) + 4096);
@@ -124,10 +130,8 @@ struct FWorker
 		const auto Refreshed = Index.Refresh(Stop);
 		if (Stop()) return {};
 		const auto Rides = Index.Summaries();
-		for (auto It = Rides.rbegin(); It != Rides.rend(); ++It) Out.Rides.push_back(It->Id);
-		const auto Selected = std::find(Out.Rides.begin(), Out.Rides.end(), Q.Selected);
-		const std::string Selection = Selected != Out.Rides.end() ? *Selected :
-		                              Out.Rides.empty() ? std::string{} : Out.Rides.front();
+		Out.NoRides = Refreshed == Ch::EError::Ok && Rides.empty() && !Index.Skipped();
+		if (Out.NoRides) return Out;
 		auto Plans = Veloverse::BuiltInPlans();
 		const auto* Plan = Veloverse::FindPlan(Plans, Q.Plan);
 		std::vector<Ch::FIndexedPlanSession> Sessions;
@@ -174,7 +178,9 @@ struct FWorker
 			Key.Visible.clear();
 			Key.Local.clear();
 			Key.Inputs.clear();
-			Key.Selected = Selection;
+			Key.Selection.clear();
+			Key.Selected.clear();
+			if (const auto At = Q.Selection.find(Id); At != Q.Selection.end()) Key.Selected=At->second;
 			if (const auto At = Q.Inputs.find(Id); At != Q.Inputs.end()) Key.Inputs.emplace(Id, At->second);
 			std::shared_ptr<const FCard> ReusableData;
 			if (Problem.empty() && Refreshed == Ch::EError::Ok)
@@ -205,12 +211,29 @@ struct FWorker
 				Card->Chart = ReusableData->Chart;
 				Card->Data = ReusableData->Data;
 				Card->Problem = ReusableData->Problem;
+				Card->Choices = ReusableData->Choices;
+				Card->Pick = ReusableData->Pick;
 			}
 			else if (Card->Problem.empty() && Ch::Parse(Text, Card->Chart, &Card->Problem) == Ch::EError::Ok)
 			{
 				if (Refreshed != Ch::EError::Ok) Card->Problem = Ch::Message(Refreshed);
 				else
 				{
+					std::string Selection;
+					if (Ch::HasSelectedRide(Card->Chart))
+					{
+						const bool IncludeYear=!Rides.empty() &&
+						    Ch::ChartYear(Ch::Detail::DayOf(Rides.front().Start)) != Ch::ChartYear(Ch::Detail::DayOf(Rides.back().Start));
+						for (auto It=Rides.rbegin(); It!=Rides.rend(); ++It)
+						{
+							if (Stop()) return {};
+							if (!Ch::UsableRide(Card->Chart,*It)) continue;
+							if (It->Id==Key.Selected) Card->Pick=static_cast<int>(Card->Choices.size());
+							Card->Choices.push_back({It->Id, It->Route.empty() ? "Ride" : It->Route,
+							    Ch::ChartDate(Ch::Detail::DayOf(It->Start),false,IncludeYear)});
+						}
+						if (!Card->Choices.empty()) Selection=Card->Choices[Card->Pick].Id;
+					}
 					Ch::FContext Context{Q.Ftp, Q.Weight, Q.MaxBpm, Q.Today, Selection, {}};
 					if (!Key.Inputs.empty()) Context.Inputs = Key.Inputs.begin()->second;
 					Ch::FOptions Options;
@@ -220,8 +243,38 @@ struct FWorker
 				}
 			}
 			if (Card->Problem.empty())
-				Card->Plot = Ch::Layout(Card->Chart, Card->Data, {16, 0, static_cast<float>(Q.Width - 32), 558},
-				                       Q.Imperial, Stop);
+			{
+				for (const auto& Readout : Card->Chart.Readouts)
+					for (int Row=0; Row<Card->Data.Rows(Readout.Stream); ++Row)
+					{
+						if ((Row&255)==0 && Stop()) return {};
+						const auto& V=Readout.Value;
+						const auto N=Card->Data.Get(Readout.Stream,V.Field,Row);
+						if (Ch::Missing(N)) continue;
+						const double Display=Card->Chart.Types[V.Field]!=Ch::EType::Number ? N :
+						    V.Unit=="W" ? std::round(N) :
+						    V.Unit=="kJ" ? std::round(N*10.)/10. : V.Unit=="%" ? std::round(N*100.)/100. : N;
+						Card->Readouts.emplace_back(V.Label,Ch::Detail::CellLabel(Card->Chart,Card->Data,V.Field,
+						    Display,V.Unit,Ch::EScale::Linear,Q.Imperial));
+						break;
+					}
+				Card->ControlsHeight = (!Card->Chart.Inputs.empty() ? 30.f : 0.f) +
+				    (!Card->Choices.empty() ? 33.f : 0.f) + (!Card->Readouts.empty() ? 25.f : 0.f);
+				const auto MakeLayout=[&] {
+					Card->Plot = Ch::Layout(Card->Chart,Card->Data,{12,0,static_cast<float>(Q.Width-24),
+					    Ch::ChartCardHeight-57-Card->ControlsHeight-Card->LegendHeight-(Card->Skipped ? 22.f : 0.f)},Q.Imperial,Stop);
+				};
+				MakeLayout();
+				float LegendWidth=0;
+				for (const auto& Legend : Card->Plot.Legend)
+					if (!Legend.Text.empty() && !Legend.Guide)
+						LegendWidth += std::min(155.f,25.f+static_cast<float>(Legend.Text.size())*8.f);
+				if (LegendWidth+75.f+static_cast<float>(Card->Chart.Title.size())*12.f>Q.Width)
+				{
+					Card->LegendHeight = LegendWidth > Q.Width-35 ? 36.f : 20.f;
+					MakeLayout();
+				}
+			}
 			if (Stop()) return {};
 			Out.Cards.emplace(Id, Card);
 			const auto Bytes = ResultBytes(*Card) + Text.capacity();
@@ -244,6 +297,7 @@ FLinearColor ChartColour(const Ch::FLegend& L, const FLinearColor& Accent)
 {
 	const FLinearColor Roles[] = {Accent, Ink, Muted, Sky, Heart, Fatigue, Ok};
 	const std::string_view Names[] = {"accent", "ink", "muted", "sky", "heart", "fatigue", "ok"};
+	if (L.Role.size()==5 && L.Role.starts_with("zone")) return Hex(ZoneHex[L.Role.back()-'1']);
 	if (L.Role == "zones") return Hex(ZoneHex[FMath::Clamp(L.Variant, 1, 7) - 1]);
 	const auto At = std::find(std::begin(Names), std::end(Names), L.Role) - std::begin(Names);
 	return Roles[(At + FMath::Max(0, L.Variant)) % std::size(Roles)];
@@ -258,7 +312,7 @@ struct FCustomChartMenu
 	FQuery Pending, Current;
 	FBatch Shown;
 	std::map<int, FInputs> Inputs;
-	std::string Ride;
+	std::map<int,std::string> Selection;
 	int Inspect = -1, FocusedMark = -1;
 	FVector2f LastMouse{-1, -1};
 	float LastScroll = -1;
@@ -364,37 +418,40 @@ struct FChartMesh
 	}
 };
 
-void ChartPlot(const FPainter& P, const FCard& Card, float X, float Y, const FLinearColor& Accent)
+void ChartPlot(const FPainter& P, const FCard& Card, float X, float Y, const FLinearColor& Accent, float Pixel)
 {
 	const auto& L = Card.Plot;
-	const auto Font = P.Font("Medium", 16.f);
+	const auto Font = P.Font("Medium", 15.f);
+	const auto Snap=[&](float At){return Ch::SnapPixel(At,Pixel);};
 	for (int I = 0; I < static_cast<int>(L.Panels.size()); ++I)
 	{
 		const auto& Panel = L.Panels[I];
 		const auto& R = Panel.Plot;
 		const float Left = X + R.X, Top = Y + R.Y;
-		if (!Panel.Name.empty())
-			P.Text(Left, Top - 24, P.Fit(ToText(Panel.Name) + TEXT("  ·  ") + ToText(Panel.YLabel),
-			                            Font, R.W), Font, Ink);
+		if (!Panel.Name.empty() && !Panel.Polar)
+			P.Text(Left, Top - 9, P.Fit(ToText(Panel.Name),Font,R.W),Font,Ink);
 		if (!Panel.Polar)
 		{
+			const bool Calendar = std::any_of(Card.Chart.Views.begin(),Card.Chart.Views.end(),[](const auto& V) {
+				return V.Y.Unit=="weekday" && std::any_of(V.Layers.begin(),V.Layers.end(),[](const auto& L){return L.Mark==Ch::EMark::Cell;});
+			});
 			for (const auto& T : Panel.Y)
 			{
-				P.Rect(Left, Y + T.At, R.W, 1.f, InkA(.14f));
-				P.Text(Left - 8, Y + T.At + 5, P.Fit(ToText(T.Label), Font, Ch::AxisGutter - 10), Font, Soft, EAlign::Right);
+				if (!Calendar) P.Rect(Snap(Left),Snap(Y+T.At),Snap(Left+R.W)-Snap(Left),1.f/Pixel,InkA(.15f));
+				P.Text(Left - 8, Y + T.At + 5, P.Fit(ToText(T.Label), Font, (R.W<320 ? 72.f : Ch::AxisGutter)-11), Font, Soft, EAlign::Right);
 			}
-			float End = Left - 35;
+			float End = Left - Ch::AxisEndGutter;
 			for (const auto& T : Panel.X)
 			{
 				const auto Label = ToText(T.Label);
 				const float W = P.Width(Label, Font);
 				if (X + T.At - W/2 < End || X + T.At + W/2 > Left + R.W + Ch::AxisEndGutter - 8) continue;
 				End = X + T.At + W/2 + 7;
-				P.Text(X + T.At, Top + R.H + 19, Label, Font, Soft, EAlign::Centre);
+				P.Text(X + T.At, Top + R.H + 16, Label, Font, Soft, EAlign::Centre);
 			}
-			P.Text(Left + R.W/2, Top + R.H + 40, P.Fit(ToText(Panel.XLabel), Font, R.W), Font, Muted, EAlign::Centre);
+			P.Text(Left + R.W/2, Top + R.H + 33, P.Fit(ToText(Panel.XLabel), Font, R.W), Font, Muted, EAlign::Centre);
 			if (Panel.Name.empty())
-				P.Text(Left, Top - 22, P.Fit(ToText(Panel.YLabel), Font, R.W), Font, Muted);
+				P.Text(Left, Top - 9, P.Fit(ToText(Panel.YLabel), Font, R.W), Font, Muted);
 		}
 		else
 		{
@@ -403,13 +460,13 @@ void ChartPlot(const FPainter& P, const FCard& Card, float X, float Y, const FLi
 			{
 				if (Tick.At <= .05f) continue;
 				TArray<FVector2f> Ring;
-				for (int J = 0; J <= 36; ++J)
+				for (int J = 0; J <= 96; ++J)
 				{
-					const float A = J * 2 * PI / 36;
+					const float A = J * 2 * PI / 96;
 					Ring.Emplace(Cx + FMath::Cos(A)*Rad*Tick.At, Cy + FMath::Sin(A)*Rad*Tick.At);
 				}
 				P.Lines(MoveTemp(Ring),InkA(.15f),1.f);
-				P.Text(Cx+.707f*Rad*Tick.At+6, Cy-.707f*Rad*Tick.At, ToText(Tick.Label), Font, Soft);
+				P.Text(Cx+.707f*Rad*Tick.At+6, Cy-.707f*Rad*Tick.At, ToText(Tick.Label) + (Tick.At>.99f ? TEXT(" rides") : TEXT("")), Font, Soft);
 			}
 			P.Text(Cx, Cy-Rad-7, TEXT("00:00"), Font, Soft, EAlign::Centre);
 			P.Text(Cx+Rad+8, Cy+5, TEXT("06:00"), Font, Soft);
@@ -450,12 +507,30 @@ void ChartPlot(const FPainter& P, const FCard& Card, float X, float Y, const FLi
 				else { Mesh.Flush(); P.Lines(MoveTemp(Line), C, 2.f); }
 				break;
 			}
-			case Ch::EMark::Bar: case Ch::EMark::Cell: case Ch::EMark::Rule: case Ch::EMark::Band:
-				Mesh.Quad(Lx,Ly,Lx+W,Ly,Lx+W,Ly+H,Lx,Ly+H,
-				          (G.Mark == Ch::EMark::Band ? WithAlpha(C,.12f) : C).ToFColor(true));
+			case Ch::EMark::Bar: case Ch::EMark::Cell: case Ch::EMark::Band:
+			{
+				if (H <= 0) break;
+				const float Ax=Snap(Lx), Ay=Snap(Ly), Bx=FMath::Max(Ax+1.f/Pixel,Snap(Lx+W)),
+				            By=FMath::Max(Ay+1.f/Pixel,Snap(Ly+H));
+				const auto Fill=G.Mark == Ch::EMark::Band ? WithAlpha(C,.12f) : Legend.Role=="muted" ? WithAlpha(C,.53f) : C;
+				Mesh.Quad(Ax,Ay,Bx,Ay,Bx,By,Ax,By,Fill.ToFColor(true));
 				break;
+			}
+			case Ch::EMark::Rule:
+			{
+				Mesh.Flush();
+				const float Ax=Snap(Lx), Ay=Snap(Ly);
+				P.Rect(Ax,Ay,Layer.X>=0 ? 1.f/Pixel : W,Layer.Y>=0 ? 1.f/Pixel : H,C);
+				if (!Legend.Text.empty())
+				{
+					if (Layer.X>=0)
+						P.Text(FMath::Min(Ax+5,Left+R.W-92),Top+16,P.Fit(ToText(Legend.Text),Font,89),Font,Soft);
+					else P.Text(Left+R.W-7,FMath::Max(Top+16,Ay-5),P.Fit(ToText(Legend.Text),Font,R.W-12),Font,Soft,EAlign::Right);
+				}
+				break;
+			}
 			case Ch::EMark::Point:
-				Mesh.Fan(Lx+W/2,Ly+H/2,W/2,0,2*PI,8,WithAlpha(C,.80f).ToFColor(true));
+				Mesh.Fan(Lx+W/2,Ly+H/2,W/2,0,2*PI,24,C.ToFColor(true));
 				break;
 			case Ch::EMark::Text:
 			{
@@ -479,7 +554,7 @@ void ChartPlot(const FPainter& P, const FCard& Card, float X, float Y, const FLi
 }
 } // namespace
 
-float URideMenu::PaintCustomCharts(FPaintContext& C, float X, float W, float Start, float Scroll,
+float URideMenu::PaintCustomCharts(FPaintContext& C, float Origin, float SectionW, float Start, float Scroll,
                                   float Top, float Bottom) const
 {
 	if (!ChartsEnabled.GetValueOnGameThread())
@@ -487,22 +562,27 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float X, float W, float Sta
 		if (CustomCharts && CustomCharts->Visible) CustomCharts->Pause();
 		return Start;
 	}
-	constexpr float CardH = 750, Gap = 16, Header = 62;
-	ChartsTop = Start + 52 - Top - 100;
-	const float StartY = Start + 52 - Scroll;
-	const float Pitch = CardH + Gap;
-	const int Count = static_cast<int>(std::size(BuiltIns)) + (CustomCharts ? CustomCharts->Shown.Local.size() : 0);
+	constexpr float CardH=Ch::ChartCardHeight, Pitch=Ch::ChartCardPitch;
+	ChartsTop = Start + 50 - Top - 80;
+	const float StartY = Start + 50 - Scroll;
+	const bool NoRides=CustomCharts && CustomCharts->Shown.NoRides;
+	const int Count=static_cast<int>(std::size(BuiltIns))+(CustomCharts ? static_cast<int>(CustomCharts->Shown.Local.size()) : 0);
+	const float End=Start+50+((Count+1)/2)*Pitch;
+	const auto& P=C.P;
+	if (StartY - 44 < Bottom && StartY - 20 >= Top)
+		P.Text(Origin,StartY-20,TEXT("More ways to see your rides"),P.Font("Bold",23.f),Ink);
 	std::vector<int> Visible;
-	const int First = FMath::Max(0, FMath::FloorToInt((Top - StartY) / Pitch));
-	for (int I = First; I < Count && StartY + I*Pitch < Bottom; ++I)
-		if (StartY + I*Pitch + CardH > Top) Visible.push_back(I);
-	const auto& P = C.P;
-	if (StartY - 62 >= Top && StartY - 37 < Bottom)
-		P.Text(X, StartY - 37, TEXT("More ways to see your rides"), P.Font("Bold", 24.f), Ink);
+	const int First=2*FMath::Max(0,FMath::FloorToInt((Top-StartY)/Pitch));
+	for (int Id=First; Id<Count; ++Id)
+	{
+		const float Y=StartY+(Id/2)*Pitch;
+		if (Y>=Bottom) break;
+		if (Y+CardH>Top) Visible.push_back(Id);
+	}
 	if (Visible.empty())
 	{
 		if (CustomCharts && CustomCharts->Visible) CustomCharts->Pause();
-		return Start + 52 + Count*Pitch;
+		return NoRides ? Start+92 : End;
 	}
 	if (!CustomCharts)
 	{
@@ -518,8 +598,8 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float X, float W, float Sta
 	Query.Visible = Visible;
 	Query.Inputs = State.Inputs;
 	Query.Local = State.Shown.Local;
-	Query.Selected = State.Ride;
-	Query.Width = FMath::FloorToInt(W);
+	Query.Selection = State.Selection;
+	Query.Width = FMath::FloorToInt(Ch::ChartCardRect(0,0,0,SectionW).W);
 	const auto Now = FDateTime::Now();
 	Query.Today = static_cast<int>((Now.GetDate() - FDateTime(1970, 1, 1)).GetDays());
 	if (const auto* Pawn = C.Pawn)
@@ -534,6 +614,12 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float X, float W, float Sta
 		Query.Done = Pr.ActivePlanMask;
 	}
 	State.Request(Query, C.Time);
+	if (State.Shown.NoRides)
+	{
+		P.Text(Origin,StartY+15,TEXT("No rides yet. Finish one to start the charts."),P.Font("Medium",17.f),Muted);
+		return Start+92;
+	}
+	if (std::find(Visible.begin(),Visible.end(),State.Inspect)==Visible.end()) State.Inspect=-1;
 	const bool Moved = Mouse != State.LastMouse || State.LastScroll != Scroll;
 	State.LastMouse = Mouse;
 	State.LastScroll = Scroll;
@@ -541,7 +627,8 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float X, float W, float Sta
 	const int HitBegin = Hits.Num();
 	for (int Id : Visible)
 	{
-		const float Y = StartY + Id*Pitch;
+		const auto Rect=Ch::ChartCardRect(Id,Origin,StartY,SectionW);
+		const float X=Rect.X,Y=Rect.Y,W=Rect.W;
 		const FString Key = FString::Printf(TEXT("chart_%d"), Id);
 		const auto At = State.Shown.Cards.find(Id);
 		const FCard* Card = At == State.Shown.Cards.end() ? nullptr : At->second.get();
@@ -550,8 +637,17 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float X, float W, float Sta
 		    Id - BuiltInCount < static_cast<int>(Query.Local.size()) ? ToText(Query.Local[Id-BuiltInCount]) : TEXT("Custom chart");
 		if (Card && !Card->Chart.Title.empty()) Title = ToText(Card->Chart.Title);
 		C.Panel(X, Y, W, CardH);
-		C.Button(Key, X + 20, Y + 12, W - 40, 38,
-		         P.Fit(Title, P.Font("Bold",22), W-62), EButton::Quiet, [Menu = &C.Menu, Id, Key, Title] {
+		if (bKeys && (Focus==Key || Focus.StartsWith(Key+TEXT("_"))))
+			P.Border(X+2,Y+2,W-4,CardH-4,13,Ink,2.f);
+		const auto TitleFont=P.Font("Bold",22.f);
+		float LegendWidth=0.f;
+		if (Card)
+			for (const auto& L : Card->Plot.Legend)
+				if (!L.Text.empty() && !L.Guide)
+					LegendWidth += P.Width(P.Fit(ToText(L.Text),Font,125),Font)+30;
+		const bool Inline = Card && Card->LegendHeight==0 && LegendWidth>0;
+		P.Text(X+18,Y+34,P.Fit(Title,TitleFont,W-38-(Inline ? LegendWidth+12 : 0)),TitleFont,Ink);
+		C.Hit(Key,X+2,Y+2,W-4,40).OnClick = [Menu = &C.Menu, Id, Key, Title] {
 			if (!Menu->CustomCharts) return;
 			Menu->Focus = Key;
 			auto& S = *Menu->CustomCharts;
@@ -563,24 +659,39 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float X, float W, float Sta
 			{
 				const auto& A = *Entry->second;
 				if (!A.Problem.empty()) Spoken += TEXT(". ") + ToText(A.Problem);
-				else if (!A.Data.HasData) Spoken += TEXT(". No data for this chart.");
+				else if (!A.Data.HasData) Spoken += TEXT(". ") + (A.Chart.Empty.empty() ? FString(TEXT("No data for this chart.")) : ToText(A.Chart.Empty));
 				else for (const auto& Line : Ch::Tooltip(A.Chart,A.Data,A.Plot,0,S.Current.Imperial))
 					Spoken += TEXT(". ") + ToText(Line);
 			}
 			AnnounceChart(Spoken);
-		}, nullptr, 22.f);
+		};
 		if (!Card || !Card->Problem.empty() || !Card->Data.HasData || Card->Plot.Small || Card->Plot.Shapes.empty())
 		{
 			const FString Message = !Card ? TEXT("Loading chart…") : !Card->Problem.empty() ? ToText(Card->Problem) :
-			                        Card->Plot.Small ? TEXT("Expand chart") : TEXT("No data for this chart.");
+			                        Card->Plot.Small ? TEXT("Chart needs more room.") :
+			                        Card->Chart.Empty.empty() ? TEXT("No data for this chart.") : ToText(Card->Chart.Empty);
 			P.Text(X + W/2, Y + CardH/2, P.Fit(Message, Font, W-48), Font, Muted, EAlign::Centre);
 		}
 		if (!Card) continue;
-		bool Selected = false;
-		for (const auto& Stream : Card->Chart.Streams) if (Stream.Days == -1) Selected = true;
-		const float Controls = FMath::Min(300.f, (W-40) /
-		    FMath::Max(1.f, Card->Chart.Inputs.size() + (Selected ? 1.f : 0.f)));
-		float Cx = X + 20;
+		float Lx=Inline ? X+W-16-LegendWidth : X+18;
+		float Ly=Inline ? Y+33 : Y+53;
+		for (const auto& Legend : Card->Plot.Legend)
+		{
+			if (Legend.Text.empty() || Legend.Guide) continue;
+			const auto Label=P.Fit(ToText(Legend.Text),Font,125);
+			const float Width=P.Width(Label,Font)+30;
+			if (!Inline && Lx+Width>X+W-14) {Lx=X+18; Ly+=16;}
+			if (!Inline && Ly>Y+53+Card->LegendHeight-5) break;
+			const auto Col=ChartColour(Legend,C.Accent);
+			if (Legend.Ramp)
+				for (int J=0; J<6; ++J) P.Rect(Lx+J*2,Ly-10,2,7,FMath::Lerp(Hex(0x283230),Col,J/5.f));
+			else P.Rect(Lx,Ly-10,12,7,Col);
+			P.Text(Lx+18,Ly,Label,Font,Soft);
+			Lx+=Width;
+		}
+		float ControlY=Y+43+Card->LegendHeight;
+		const float Controls=FMath::Min(245.f,(W-40)/FMath::Max(1.f,Card->Chart.Inputs.size()));
+		float Cx=X+18;
 		for (const auto& Input : Card->Chart.Inputs)
 		{
 			auto& Values = State.Inputs[Id];
@@ -597,48 +708,48 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float X, float W, float Sta
 			};
 			const FString Label = P.Fit(ToText(Input.Label) + FString::Printf(TEXT("  %.4g"), N), Font, Controls-86);
 			const FString Base = Key + TEXT("_") + ToText(Input.Id);
-			C.Button(Base + TEXT("-"), Cx, Y+Header, 33, 32, TEXT("−"), EButton::Outline, [Change]{ Change(-1); });
+			C.Button(Base + TEXT("-"), Cx, ControlY, 33, 32, TEXT("−"), EButton::Outline, [Change]{ Change(-1); });
 			Hits.Last().OnLeft = [Change]{ Change(-1); };
 			Hits.Last().OnRight = [Change]{ Change(1); };
-			P.Text(Cx+40, Y+Header+22, Label, Font, Ink);
-			C.Button(Base + TEXT("+"), Cx+Controls-39, Y+Header, 33, 32, TEXT("+"), EButton::Outline,
+			P.Text(Cx+40, ControlY+19, Label, Font, Ink);
+			C.Button(Base + TEXT("+"), Cx+Controls-39, ControlY, 33, 32, TEXT("+"), EButton::Outline,
 			         [Change]{ Change(1); });
 			Hits.Last().OnLeft = [Change]{ Change(-1); };
 			Hits.Last().OnRight = [Change]{ Change(1); };
 			Cx += Controls;
 		}
-		if (Selected && !State.Shown.Rides.empty())
+		if (!Card->Chart.Inputs.empty()) ControlY+=30;
+		if (!Card->Choices.empty())
 		{
-			const auto RideAt = std::find(State.Shown.Rides.begin(), State.Shown.Rides.end(), State.Ride);
-			const int Pos = RideAt == State.Shown.Rides.end() ? 0 : static_cast<int>(RideAt-State.Shown.Rides.begin());
-			const auto Change = [Menu = &C.Menu, Pos](int Dir) {
-				auto& S = *Menu->CustomCharts;
-				if (!S.Shown.Rides.empty())
-					S.Ride = S.Shown.Rides[std::clamp(Pos+Dir,0,static_cast<int>(S.Shown.Rides.size())-1)];
+			const auto& Ride=Card->Choices[Card->Pick];
+			const auto Change=[Menu=&C.Menu,Id](int Dir) {
+				auto& S=*Menu->CustomCharts;
+				const auto At=S.Shown.Cards.find(Id);
+				if (At==S.Shown.Cards.end() || At->second->Choices.empty()) return;
+				const auto& A=*At->second;
+				S.Selection[Id]=A.Choices[std::clamp(A.Pick+Dir,0,static_cast<int>(A.Choices.size())-1)].Id;
 			};
-			C.Button(Key+TEXT("_ride"), Cx, Y+Header, FMath::Min(275.f,Controls), 32,
-			         FString::Printf(TEXT("Ride %d / %d  ›"), Pos+1, static_cast<int>(State.Shown.Rides.size())),
-			         EButton::Outline, [Change]{ Change(1); }, nullptr, 16);
-			Hits.Last().OnLeft = [Change]{ Change(-1); };
-			Hits.Last().OnRight = [Change]{ Change(1); };
+			const float Rx=X+18, Rw=FMath::Min(W-36,430.f);
+			C.Button(Key+TEXT("_prev"),Rx,ControlY,29,26,TEXT("‹"),EButton::Outline,[Change]{Change(1);});
+			C.Button(Key+TEXT("_next"),Rx+Rw-29,ControlY,29,26,TEXT("›"),EButton::Outline,[Change]{Change(-1);});
+			P.Text(Rx+39,ControlY+18,P.Fit(ToText(Ride.Date+" · "+Ride.Name),Font,Rw-79),Font,Ink);
+			ControlY+=33;
 		}
-		const float PlotY = Y + 167;
-		float Lx = X + 24, Ly = Y + 112;
-		for (const auto& Legend : Card->Plot.Legend)
+		if (!Card->Readouts.empty())
 		{
-			if (Legend.Text.empty()) continue;
-			const auto Label = P.Fit(ToText(Legend.Text), Font, W/3-20);
-			const float Width = P.Width(Label, Font) + 46;
-			if (Lx + Width > X + W - 20) { Lx = X+24; Ly += 19; }
-			if (Ly > Y + 131) break;
-			const auto Col = ChartColour(Legend,C.Accent);
-			if (Legend.Ramp)
-				for (int J = 0; J < 6; ++J) P.Rect(Lx+J*3, Ly-10, 3, 9, FMath::Lerp(Hex(0x283230),Col,J/5.f));
-			else P.Rect(Lx, Ly-10, 18, 8, Col);
-			P.Text(Lx+24, Ly, Label, Font, Soft);
-			Lx += Width;
+			float Rx=X+18;
+			for (const auto& [Label, Value] : Card->Readouts)
+			{
+				auto Text=P.Fit(ToText(Label+": "+Value),P.Font("Bold",16),
+				                (W-38)/static_cast<float>(Card->Readouts.size())-12);
+				P.Text(Rx,ControlY+18,Text,P.Font("Bold",16),Ink);
+				Rx+=P.Width(Text,P.Font("Bold",16))+20;
+			}
+			ControlY+=25;
 		}
-		ChartPlot(P,*Card,X,PlotY,C.Accent);
+		const float PlotY=ControlY;
+		const float Pixel=FMath::Max(.1f,P.S*PixelScale);
+		ChartPlot(P,*Card,X,PlotY,C.Accent,Pixel);
 		if (State.First && !Card->Plot.Shapes.empty())
 		{
 			State.First = false;
@@ -672,12 +783,12 @@ float URideMenu::PaintCustomCharts(FPaintContext& C, float X, float W, float Sta
 		Hits[I].ClipTop = Top;
 		Hits[I].ClipBottom = Bottom;
 	}
-	return Start + 52 + Count*Pitch;
+	return End;
 }
 
 void URideMenu::TickCustomCharts(float DeltaTime)
 {
-	if (Current != ERideMenuPage::Stats)
+	if (Current != ERideMenuPage::Stats || !bStatsAdvanced)
 	{
 		if (CustomCharts && CustomCharts->Visible) CustomCharts->Pause();
 		ChartsOpened = 0;
@@ -703,7 +814,7 @@ void URideMenu::TickCustomCharts(float DeltaTime)
 		const double Age = FPlatformTime::Seconds() - ChartsOpened;
 		if (Age > 14. && Age < 28.)
 		{
-			const float End = ChartsEnabled.GetValueOnGameThread() ? ChartsTop + 4*766.f : StatsScrollMax;
+			const float End = ChartsEnabled.GetValueOnGameThread() ? ChartsTop + 2*Ch::ChartCardPitch : StatsScrollMax;
 			const float Progress = FMath::Fmod((static_cast<float>(Age)-14.f)*.20f,2.f);
 			ScrollStatsForTour(FMath::Max(0.f,End) * (Progress <= 1.f ? Progress : 2.f-Progress));
 		}
@@ -771,7 +882,7 @@ bool URideMenu::CustomChartKey(const FKey& Key)
 bool URideMenu::PlaceChartForTour(int32 Id)
 {
 	if (ChartsTop < 0 || StatsScrollMax <= 0.f) return false;
-	ScrollStatsForTour(ChartsTop + Id * 766.f);
+	ScrollStatsForTour(ChartsTop + (Id/2)*Ch::ChartCardPitch);
 	return true;
 }
 
@@ -783,7 +894,7 @@ void URideMenu::ScrollStatsForTour(float Offset)
 
 bool URideMenu::ChartReadyForTour(int32 Id) const
 {
-	return CustomCharts && CustomCharts->Shown.Cards.contains(Id);
+	return CustomCharts && (CustomCharts->Shown.NoRides || CustomCharts->Shown.Cards.contains(Id));
 }
 
 void URideMenu::FocusChartForTour(int32 Id)

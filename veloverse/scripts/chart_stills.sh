@@ -7,6 +7,17 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 ue_require_vv "$0" "$@"
 batch=${1:-full}
 case $batch in
+review | perf)
+	if [ "$batch" = review ]; then
+		set -- full small empty single broken
+	else
+		set -- bench_off bench_on
+	fi
+	for part in "$@"; do
+		bash "$here/chart_stills.sh" "$part"
+	done
+	exit
+	;;
 full | small | single | empty | broken | bench_on | bench_off) ;;
 *)
 	echo "unknown Stats capture batch: $batch" >&2
@@ -42,7 +53,7 @@ if [ "$batch" = broken ]; then
 fi
 x=1920 y=1080
 if [ "$batch" = small ]; then x=1280 y=720; fi
-rm -f -- "$out"/*.png
+find "$out" -maxdepth 1 -type f \( -name 'row-*.png' -o -name 'chart-*.png' -o -name 'keyboard-tooltip.png' -o -name "$batch.png" \) -delete
 map=$(oc_map_level "${OC_MAP:-}")
 timeout "${OC_TIMEOUT:-360}" env HOME="$ue_home" XDG_CONFIG_HOME="$ue_home/.config" \
 	SDL_AUDIODRIVER=dummy SDL_AUDIO_DRIVER=dummy \
@@ -52,8 +63,8 @@ timeout "${OC_TIMEOUT:-360}" env HOME="$ue_home" XDG_CONFIG_HOME="$ue_home/.conf
 	"-RideTour=$out" "-RideTourCharts=$batch" -RideTourSettle=25 >"$out/editor.log" 2>&1 </dev/null
 grep -aE 'RIDE shot|RIDE Stats bench|Stats chart:' "$out/editor.log"
 case $batch in
-full) need=20 ;;
-small) need=8 ;;
+full) need=10 ;;
+small) need=9 ;;
 bench_*) need=0 ;;
 *) need=1 ;;
 esac
