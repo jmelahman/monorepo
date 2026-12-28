@@ -3969,6 +3969,7 @@ void ARidePawn::Place()
 				const float Town = AState.bHarbour ? (DayPart == 1 ? 0.35f : 0.f) : 1.f;
 				const float Place = HereFlags.BirdLevel;
 				AState.BirdLevel = Up * ByTime * Town * Place;
+				AState.WoodsBirdLevel = Up * ByTime * Place;
 			}
 			Audio->Update(Dt, AState);
 

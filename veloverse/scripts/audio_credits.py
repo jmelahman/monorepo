@@ -69,7 +69,7 @@ FREESOUND = (
         "Rain on leaves in Admiralty Park - em273 omni with bike helmet baffle",
         "madamdata",
         "CC0 1.0",
-        (("bed_rain.wav", BED),),
+        (("bed_rain.wav", "excerpt, filtered, made into a loop, drip knocks removed, level set"),),
     ),
     Source(
         191427, "bicycle ride clean.wav", "klankbeeld", "CC BY 4.0", (("tire_asphalt.wav", BED),)
@@ -86,7 +86,7 @@ FREESOUND = (
         "edge forest 726AM 210221_0257",
         "klankbeeld",
         "CC BY 4.0",
-        (("bird_wood_1.wav", BIRD), ("bird_wood_2.wav", BIRD), ("bird_wood_3.wav", BIRD)),
+        tuple((f"bird_wood_{n}.wav", BIRD) for n in range(1, 7)),
     ),
     Source(510917, "Seagulls_short.wav", "Lydmakeren", "CC0 1.0", (("bird_gull_1.wav", BIRD),)),
     Source(

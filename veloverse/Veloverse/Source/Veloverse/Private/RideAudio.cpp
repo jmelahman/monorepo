@@ -1,4 +1,5 @@
 #include "RideAudio.h"
+#include "RideBirds.h"
 #include "RideSurf.h"
 
 #include "Components/AudioComponent.h"
@@ -282,6 +283,9 @@ void URideAudio::LoadLoops()
 	TryOneShot(TEXT("bird_wood_1.wav"), BirdWood[0]);
 	TryOneShot(TEXT("bird_wood_2.wav"), BirdWood[1]);
 	TryOneShot(TEXT("bird_wood_3.wav"), BirdWood[2]);
+	TryOneShot(TEXT("bird_wood_4.wav"), BirdWood[3]);
+	TryOneShot(TEXT("bird_wood_5.wav"), BirdWood[4]);
+	TryOneShot(TEXT("bird_wood_6.wav"), BirdWood[5]);
 	TryOneShot(TEXT("bird_gull_1.wav"), BirdGull[0]);
 	TryOneShot(TEXT("bird_gull_2.wav"), BirdGull[1]);
 
@@ -321,7 +325,7 @@ void URideAudio::LoadLoops()
 
 	const bool bHasField = LoadSoundField(Dir / TEXT("sound_field.bin"), SoundField);
 	UE_LOG(LogTemp, Display,
-	       TEXT("RIDE audio: loaded %d/8 beds, %d/5 spatial bird one-shots, menu_music=%s, cues=%d/3, "
+	       TEXT("RIDE audio: loaded %d/8 beds, %d/8 spatial bird one-shots, menu_music=%s, cues=%d/3, "
 	            "sound_field=%s (%dx%d) from %s"),
 	       LoadedCount, OneShotCount, bMenuMusic ? TEXT("yes") : TEXT("no"), CueCount,
 	       bHasField ? TEXT("yes") : TEXT("no"), SoundField.Width, SoundField.Height, *Dir);
@@ -420,27 +424,39 @@ void URideAudio::TrySpawnSpatialBirds(float ChunkSec, float ForestProx, const FV
 	};
 
 	// 1. Woodland birds: only when actually near trees, below alpine treeline, and not raining.
-	if (BirdWood[0].Loaded() && ForestProx > 0.25f && SmoothRain < 0.25f && Cur.AltitudeM < 240.f &&
-	    Cur.BirdLevel > 0.05f)
+	namespace Birds = Veloverse::Birds;
+	float OceanM = MaxOceanDistM;
+	if (SoundField.Loaded())
 	{
-		NextWoodBirdSec -= ChunkSec;
+		FVector2D Unused, Unused2;
+		float UnusedForest = 0.f;
+		SoundField.Sample(Cur.ListenerPos, OceanM, Unused, UnusedForest, Unused2);
+	}
+	const float WoodsHere = Cur.bHarbour ? Birds::Woods(ForestProx, OceanM) : 0.f;
+	const float BirdLevel = Birds::Level(Cur.bHarbour, Cur.BirdLevel, Cur.WoodsBirdLevel, WoodsHere);
+	if (BirdWood[0].Loaded() && ForestProx > 0.25f && Cur.Rain < 0.01f && SmoothRain < 0.05f &&
+	    Cur.AltitudeM < 240.f && BirdLevel > 0.05f)
+	{
+		const bool bInWoods = Cur.bForest || WoodsHere > 0.5f;
+		const Birds::FCalls& Calls = bInWoods ? Birds::Forest : Birds::Sparse;
+		auto Rand01 = [this] { return 0.5f + 0.5f * NextRand(); };
+		// A long wait drawn out in the open doesn't follow the rider into the woods.
+		NextWoodBirdSec = FMath::Min(NextWoodBirdSec, Birds::Gap(Calls, BirdLevel, 1.f)) - ChunkSec;
 		if (NextWoodBirdSec <= 0.f)
 		{
-			// Subtle, unhurried spacing (20..44 s), sparser at speed so birds feel atmospheric.
-			const float SpeedSlow = FMath::Lerp(1.0f, 1.55f, FMath::Clamp((SmoothSpeed - 5.f) / 10.f, 0.f, 1.f));
-			const float DensityScale = FMath::Lerp(1.35f, 0.85f, FMath::Clamp((ForestProx - 0.25f) / 0.75f, 0.f, 1.f));
-			NextWoodBirdSec = (20.0f + 24.0f * (0.5f + 0.5f * NextRand())) * SpeedSlow * DensityScale /
-			                  FMath::Max(Cur.BirdLevel, 0.05f);
+			NextWoodBirdSec = Birds::Gap(Calls, BirdLevel, Rand01());
 
 			if (FActiveVoice* Voice = FindFreeVoice())
 			{
-				// Pick one of the 3 clean woodland bird recordings.
-				int32 Pick = static_cast<int32>(Rng % 3u);
-				if (!BirdWood[Pick].Loaded())
+				int32 Count = 0;
+				while (Count < WoodCalls && BirdWood[Count].Loaded())
 				{
-					Pick = 0;
+					++Count;
 				}
-				// Spawn 34..78 m away biased toward the actual tree direction so calls sit naturally in the background.
+				NextRand();
+				const int32 Pick = Birds::Pick(Count, LastWoodPick, Rng >> 8);
+				LastWoodPick = Pick;
+				// Spawn biased toward the actual tree direction.
 				FVector2D Dir2D;
 				if (ForestDir.SizeSquared() > 0.04f)
 				{
@@ -455,14 +471,23 @@ void URideAudio::TrySpawnSpatialBirds(float ChunkSec, float ForestProx, const FV
 					const float Ang = FwdAng + NextRand() * 2.1f;
 					Dir2D = FVector2D(FMath::Cos(Ang), FMath::Sin(Ang));
 				}
-				const float DistM = 34.f + 44.f * (0.5f + 0.5f * NextRand());
-				const float HeightM = 6.f + 12.f * (0.5f + 0.5f * NextRand());
+				const float DistM = FMath::Lerp(Calls.NearM, Calls.FarM, Rand01());
+				const float HeightM = FMath::Lerp(Calls.LowM, Calls.HighM, Rand01());
 				Voice->Clip = &BirdWood[Pick];
 				Voice->Pos = 0.0;
-				Voice->Rate = 0.94 + 0.13 * static_cast<double>(0.5f + 0.5f * NextRand());
-				Voice->BaseGain = 0.08f * FMath::Clamp(ForestProx * 1.15f, 0.30f, 1.f) * (1.f - SmoothRain * 3.f);
-				Voice->WorldPos = Cur.ListenerPos + FVector(Dir2D.X * DistM * 100.f, Dir2D.Y * DistM * 100.f, HeightM * 100.f);
+				Voice->Rate = 0.92 + 0.18 * static_cast<double>(Rand01());
+				Voice->BaseGain = Calls.Gain * FMath::Clamp(ForestProx * 1.15f, bInWoods ? 0.7f : 0.3f, 1.f);
+				// About a second's ride ahead, so the call is not behind the rider at once.
+				const FVector Ahead = Cur.ListenerForward * (SmoothSpeed * 100.f);
+				Voice->WorldPos = Cur.ListenerPos + Ahead +
+				                  FVector(Dir2D.X * DistM * 100.f, Dir2D.Y * DistM * 100.f, HeightM * 100.f);
 				Voice->LpState = 0.f;
+				if (FParse::Param(FCommandLine::Get(), TEXT("RideSurfLog")))
+				{
+					UE_LOG(LogTemp, Display,
+					       TEXT("RIDE bird t=%.0f m=%.0f call=%d level=%.2f woods=%d dist=%.0f gain=%.3f"), TimeSec,
+					       Cur.RideMetres, Pick + 1, BirdLevel, bInWoods ? 1 : 0, DistM, Voice->BaseGain);
+				}
 			}
 		}
 	}
@@ -640,8 +665,16 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 	if (bSurfLog && Cur.bActive && TimeSec >= NextSurfLogSec)
 	{
 		NextSurfLogSec = TimeSec + 1.0;
-		UE_LOG(LogTemp, Display, TEXT("RIDE surf t=%.0f m=%.0f ocean=%.0f height=%.1f forest=%.2f boundary=%.2f gain=%.3f"),
-		       TimeSec, Cur.RideMetres, OceanDistM, AltAboveSeaM, ForestProx, Cur.SurfBoundary, SmoothSurf);
+		// Levels in dB below full scale over the last second, before the soft clip.
+		auto Db = [this](double Sq) { return 10.0 * FMath::LogX(10.0, Sq / FMath::Max<int64>(SqFrames, 1) + 1e-12); };
+		UE_LOG(LogTemp, Display,
+		       TEXT("RIDE surf t=%.0f m=%.0f ocean=%.0f height=%.1f forest=%.2f boundary=%.2f gain=%.3f "
+		            "harbour=%.3f trees=%.2f town=%d woodland=%d rain=%.2f wind_db=%.1f bike_db=%.1f bird_db=%.1f"),
+		       TimeSec, Cur.RideMetres, OceanDistM, AltAboveSeaM, ForestProx, Cur.SurfBoundary, SmoothSurf,
+		       SmoothHarbour, SmoothForest, Cur.bHarbour ? 1 : 0, Cur.bForest ? 1 : 0, SmoothRain, Db(WindSq),
+		       Db(BikeSq), Db(BirdSq));
+		WindSq = BikeSq = BirdSq = 0.0;
+		SqFrames = 0;
 	}
 
 	// The wind on the bridges: how strong it is here, and -RideBridgeLog's line a second.
@@ -1075,6 +1108,7 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 
 		// 3D spatialized bird & gull one-shot voices (live distance attenuation + stereo pan + air absorption
 		// + smooth 0.22 s cosine fade-in/out envelope so calls never start or cut off abruptly).
+		float BirdsL = 0.f, BirdsR = 0.f;
 		constexpr double BirdFadeSamples = 0.22 * static_cast<double>(SampleRate);
 		for (int32 V = 0; V < NumActiveVoices; ++V)
 		{
@@ -1091,13 +1125,16 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 			const float Raw = Voice->Clip->SampleAt(Voice->Pos) * Env;
 			Voice->Pos += Voice->Rate;
 			Voice->LpState += ActiveMix[V].LpAlpha * (Raw - Voice->LpState);
-			WavAmbL += Voice->LpState * ActiveMix[V].GainL;
-			WavAmbR += Voice->LpState * ActiveMix[V].GainR;
+			BirdsL += Voice->LpState * ActiveMix[V].GainL;
+			BirdsR += Voice->LpState * ActiveMix[V].GainR;
 			if (!Voice->Active())
 			{
 				Voice->Clip = nullptr;
 			}
 		}
+
+		WavAmbL += BirdsL;
+		WavAmbR += BirdsR;
 
 		// When real WAV beds are loaded, dial back procedural synth beds so real recordings lead.
 		const float SynthTireScale = TireAsphalt.Loaded() ? 0.35f : 1.f;
@@ -1162,6 +1199,21 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		                                        SpraySample + FreehubSample + ChainSample * SynthChainScale + BikeR) +
 		                             AmbMix * (SurfR + BirdR + RainR * SynthRainScale + WavAmbR) +
 		                             MusicMix * MusicR);
+		{
+			const float WindL = Master * BikeMix * WindBpL * WindGain;
+			const float WindR = Master * BikeMix * WindBpR * WindGain;
+			const float BikeOnlyL = Master * BikeMix * (TireLp * TireGain * SynthTireScale + GravelSample * SynthGravelScale +
+			                                            WavTireL + SpraySample + FreehubSample +
+			                                            ChainSample * SynthChainScale + BikeL);
+			const float BikeOnlyR = Master * BikeMix * (TireLp * TireGain * SynthTireScale + GravelSample * SynthGravelScale +
+			                                            WavTireR + SpraySample + FreehubSample +
+			                                            ChainSample * SynthChainScale + BikeR);
+			const float BirdGain = Master * AmbMix;
+			WindSq += 0.5 * (WindL * WindL + WindR * WindR);
+			BikeSq += 0.5 * (BikeOnlyL * BikeOnlyL + BikeOnlyR * BikeOnlyR);
+			BirdSq += 0.5 * BirdGain * BirdGain * (BirdsL * BirdsL + BirdsR * BirdsR);
+			++SqFrames;
+		}
 		const float OutL = FMath::Tanh(MixL * 1.15f);
 		const float OutR = FMath::Tanh(MixR * 1.15f);
 

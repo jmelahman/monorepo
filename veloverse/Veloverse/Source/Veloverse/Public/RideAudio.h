@@ -48,6 +48,7 @@ struct FRideAudioState
 	float Rain = 0.f;            // 0..1 active rainfall intensity
 	float Wet = 0.f;             // 0..1 wet road surface (tire spray hiss)
 	float BirdLevel = 1.f;       // songbirds by time of day and place: 0 none, 1 a day's, >1 a dawn chorus
+	float WoodsBirdLevel = 1.f;  // the same without the town's hush, for woods on a town stretch
 	int32 WorkoutStep = -1;      // the running workout's step, -1 with none
 	float StepLeft = 0.f;        // seconds left of it
 	double RideMetres = 0.0;     // unwrapped distance along the route
@@ -211,7 +212,12 @@ private:
 	const FWavLoop* ActiveCue = nullptr;
 	double CuePos = 0.0;
 	float MenuMusicLevel = 0.f;
-	FWavOneShot BirdWood[3];
+	static constexpr int32 WoodCalls = 6;
+	FWavOneShot BirdWood[WoodCalls];
+	int32 LastWoodPick = -1;
+	// -RideSurfLog: what each part added to the mix since the last line (sums of squares).
+	double WindSq = 0.0, BikeSq = 0.0, BirdSq = 0.0;
+	int64 SqFrames = 0;
 	FWavOneShot BirdGull[2];
 	static constexpr int32 MaxVoices = 3;
 	FActiveVoice Voices[MaxVoices];

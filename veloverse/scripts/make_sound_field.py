@@ -1,7 +1,7 @@
 """Generate Veloverse/Content/Audio/sound_field.bin: a compact 2D spatial sound field
 for directional & proximity-based ocean surf, harbor water, forest wind, and 3D birdsong.
 
-Reads /workspace/ue/world_gen/ride_hub/{height.r16, canopy.png, info.json} and writes
+Reads world_gen/ride_hub/{height.r16, canopy.png, info.json} in the cache and writes
 a 768x768 6-byte-per-texel binary grid (~3.5 MB) encoding:
   [0] uint8 OceanDist   : distance to nearest sea-level water (0..510 m in 2 m steps)
   [1] int8  OceanDirX   : unit vector X toward nearest water (-127..127)
@@ -18,14 +18,14 @@ import os
 import struct
 
 import numpy as np
+from cache_dir import ue_dir
 from PIL import Image
 from scipy import ndimage
 
-WORLD_DIR = "/workspace/ue/world_gen/ride_hub"
-OUT_PATHS = [
-    "/workspace/.claude/worktrees/verge/veloverse/Veloverse/Content/Audio/sound_field.bin",
-    "/workspace/ue/Veloverse/Content/Audio/sound_field.bin",
-]
+WORLD_DIR = os.environ.get("OC_SRC") or os.path.join(ue_dir(), "world_gen", "ride_hub")
+OUT_PATH = os.environ.get("OC_SOUND_FIELD") or os.path.join(
+    ue_dir(), "Veloverse", "Content", "Audio", "sound_field.bin"
+)
 GRID_N = 768
 MAX_OCEAN_DIST_M = 510.0
 
@@ -100,11 +100,10 @@ def main() -> None:
     header = struct.pack("<4sIIfff", b"VSF1", GRID_N, GRID_N, -half_cm, -half_cm, extent_cm)
     payload = header + buf.tobytes()
 
-    for path in OUT_PATHS:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as f:
-            f.write(payload)
-        print(f"wrote {path} ({len(payload) / (1024 * 1024):.2f} MB)")
+    os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)
+    with open(OUT_PATH, "wb") as f:
+        f.write(payload)
+    print(f"wrote {OUT_PATH} ({len(payload) / (1024 * 1024):.2f} MB)")
 
     # Quick sanity report on land cells
     land_g = is_land[rr_grid, cc_grid]

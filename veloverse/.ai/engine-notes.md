@@ -165,7 +165,14 @@ into CLIP.wav and fails when more than 0.5% of it is short gaps of exact zeros
   time (`RideFeed.h`), so a clip from a ride at 8 fps has no gaps and keeps its length and pitch.
   State it reads is changed only under `Feed->Lock()`.
 - `-RideSurfLog` prints the surf's inputs and gain once a second, to read the clip against;
-  `-RideBridgeLog` is the bridge wind's log.
+  `-RideBridgeLog` is the bridge wind's log. The same line has the harbour water, woodland and
+  wind/bike/bird levels; `RIDE bird` lines are the woodland calls.
+- **The sea, forest and bird levels come from `Content/World/sound_field.bin`, which world builds
+  don't rewrite.** After the coast or the forests move, run `nix develop -c python3
+  scripts/make_sound_field.py` (`OC_SRC`, `OC_SOUND_FIELD` override its paths). A stale field played
+  sea inland and left the forest silent.
+- `bed_rain.wav` is built with its drip knocks removed (`scripts/repair_rain.py`, hit times measured
+  on that recording; a new excerpt needs new times).
 
 ## Jobs and packaged smoke tests
 

@@ -4,7 +4,8 @@ curated Freesound downloads in /workspace/ue/fab/audio and the Suno tracks in
 audio_credits.py).
 
 With --suno-only (or when the Freesound folder is absent) it prepares only the Suno menu loop
-and cues. With --only NAME.wav it builds that one bed and writes nothing else. The WAVs in
+and cues. With --only NAME.wav it builds that one bed or one-shot and writes nothing
+else. OC_FAB_AUDIO and OC_AUDIO_OUT move the two folders. The WAVs in
 Veloverse/Content/Audio are gitignored.
 """
 
@@ -20,10 +21,11 @@ from scipy.io import wavfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import audio_credits
+import repair_rain
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC = "/workspace/ue/fab/audio"
-OUT = os.path.join(REPO, "Veloverse", "Content", "Audio")
+SRC = os.environ.get("OC_FAB_AUDIO") or "/workspace/ue/fab/audio"
+OUT = os.environ.get("OC_AUDIO_OUT") or os.path.join(REPO, "Veloverse", "Content", "Audio")
 SUNO_DIRS = (
     os.path.expanduser("~/Music/veloverse-suno"),
     os.path.expanduser("~/.cache/veloverse-suno"),
@@ -286,6 +288,8 @@ def write_bed(name: str, layers: list, dur: float, rms: float, start: float = 3.
     peak = float(np.max(np.abs(mix)))
     if peak > 0.92:
         mix *= 0.92 / peak
+    if name == "bed_rain.wav":
+        mix = repair_rain.mend(mix.astype(np.float64), TARGET_SR)  # two drips knock in it
     write_wav(name, mix)
 
 
@@ -448,6 +452,30 @@ def main() -> None:
             9500.0,
         ),
         (
+            "bird_wood_4.wav",
+            "ambience/forest/dawn_chorus_forest_edge/593690__klankbeeld__edge-forest-726am-210221_0257.wav",
+            46.0,
+            2.4,
+            1600.0,
+            9500.0,
+        ),
+        (
+            "bird_wood_5.wav",
+            "ambience/forest/dawn_chorus_forest_edge/593690__klankbeeld__edge-forest-726am-210221_0257.wav",
+            29.1,
+            2.3,
+            1600.0,
+            9500.0,
+        ),
+        (
+            "bird_wood_6.wav",
+            "ambience/forest/dawn_chorus_forest_edge/593690__klankbeeld__edge-forest-726am-210221_0257.wav",
+            19.4,
+            2.4,
+            1600.0,
+            9500.0,
+        ),
+        (
             "bird_gull_1.wav",
             "oneshots/coast/seagulls_short/510917__lydmakeren__seagulls_short.wav",
             0.3,
@@ -470,7 +498,11 @@ def main() -> None:
             if bed[0] == only:
                 write_bed(*bed)
                 return
-        sys.exit(f"no bed called {only}")
+        for out_name, rel, start_s, dur_s, hp, lp in oneshots:
+            if out_name == only:
+                write_mono_oneshot(out_name, rel, start_s, dur_s, hp_hz=hp, lp_hz=lp)
+                return
+        sys.exit(f"no bed or one-shot called {only}")
 
     if built_beds:
         for bed in sources:
