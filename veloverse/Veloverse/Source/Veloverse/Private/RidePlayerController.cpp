@@ -1186,7 +1186,7 @@ void ARidePlayerController::ChartTour()
 		    TEXT("place"),TEXT("normal"),TEXT("arrange"),TEXT("add"),TEXT("mouse-build"),
 		    TEXT("tab-metric"),TEXT("keyboard-metric"),TEXT("controller-option"),TEXT("controller-list-back"),
 		    TEXT("metric"),TEXT("training"),TEXT("group"),TEXT("each-ride"),TEXT("save"),
-		    TEXT("move-created"),TEXT("persisted-order"),TEXT("moved-focus")
+		    TEXT("scroll-arrange-top"),TEXT("move-created"),TEXT("persisted-order"),TEXT("moved-focus")
 		};
 		static constexpr const TCHAR* Resume[] = {
 		    TEXT("place"),TEXT("normal"),TEXT("arrange"),TEXT("persisted-order"),

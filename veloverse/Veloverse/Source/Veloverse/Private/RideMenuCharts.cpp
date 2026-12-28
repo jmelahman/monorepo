@@ -1290,7 +1290,9 @@ void URideMenu::FinishChartAction()
 	else
 	{
 		S.Undo = -1;
-		if (Kind == EAction::Undo) ChartFocus(CardKey(Id)+TEXT("_hide"));
+		if (Kind == EAction::Earlier || Kind == EAction::Later)
+			ChartFocus(CardKey(Id)+(Kind == EAction::Earlier ? TEXT("_earlier") : TEXT("_later")));
+		else if (Kind == EAction::Undo) ChartFocus(CardKey(Id)+TEXT("_hide"));
 		else if (Kind == EAction::Restore || Kind == EAction::Delete)
 		{
 			S.Message = Kind == EAction::Restore ? TEXT("Graph restored to the end.") :
@@ -2332,6 +2334,8 @@ bool URideMenu::DriveChartEditorForTour(FStringView Step)
 	if (Step==TEXT("delete-fixture")) return Fixture>=0 && Do(CardKey(Fixture)+TEXT("_delete"));
 	if (Step==TEXT("delete-confirmation")) return S.Dialog==EChartDialog::Delete && Focus==TEXT("graph_keep");
 	if (Step==TEXT("save")) return Do(TEXT("graph_save"));
+	if (Step==TEXT("scroll-arrange-top"))
+		return S.Page==EChartPage::Arrange && CustomChartWheel(S.EditorScrollMax/76.f+1.f);
 	if (Step==TEXT("move-created"))
 		return Generated>=0 && S.Shown.Order.size()>1 && S.Shown.Order.back()==Generated &&
 		    Do(CardKey(Generated)+TEXT("_earlier"));
