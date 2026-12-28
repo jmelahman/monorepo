@@ -105,15 +105,26 @@ port=$("$real_python" -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1
 out="$tmp/out"
 final="$out/package_win_$(date +%Y%m%d)"
 
+# Small fixture UE_DIR with a freshly stamped sound_field.bin so tests never depend on host Content.
+ue_dir="$tmp/ue"
+mkdir -p "$ue_dir/world_gen/ride_hub" "$ue_dir/Veloverse/Content/Audio"
+printf '{"size": 4, "spacing": 700.0, "biome": "world"}\n' >"$ue_dir/world_gen/ride_hub/info.json"
+printf '\001\200\001\200\001\200\001\200\001\200\001\200\001\200\001\200\001\200\001\200\001\200\001\200\001\200\001\200\001\200\001\200' >"$ue_dir/world_gen/ride_hub/height.r16"
+printf '\211PNG\r\n\032\n\000\000\000\000IEND\256B`\202' >"$ue_dir/world_gen/ride_hub/canopy.png"
+printf 'VSF1%064d' 0 >"$ue_dir/Veloverse/Content/Audio/sound_field.bin"
+"$real_python" "$repo/scripts/make_sound_field.py" --record-stamp \
+	--src "$ue_dir/world_gen/ride_hub" \
+	--out "$ue_dir/Veloverse/Content/Audio/sound_field.bin" >/dev/null
+
 run_vm() {
 	: >"$log"
 	rm -rf "$out" "$tmp/building" "$tmp/stopped"
 	echo "${state:-shut off}" >"$state_file"
 	set +e
 	env FAKE_LOG="$log" FAKE_STATE="$state_file" FAKE_DIR="$tmp" PATH="$bin:$PATH" \
-		OC_EDITOR_NAMES=nonexistent_editor_for_test VM_MIN_MEM_GB=0 VM_SHUTDOWN_TIMEOUT=2 \
-		VM_BOOT_TIMEOUT=5 VM_OUT_ROOT="$out" VM_HTTP_PORT="$port" VM_POLL_S=0.2 \
-		"$@" bash "$script" HEAD >"$tmp/run.out" 2>&1
+		OC_UE_DIR="$ue_dir" OC_EDITOR_NAMES=nonexistent_editor_for_test VM_MIN_MEM_GB=0 \
+		VM_SHUTDOWN_TIMEOUT=2 VM_BOOT_TIMEOUT=5 VM_OUT_ROOT="$out" VM_HTTP_PORT="$port" \
+		VM_POLL_S=0.2 "$@" bash "$script" HEAD >"$tmp/run.out" 2>&1
 	rc=$?
 	set -e
 }
@@ -175,5 +186,13 @@ run_vm VM_FETCH_ONLY=1
 [ "$rc" -eq 0 ] || fail "fetch only: exit $rc"
 grep -q "vm_exec:build" "$log" && fail "fetch only: built"
 [ -f "$final/Windows/Veloverse.exe" ] || fail "fetch only: no exe"
+
+# 8. Stale sound_field.bin: refused with the plain message before starting the VM.
+printf 'changed' >>"$ue_dir/world_gen/ride_hub/height.r16"
+run_vm
+[ "$rc" -eq 1 ] || fail "stale sound field: exit $rc"
+grep -qF "sound_field.bin is older than the world data" "$tmp/run.out" || fail "stale sound field: missing message"
+grep -qF "nix develop -c python3 scripts/make_sound_field.py" "$tmp/run.out" || fail "stale sound field: missing fix command"
+grep -q " start " "$log" && fail "stale sound field: started VM"
 
 echo "vm_package: ok"

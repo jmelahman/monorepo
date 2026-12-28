@@ -20,6 +20,7 @@ from unittest.mock import MagicMock, patch
 
 import bike_paint
 import library_stamp
+import make_sound_field
 import pytest
 import route_regions
 import ue_config
@@ -2024,6 +2025,446 @@ def test_oc_run_never_retries_content_writing_or_non_vulkan_crashes():
     assert code == oc.CRASHED
     assert len(attempts) == 1
     assert "retrying" not in said
+
+
+def _make_world_fixture(
+    root,
+    *,
+    name="ride_hub",
+    biome="world",
+    size=16,
+    spacing=700.0,
+    asset_root=None,
+    with_sound_field=False,
+    stamp=False,
+):
+    """Small stdlib-only world_gen fixture (+ optional VSF1 sound_field.bin) for tests."""
+    src = root / "world_gen" / name
+    src.mkdir(parents=True, exist_ok=True)
+    info = {"size": size, "spacing": spacing, "biome": biome}
+    if asset_root is not None:
+        info["asset_root"] = asset_root
+    (src / "info.json").write_text(json.dumps(info), encoding="utf-8")
+    (src / "height.r16").write_bytes(b"\x01\x80" * (size * size))
+    (src / "canopy.png").write_bytes(
+        vulkan_recovery.PNG_SIG + b"\x00" * 8 + vulkan_recovery.PNG_IEND
+    )
+    field = root / "Veloverse" / "Content" / "Audio" / "sound_field.bin"
+    if with_sound_field:
+        field.parent.mkdir(parents=True, exist_ok=True)
+        field.write_bytes(b"VSF1" + b"\x00" * 64)
+        if stamp:
+            make_sound_field.record_stamp(src, field)
+    return src, field
+
+
+def test_sound_field_freshness_uses_content_hashes_not_file_times():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        src, field = _make_world_fixture(root, with_sound_field=True, stamp=False)
+
+        # Missing stamp is refused with the plain stale message and fix command.
+        why = make_sound_field.check_fresh(src, field)
+        assert why is not None
+        assert "sound_field.bin is older than the world data" in why
+        assert "nix develop -c python3 scripts/make_sound_field.py" in why
+
+        # Recording the stamp makes the field pass.
+        stamp = pathlib.Path(make_sound_field.record_stamp(src, field))
+        assert stamp.is_file()
+        assert make_sound_field.check_fresh(src, field) is None
+
+        # Copies change mtimes: backdating sound_field.bin and forward-dating inputs still passes!
+        os.utime(field, (1_000_000_000, 1_000_000_000))
+        os.utime(stamp, (1_000_000_000, 1_000_000_000))
+        for name in make_sound_field.INPUT_FILES:
+            os.utime(src / name, (2_000_000_000, 2_000_000_000))
+        assert make_sound_field.check_fresh(src, field) is None
+
+        # Modifying height.r16 and backdating it older than sound_field.bin is STILL refused.
+        (src / "height.r16").write_bytes(b"\x02\x80" * (16 * 16))
+        os.utime(src / "height.r16", (900_000_000, 900_000_000))
+        os.utime(field, (2_000_000_000, 2_000_000_000))
+        why = make_sound_field.check_fresh(src, field)
+        assert why is not None and "height.r16 changed" in why
+        assert "nix develop -c python3 scripts/make_sound_field.py" in why
+
+        # Re-stamp, then tamper with sound_field.bin bytes: refused.
+        make_sound_field.record_stamp(src, field)
+        assert make_sound_field.check_fresh(src, field) is None
+        field.write_bytes(b"VSF1" + b"\xff" * 64)
+        why = make_sound_field.check_fresh(src, field)
+        assert why is not None and "does not match its stamp" in why
+
+        # CLI --check returns 1 on stale and 0 on fresh.
+        cli_stale = subprocess.run(
+            [
+                sys.executable,
+                f"{SCRIPTS}/make_sound_field.py",
+                "--check",
+                "--src",
+                str(src),
+                "--out",
+                str(field),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert cli_stale.returncode == 1
+        assert "sound_field.bin is older than the world data" in cli_stale.stderr
+
+        cli_stamp = subprocess.run(
+            [
+                sys.executable,
+                f"{SCRIPTS}/make_sound_field.py",
+                "--record-stamp",
+                "--src",
+                str(src),
+                "--out",
+                str(field),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert cli_stamp.returncode == 0, cli_stamp.stderr
+
+        cli_ok = subprocess.run(
+            [
+                sys.executable,
+                f"{SCRIPTS}/make_sound_field.py",
+                "--check",
+                "--src",
+                str(src),
+                "--out",
+                str(field),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        assert cli_ok.returncode == 0, cli_ok.stderr
+
+
+def test_oc_derives_src_from_level_and_refuses_mismatches_before_any_job_starts():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        hub, _field = _make_world_fixture(
+            root, name="ride_hub", biome="world", with_sound_field=True, stamp=True
+        )
+        climb, _ = _make_world_fixture(root, name="climb", biome="alpine")
+        snow = root / "world_gen" / "ride_test_levels" / "snow"
+        snow.mkdir(parents=True)
+        (snow / "info.json").write_text(
+            json.dumps({"size": 16, "spacing": 700.0, "biome": "world"})
+        )
+        cp = root / "cp_src"
+        cp.mkdir()
+        (cp / "info.json").write_text(
+            json.dumps({"size": 16, "spacing": 700.0, "asset_root": "/Game/CentralPark"})
+        )
+
+        base_env = {"OC_UE_DIR": str(root)}
+        # Unset OC_LEVEL defaults to L_World and derives world_gen/ride_hub.
+        assert oc.resolve_build_target(base_env) == ("/Game/World/L_World", str(hub))
+        assert oc.resolve_build_target({**base_env, "OC_LEVEL": "/Game/World/L_World"}) == (
+            "/Game/World/L_World",
+            str(hub),
+        )
+        assert oc.resolve_build_target({**base_env, "OC_LEVEL": "/Game/Climb/L_Hero"}) == (
+            "/Game/Climb/L_Hero",
+            str(climb),
+        )
+        assert oc.resolve_build_target({**base_env, "OC_LEVEL": "/Game/World/L_Test_Snow"}) == (
+            "/Game/World/L_Test_Snow",
+            str(snow),
+        )
+        assert oc.resolve_build_target(
+            {**base_env, "OC_LEVEL": "/Game/CentralPark/L_CentralPark", "OC_SRC": str(cp)}
+        ) == ("/Game/CentralPark/L_CentralPark", str(cp))
+
+        # Every mismatched pair is refused, naming both level and source, before any job starts.
+        mismatches = [
+            ("/Game/World/L_World", str(climb)),
+            ("/Game/Climb/L_Hero", str(hub)),
+            ("/Game/World/L_World", str(snow)),
+            ("/Game/World/L_Test_Snow", str(hub)),
+            ("/Game/World/L_World", str(cp)),
+            ("/Game/CentralPark/L_CentralPark", str(hub)),
+            ("", str(climb)),  # defaults to L_World, mismatched with climb
+        ]
+        for level, src in mismatches:
+            env = {**base_env, "OC_SRC": src}
+            if level:
+                env["OC_LEVEL"] = level
+            want_level = level or "/Game/World/L_World"
+            for argv in (["build-level"], ["patch-ground"], ["rebuild-ground"]):
+                buf = io.StringIO()
+                with (
+                    patch.dict(os.environ, env, clear=False),
+                    patch.object(oc, "restart_clean", side_effect=AssertionError("started editor")),
+                    patch.object(oc, "ensure_editor", side_effect=AssertionError("started editor")),
+                    patch.object(oc, "submit", side_effect=AssertionError("submitted job")),
+                    contextlib.redirect_stdout(buf),
+                ):
+                    if not level:
+                        os.environ.pop("OC_LEVEL", None)
+                        os.environ.pop("OC_MAP", None)
+                    try:
+                        oc.main(argv)
+                    except SystemExit as e:
+                        assert e.code == oc.FAILED, (argv, level, src, buf.getvalue())
+                    else:
+                        raise AssertionError(f"accepted mismatch {(argv, level, src)}")
+                out = buf.getvalue()
+                assert want_level in out and src in out, (want_level, src, out)
+
+
+def test_oc_world_commands_dry_run_regeneration_and_stale_refusal():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        hub, field = _make_world_fixture(root, with_sound_field=True, stamp=False)
+        env = {
+            "OC_UE_DIR": str(root),
+            "OC_LEVEL": "/Game/World/L_World",
+            "OC_SRC": str(hub),
+            "OC_SOUND_FIELD": str(field),
+            "OC_MAP_ASSETS": str(root / "assets"),
+        }
+
+        # 1. Dry run on build-level, rebuild-ground, and OC_DRY_RUN=1 patch-ground shows the
+        # regeneration step without starting Unreal or modifying sound_field.bin.
+        stamp = pathlib.Path(make_sound_field.stamp_path(field))
+        for argv, extra in (
+            (["build-level", "--dry-run"], {}),
+            (["rebuild-ground", "--dry-run"], {}),
+            (["patch-ground"], {"OC_DRY_RUN": "1"}),
+        ):
+            buf = io.StringIO()
+            with (
+                patch.dict(os.environ, {**env, **extra}, clear=False),
+                patch.object(oc, "restart_clean", side_effect=AssertionError("started editor")),
+                patch.object(oc, "submit", side_effect=AssertionError("submitted job")),
+                contextlib.redirect_stdout(buf),
+            ):
+                try:
+                    oc.main(argv)
+                except SystemExit as e:
+                    assert e.code == oc.OK, buf.getvalue()
+            said = buf.getvalue()
+            assert "dry run: regenerate sound_field.bin" in said, said
+            assert "nix develop -c python3 scripts/make_sound_field.py" in said, said
+            assert not stamp.exists()
+
+        # 2. Stale field when regeneration is unavailable fails before any job starts, with the
+        # exact plain message.
+        for argv in (["build-level"], ["patch-ground"], ["rebuild-ground"]):
+            buf = io.StringIO()
+            with (
+                patch.dict(os.environ, env, clear=False),
+                patch.object(oc, "sound_field_regen_command", return_value=None),
+                patch.object(oc, "restart_clean", side_effect=AssertionError("started editor")),
+                patch.object(oc, "submit", side_effect=AssertionError("submitted job")),
+                contextlib.redirect_stdout(buf),
+            ):
+                try:
+                    oc.main(argv)
+                except SystemExit as e:
+                    assert e.code == oc.FAILED, buf.getvalue()
+            said = buf.getvalue()
+            assert "sound_field.bin is older than the world data" in said, said
+            assert "nix develop -c python3 scripts/make_sound_field.py" in said, said
+
+        # 3. When regeneration runs and succeeds, the field is stamped and the job proceeds.
+        def fake_regen(_cmd, **_kw):
+            make_sound_field.record_stamp(hub, field)
+            return SimpleNamespace(returncode=0, stdout="wrote sound_field.bin\n", stderr="")
+
+        buf = io.StringIO()
+        with (
+            patch.dict(os.environ, env, clear=False),
+            patch.object(oc, "sound_field_regen_command", return_value=["fake-regen"]),
+            patch.object(oc.subprocess, "run", side_effect=fake_regen) as run_mock,
+            patch.object(oc, "restart_clean") as restart_mock,
+            patch.object(oc, "submit", return_value="1_patch") as submit_mock,
+            patch.object(oc, "wait", return_value=oc.OK),
+            contextlib.redirect_stdout(buf),
+        ):
+            try:
+                oc.main(["patch-ground"])
+            except SystemExit as e:
+                assert e.code == oc.OK, buf.getvalue()
+        run_mock.assert_called_once()
+        restart_mock.assert_called_once()
+        submit_mock.assert_called_once()
+        assert make_sound_field.check_fresh(hub, field) is None
+
+        # 4. Now that the field is fresh, no regeneration runs and build-level proceeds cleanly.
+        buf = io.StringIO()
+        with (
+            patch.dict(os.environ, env, clear=False),
+            patch.object(
+                oc, "sound_field_regen_command", side_effect=AssertionError("regenerated")
+            ),
+            patch.object(oc, "restart_clean"),
+            patch.object(oc, "submit", return_value="2_build"),
+            patch.object(oc, "wait", return_value=oc.OK),
+            contextlib.redirect_stdout(buf),
+        ):
+            try:
+                oc.main(["build-level", "--stage", "ground"])
+            except SystemExit as e:
+                assert e.code == oc.OK, buf.getvalue()
+        assert "sound_field.bin is current" in buf.getvalue()
+
+        # 5. Non-ground/coast/tree dress builds (--only roads) do not require sound_field.bin,
+        # while --only trees does.
+        assert not oc.touches_l_world_sound_field(
+            "/Game/World/L_World", "build-level", stage="dress", only=["roads"]
+        )
+        assert oc.touches_l_world_sound_field(
+            "/Game/World/L_World", "build-level", stage="dress", only=["trees"]
+        )
+        assert not oc.touches_l_world_sound_field("/Game/Climb/L_Hero", "build-level")
+
+
+def test_probe_echoes_log_lines_into_job_log_and_captures_log_and_print():
+    # 1. oc.py run("probe", ...) echoes new LogPython lines from editor.log without duplicating
+    # lines already returned in notes, and also echoes lines before FAILED on failure.
+    def probe_done(jid, jobs, log_path):
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(
+                f"[2026.12.28]LogPython: OC run {jid}\n"
+                "[2026.12.28]LogPython: OC from note and log\n"
+                "[2026.12.28]LogPython: OC extra log line\n"
+                "[2026.12.28]LogPython: Warning: direct unreal warning\n"
+                "[2026.12.28]LogStreaming: Display: unrelated engine noise\n"
+                f"[2026.12.28]LogPython: OC done {jid}\n"
+            )
+        (jobs / f"{jid}.done").write_text(json.dumps({"notes": ["from note and log"]}))
+        (jobs / f"{jid}.json").unlink()
+
+    code, _attempts, said = _run_fake_editor_job(
+        "probe",
+        {"path": "/tmp/p.py"},
+        [probe_done],
+        log_text="[2026.12.28]LogPython: OC old line before probe\n",
+    )
+    assert code == oc.OK, said
+    lines = said.splitlines()
+    assert lines.count("from note and log") == 1, lines
+    assert "extra log line" in lines, lines
+    assert "Warning: direct unreal warning" in lines, lines
+    assert not any("old line before probe" in ln for ln in lines), lines
+    assert not any("unrelated engine noise" in ln for ln in lines), lines
+    assert lines[-1].startswith("DONE:"), lines
+
+    def probe_failed(jid, jobs, log_path):
+        with open(log_path, "a", encoding="utf-8") as f:
+            f.write(
+                f"[2026.12.28]LogPython: OC run {jid}\n"
+                "[2026.12.28]LogPython: OC logged before boom\n"
+                f"[2026.12.28]LogPython: OC FAILED {jid}\n"
+            )
+        (jobs / f"{jid}.failed").write_text(json.dumps({"error": "RuntimeError: boom"}))
+        (jobs / f"{jid}.json").unlink()
+
+    code, _attempts, said = _run_fake_editor_job("probe", {"path": "/tmp/p.py"}, [probe_failed])
+    assert code == oc.FAILED, said
+    assert "logged before boom" in said and "RuntimeError: boom" in said
+
+    # 2. oc_climb.op_probe captures both log() and print() into returned notes.
+    with tempfile.TemporaryDirectory() as tmp:
+        probe_file = pathlib.Path(tmp) / "probe.py"
+        probe_file.write_text('log("via log")\nprint("via print")\nnotes.append("via notes")\n')
+        fake_unreal = MagicMock()
+        oc_climb_path = os.path.join(SCRIPTS, "oc_climb.py")
+        c_spec = importlib.util.spec_from_file_location("oc_climb_probe_test", oc_climb_path)
+        oc_climb_mod = importlib.util.module_from_spec(c_spec)
+        with patch.dict(sys.modules, {"unreal": fake_unreal}):
+            c_spec.loader.exec_module(oc_climb_mod)
+            gen = oc_climb_mod.op_probe(str(probe_file))
+            next(gen)
+            try:
+                next(gen)
+            except StopIteration as stop:
+                result = stop.value
+        assert result == {"notes": ["via log", "via print", "via notes"]}
+        fake_unreal.log.assert_any_call("OC via log")
+
+
+def test_package_sh_and_windows_build_ps1_enforce_sound_field_freshness():
+    with tempfile.TemporaryDirectory() as tmp:
+        root = pathlib.Path(tmp)
+        ue = root / "ue"
+        engine = root / "engine"
+        uat = engine / "Engine" / "Build" / "BatchFiles" / "RunUAT.sh"
+        uat.parent.mkdir(parents=True)
+        marker = root / "uat_ran"
+        uat.write_text(
+            "#!/usr/bin/env bash\n"
+            f": > {shlex.quote(str(marker))}\n"
+            f"mkdir -p {shlex.quote(str(ue / 'out' / 'package' / 'Linux'))}\n"
+            "echo BUILD SUCCESSFUL\n"
+        )
+        uat.chmod(0o755)
+
+        src, field = _make_world_fixture(ue, with_sound_field=True, stamp=False)
+        (ue / "Veloverse" / "Source").mkdir(parents=True, exist_ok=True)
+        (ue / "Veloverse" / "Veloverse.uproject").write_text("{}")
+        out_dir = ue / "out" / "package"
+        out_dir.mkdir(parents=True)
+        (out_dir / "keep").write_text("existing")
+        ddc = root / "ddc"
+        ddc.mkdir()
+        home = root / "home"
+        (home / ".config" / "Epic").mkdir(parents=True)
+
+        env = {
+            **os.environ,
+            "HOME": str(home),
+            "UE_ROOT": str(engine),
+            "OC_UE_DIR": str(ue),
+            "OC_SRC": str(src),
+            "OC_PKG_OUT": str(out_dir),
+            "OC_PKG_LOG": str(root / "package.log"),
+            "UE_LocalDataCachePath": str(ddc),
+            "OC_DDC_MIN_MB": "0",
+        }
+
+        # Stale/unstamped sound_field.bin is refused before RunUAT.sh runs or $out is wiped.
+        stale = subprocess.run(
+            ["bash", f"{SCRIPTS}/package.sh"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert stale.returncode != 0
+        assert "sound_field.bin is older than the world data" in stale.stderr
+        assert "nix develop -c python3 scripts/make_sound_field.py" in stale.stderr
+        assert not marker.exists()
+        assert (out_dir / "keep").exists()
+
+        # Fresh stamped sound_field.bin (even with backdated mtime) is accepted and reaches RunUAT.
+        make_sound_field.record_stamp(src, field)
+        os.utime(field, (1_000_000_000, 1_000_000_000))
+        fresh = subprocess.run(
+            ["bash", f"{SCRIPTS}/package.sh"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert fresh.returncode == 0, fresh.stdout + fresh.stderr
+        assert marker.exists()
+
+    # Windows build.ps1 checks sound_field.bin + sound_field.stamp.json with the same message.
+    ps1 = (pathlib.Path(SCRIPTS) / "windows" / "build.ps1").read_text(encoding="utf-8")
+    assert "sound_field.stamp.json" in ps1
+    assert "sound_field.bin is older than the world data" in ps1
+    assert "nix develop -c python3 scripts/make_sound_field.py" in ps1
 
 
 if __name__ == "__main__":

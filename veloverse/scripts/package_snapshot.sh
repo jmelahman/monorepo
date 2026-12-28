@@ -15,6 +15,11 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 ue_require_vv "$0" "$@"
 # Before the copy, so a cold cache doesn't fail after it. package.sh chooses the same one.
 ue_ddc
+sound_src=${OC_SRC:-$UE_DIR/world_gen/ride_hub}
+sound_field=${OC_SOUND_FIELD:-$UE_DIR/Veloverse/Content/Audio/sound_field.bin}
+python3 "$here/make_sound_field.py" --check \
+	--src "$sound_src" \
+	--out "$sound_field" || exit 1
 name=${OC_PKG_NAME:-package_snap}
 out=$UE_DIR/out/$name
 [ ! -e "$out" ] || [ -n "${OC_PKG_REPLACE:-}" ] || {

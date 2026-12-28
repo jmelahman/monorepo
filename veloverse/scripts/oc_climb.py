@@ -12,11 +12,13 @@ The crash rules, enforced here rather than remembered:
 - Every op is a generator; stills are taken from the editor viewport so grass and LODs stream in.
 """
 
+import contextlib
 import importlib.util
 import json
 import math
 import os
 import re
+import sys
 import time
 
 import unreal
@@ -2278,11 +2280,40 @@ STATIC_TREES = f"{FOLDER}/Trees"
 
 
 def op_probe(path):
-    """Runs a read-only inspection script (in scratch/qa) with `unreal`, `log`, `lib` and a `notes`
-    list; returns the notes. For looking at assets, never for changing them."""
-    scope = {"unreal": unreal, "log": log, "lib": lib, "notes": []}
-    with open(path) as f:
+    """Runs a read-only inspection script (in scratch/qa) with `unreal`, `log`, `lib` and a
+    `notes` list; returns the notes (and any `log()` or `print()` lines so `oc.py probe` echoes
+    them into the job log). For looking at assets, never for changing them."""
+    notes = []
+
+    def probe_log(message):
+        text = str(message)
+        log(text)
+        notes.append(text)
+
+    class _Tee:
+        def __init__(self, stream):
+            self._stream = stream
+            self._buf = ""
+
+        def write(self, data):
+            if self._stream is not None:
+                self._stream.write(data)
+            self._buf += data
+            while "\n" in self._buf:
+                line, self._buf = self._buf.split("\n", 1)
+                notes.append(line)
+            return len(data)
+
+        def flush(self):
+            if self._stream is not None:
+                self._stream.flush()
+
+    scope = {"unreal": unreal, "log": probe_log, "lib": lib, "notes": notes}
+    tee = _Tee(sys.stdout)
+    with open(path) as f, contextlib.redirect_stdout(tee):
         exec(compile(f.read(), path, "exec"), scope)
+    if tee._buf:
+        notes.append(tee._buf)
     yield
     return {"notes": scope["notes"]}
 

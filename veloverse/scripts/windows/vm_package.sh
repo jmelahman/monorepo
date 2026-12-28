@@ -124,6 +124,14 @@ if [ -e "$final" ]; then
 	say "$final already exists; move it away first"
 	exit 2
 fi
+if [ "$fetch_only" != 1 ]; then
+	ue_host=${OC_UE_DIR:-$(bash "$repo/scripts/cache_dir.sh")}
+	sound_src=${OC_SRC:-$ue_host/world_gen/ride_hub}
+	sound_field=${OC_SOUND_FIELD:-$ue_host/Veloverse/Content/Audio/sound_field.bin}
+	python3 "$repo/scripts/make_sound_field.py" --check \
+		--src "$sound_src" \
+		--out "$sound_field" || exit 1
+fi
 vm_preflight
 mkdir -p -- "$out_root"
 free=$(free_gb)

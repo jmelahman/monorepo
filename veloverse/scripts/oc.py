@@ -26,10 +26,13 @@ the level after a rebuild compiles the landscape's shaders, which can take minut
 """
 
 import argparse
+import collections
 import contextlib
 import fcntl
+import importlib.util
 import json
 import os
+import pathlib
 import re
 import shlex
 import shutil
@@ -38,7 +41,9 @@ import subprocess
 import sys
 import time
 
+import cache_dir
 import editor_slot
+import make_sound_field
 import oc_map
 import route_regions
 import scratch
@@ -706,7 +711,50 @@ def submit(op, args=None):
     return jid
 
 
-def report(jid, status):
+def _probe_log_lines(log_path, start_offset, jid, already=()):
+    """New probe log lines from `log_path` after `start_offset`, minus any already echoed."""
+    try:
+        size = os.path.getsize(log_path)
+        offset = start_offset if start_offset is not None and 0 <= start_offset <= size else 0
+        with open(log_path, "rb") as f:
+            f.seek(offset)
+            raw = f.read()
+    except OSError:
+        return []
+    lines = clean_log(raw)
+    run_marker = f"OC run {jid}"
+    end_markers = (f"OC done {jid}", f"OC FAILED {jid}")
+    start_idx = None
+    for i, line in enumerate(lines):
+        if run_marker in line:
+            start_idx = i + 1
+    if start_idx is not None:
+        lines = lines[start_idx:]
+        for i, line in enumerate(lines):
+            if any(m in line for m in end_markers):
+                lines = lines[:i]
+                break
+    remaining = collections.Counter(str(n) for n in already)
+    out = []
+    for line in lines:
+        if "LogPython:" in line:
+            msg = line.split("LogPython:", 1)[1].lstrip()
+        elif line.startswith("OC "):
+            msg = line
+        else:
+            continue
+        if msg.startswith("OC "):
+            msg = msg[3:]
+        if msg in (f"run {jid}", f"done {jid}", f"FAILED {jid}"):
+            continue
+        if remaining[msg] > 0:
+            remaining[msg] -= 1
+            continue
+        out.append(msg)
+    return out
+
+
+def report(jid, status, *, log_offset=None, echo_probe_log=False):
     base = f"{JOBS}/{jid}"
     if status == "crashed":
         with open(f"{base}.crashed", errors="replace") as f:
@@ -720,10 +768,17 @@ def report(jid, status):
     with open(f"{base}.{status}") as f:
         result = json.load(f)
     if status == "failed":
+        if echo_probe_log:
+            for line in _probe_log_lines(LOG, log_offset, jid):
+                say(line)
         say(f"FAILED: {jid}\n{result.get('error', '(no traceback)')}")
         return FAILED
-    for note in result.get("notes", []):
+    notes = result.get("notes", [])
+    for note in notes:
         say(note)
+    if echo_probe_log:
+        for line in _probe_log_lines(LOG, log_offset, jid, already=notes):
+            say(line)
     missing = [p for p in result.get("files", []) if not os.path.exists(p)]
     for path in result.get("files", []):
         say(f"still {path}")
@@ -881,7 +936,7 @@ def run(op, args, ns):
             say(f"FAILED: no job {jid}")
             return FAILED
         if status != "crashed":
-            return report(jid, status)
+            return report(jid, status, log_offset=log_offset, echo_probe_log=(op == "probe"))
         lost_lines = _device_lost_lines_for_job(jid, log_offset)
         if not lost_lines:
             return report(jid, status)
@@ -1143,6 +1198,229 @@ CONTENT = os.environ.get("OC_CONTENT") or "/workspace/ue/Veloverse/Content"
 GROUND_BACKUP = os.environ.get("OC_GROUND_BACKUP") or "/workspace/ue/out/oc/ground_backup"
 
 
+def ue_root(environ=None):
+    """The UE workspace root: $OC_UE_DIR, /workspace/ue inside vv, else ~/.cache/veloverse."""
+    env = os.environ if environ is None else environ
+    if env.get("OC_UE_DIR"):
+        return env["OC_UE_DIR"]
+    if env.get("VV_SANDBOX") == "1" or os.path.isdir("/workspace/ue"):
+        return "/workspace/ue"
+    return cache_dir.ue_dir()
+
+
+def _test_level_name(level):
+    """Test level key ('snow', 'gravel', 'street') for /Game/World/L_Test_*, else None."""
+    for name, map_name in TEST_LEVELS.items():
+        if level.lower() == f"/game/world/{map_name.lower()}":
+            return name
+    return None
+
+
+def default_src_for_level(level, environ=None):
+    """Derive the canonical OC_SRC directory for a known OC_LEVEL, or None if unknown."""
+    env = os.environ if environ is None else environ
+    low = level.lower()
+    if low == "/game/world/l_world":
+        return os.path.join(ue_root(env), "world_gen", "ride_hub")
+    if low == "/game/climb/l_hero":
+        return os.path.join(ue_root(env), "world_gen", "climb")
+    test_name = _test_level_name(level)
+    if test_name is not None:
+        root = env.get("OC_TEST_ROOT") or os.path.join(
+            ue_root(env), "world_gen", "ride_test_levels"
+        )
+        return os.path.join(root, test_name)
+    return None
+
+
+def known_source_level(src, environ=None):
+    """The level a well-known world_gen folder belongs to, or None for an arbitrary folder."""
+    env = os.environ if environ is None else environ
+    abs_src = os.path.abspath(src)
+    p = pathlib.Path(abs_src)
+    name = p.name.lower()
+    parent = p.parent.name.lower()
+    test_root = env.get("OC_TEST_ROOT")
+    if test_root:
+        for test_name, map_name in TEST_LEVELS.items():
+            if abs_src == os.path.abspath(os.path.join(test_root, test_name)):
+                return f"/Game/World/{map_name}"
+    if parent == "ride_test_levels" and name in TEST_LEVELS:
+        return f"/Game/World/{TEST_LEVELS[name]}"
+    if parent == "world_gen":
+        if name == "climb":
+            return "/Game/Climb/L_Hero"
+        if name == "ride_hub" or name.startswith("ride_hub") or name in ("ride_net", "ride_test"):
+            return "/Game/World/L_World"
+    return None
+
+
+def validate_level_source(level, src, environ=None):
+    """Refuse an OC_LEVEL / OC_SRC pair that do not belong together, naming both."""
+    env = os.environ if environ is None else environ
+    owner = known_source_level(src, environ=env)
+    if owner is not None and owner.lower() != level.lower():
+        expected = default_src_for_level(level, environ=env)
+        hint = f"; expected {expected}" if expected else ""
+        raise ValueError(
+            f"mismatched level and data: OC_LEVEL={level} cannot use OC_SRC={src} "
+            f"(belongs to {owner}{hint})"
+        )
+    info_path = os.path.join(src, "info.json")
+    if not os.path.isfile(info_path):
+        raise ValueError(f"OC_SRC={src} has no info.json for OC_LEVEL={level}")
+    try:
+        with open(info_path, encoding="utf-8") as f:
+            info = json.load(f)
+    except (OSError, ValueError) as exc:
+        raise ValueError(
+            f"unreadable info.json in OC_SRC={src} for OC_LEVEL={level}: {exc}"
+        ) from None
+    if not isinstance(info, dict):
+        raise ValueError(f"unreadable info.json in OC_SRC={src} for OC_LEVEL={level}")
+    root = info.get("asset_root")
+    if root and not level.lower().startswith(f"{root.lower()}/"):
+        raise ValueError(
+            f"mismatched level and data: OC_SRC={src} builds only under {root}, "
+            f"not OC_LEVEL={level}"
+        )
+    biome = info.get("biome")
+    low = level.lower()
+    if low == "/game/world/l_world" and biome == "alpine":
+        raise ValueError(
+            f"mismatched level and data: OC_LEVEL={level} cannot use alpine data "
+            f"OC_SRC={src} (belongs to /Game/Climb/L_Hero)"
+        )
+    if low == "/game/climb/l_hero" and biome == "world":
+        raise ValueError(
+            f"mismatched level and data: OC_LEVEL={level} cannot use world data "
+            f"OC_SRC={src} (belongs to /Game/World/L_World)"
+        )
+    if _test_level_name(level) is not None and biome == "alpine":
+        raise ValueError(
+            f"mismatched level and data: OC_LEVEL={level} cannot use alpine data "
+            f"OC_SRC={src} (belongs to /Game/Climb/L_Hero)"
+        )
+    if (
+        biome in ("world", "alpine")
+        and not root
+        and not (low.startswith("/game/world/") or low.startswith("/game/climb/"))
+    ):
+        raise ValueError(
+            f"mismatched level and data: OC_LEVEL={level} cannot use OC_SRC={src} "
+            f"(biome={biome!r} without asset_root)"
+        )
+
+
+def resolve_build_target(environ=None):
+    """Resolve (OC_LEVEL, OC_SRC) for build-level/patch-ground/rebuild-ground.
+
+    Derives OC_SRC from OC_LEVEL when unset (defaulting OC_LEVEL to /Game/World/L_World via
+    oc_map.resolve_level), and refuses mismatched pairs before any job or Unreal starts.
+    """
+    env = os.environ if environ is None else environ
+    raw_level = env.get("OC_LEVEL") or env.get("OC_MAP")
+    level = oc_map.resolve_level(raw_level)
+    raw_src = env.get("OC_SRC")
+    if raw_src:
+        src = os.path.abspath(raw_src)
+    else:
+        derived = default_src_for_level(level, environ=env)
+        if not derived:
+            raise ValueError(f"OC_LEVEL={level} has no default OC_SRC: set OC_SRC explicitly")
+        src = os.path.abspath(derived)
+    validate_level_source(level, src, environ=env)
+    return level, src
+
+
+def apply_build_target():
+    """Resolve, validate and export OC_LEVEL and OC_SRC before a build/ground command."""
+    level, src = resolve_build_target()
+    os.environ["OC_LEVEL"] = level
+    os.environ["OC_SRC"] = src
+    return level, src
+
+
+def sound_field_path(environ=None):
+    """Path to Content/Audio/sound_field.bin for L_World."""
+    env = os.environ if environ is None else environ
+    if env.get("OC_SOUND_FIELD"):
+        return os.path.abspath(env["OC_SOUND_FIELD"])
+    if env.get("OC_CONTENT"):
+        return os.path.join(os.path.abspath(env["OC_CONTENT"]), "Audio", "sound_field.bin")
+    return os.path.join(ue_root(env), "Veloverse", "Content", "Audio", "sound_field.bin")
+
+
+def touches_l_world_sound_field(level, cmd, *, stage=None, only=None):
+    """Whether this command changes ground, coast or trees of /Game/World/L_World."""
+    if level.lower() != "/game/world/l_world":
+        return False
+    if cmd in ("patch-ground", "rebuild-ground"):
+        return True
+    if cmd == "build-level":
+        if stage == "dress" and only:
+            return "trees" in only
+        return True
+    return False
+
+
+def sound_field_regen_command(src, out):
+    """Command to regenerate sound_field.bin from `src` into `out`, or None if unavailable."""
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "make_sound_field.py")
+    if all(importlib.util.find_spec(mod) is not None for mod in ("numpy", "scipy", "PIL")):
+        return [sys.executable, script, "--src", src, "--out", out]
+    nix = shutil.which("nix")
+    if nix:
+        veloverse = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        return [
+            nix,
+            "develop",
+            "--offline",
+            veloverse,
+            "-c",
+            "python3",
+            script,
+            "--src",
+            src,
+            "--out",
+            out,
+        ]
+    return None
+
+
+def ensure_sound_field(level, src, cmd, *, stage=None, only=None, dry_run=False):
+    """Keep Content/Audio/sound_field.bin current with `src` when changing L_World's ground,
+    coast or trees. Regenerates when stale, or fails with one plain message naming the exact
+    fix command. In dry_run mode, writes nothing and prints the regeneration step."""
+    if not touches_l_world_sound_field(level, cmd, stage=stage, only=only):
+        return OK
+    out = sound_field_path()
+    why = make_sound_field.check_fresh(src, out)
+    if dry_run:
+        fix = make_sound_field.fix_command(src)
+        if why is None:
+            say(f"dry run: sound_field.bin is current ({out}); regeneration step: `{fix}`")
+        else:
+            say(f"dry run: regenerate sound_field.bin from {src} -> {out} (`{fix}`)")
+        return OK
+    if why is None:
+        say(f"sound_field.bin is current ({out})")
+        return OK
+    regen_cmd = sound_field_regen_command(src, out)
+    if regen_cmd is not None:
+        say(f"regenerating sound_field.bin from {src} -> {out}")
+        proc = subprocess.run(regen_cmd, capture_output=True, text=True)
+        if proc.returncode == 0:
+            for line in proc.stdout.splitlines():
+                say(line)
+            why_after = make_sound_field.check_fresh(src, out)
+            if why_after is None:
+                return OK
+            why = why_after
+    say(why)
+    return FAILED
+
+
 def ground_files(level=None, content=CONTENT):
     """The level's ground material and instance on disk, named as oc_climb._ground_names names
     them: L_Hero's /Game/Climb/M_ClimbGround, any other level's M_<name>Ground beside it."""
@@ -1181,8 +1459,16 @@ def restore_ground(files, backup=GROUND_BACKUP):
 
 
 def cmd_rebuild_ground(ns):
+    level, src = apply_build_target()
+    dry = bool(getattr(ns, "dry_run", False) or os.environ.get("OC_DRY_RUN"))
+    code = ensure_sound_field(level, src, "rebuild-ground", dry_run=dry)
+    if code != OK:
+        return code
+    if dry:
+        say(f"dry run: would rebuild-ground on {level} from {src}")
+        return OK
     restart_clean(ns)  # no landscape is loaded on a fresh editor: the one safe time to rebuild
-    files = ground_files()
+    files = ground_files(level, content=os.environ.get("OC_CONTENT") or CONTENT)
     backup_ground(files)
     code = wait(submit("rebuild-ground", {"rebuild_grass": ns.rebuild_grass}), ns.timeout)
     restored = restore_ground(files)
@@ -1222,11 +1508,13 @@ MAPS = ("road_dist", "road_fine", "road_town")
 MAP_ASSETS = os.environ.get("OC_MAP_ASSETS") or "/workspace/ue/Veloverse/Content/Climb/Road"
 
 
-def stale_maps(src, assets=MAP_ASSETS):
+def stale_maps(src, assets=None):
     """The maps in `src` newer than their imports in `assets` (or never imported). None for a
     source with its own asset_root: the shared materials never read its maps."""
     if oc_map.has_asset_root(src):
         return []
+    if assets is None:
+        assets = os.environ.get("OC_MAP_ASSETS") or MAP_ASSETS
     stale = []
     for name in MAPS:
         png, asset = f"{src}/{name}.png", f"{assets}/{name}.uasset"
@@ -1238,14 +1526,15 @@ def stale_maps(src, assets=MAP_ASSETS):
 
 
 def cmd_build_level(ns):
-    """The whole level from world_gen/climb (run the archived climb generator first): each stage on
-    a freshly restarted editor, since the ground stage deletes L_Hero and the dress stage loads
-    it."""
+    """Rebuild OC_LEVEL from OC_SRC (default /Game/World/L_World from world_gen/ride_hub): each
+    stage on a freshly restarted editor."""
     if ns.only and ns.stage != "dress":
         # The ground stage starts a fresh level: everything --only leaves out would be lost.
         print("--only needs --stage dress", file=sys.stderr)
         return 2
-    stale = [] if ns.stale_maps_ok else stale_maps(os.environ.get("OC_SRC") or "")
+    level, src = apply_build_target()
+    only = [g.strip() for g in ns.only.split(",") if g.strip()] if ns.only else None
+    stale = [] if ns.stale_maps_ok else stale_maps(src)
     if stale:
         print(
             f"{', '.join(stale)} changed since the materials imported them: run "
@@ -1253,13 +1542,21 @@ def cmd_build_level(ns):
             file=sys.stderr,
         )
         return 2
-    for stage in [ns.stage] if ns.stage else ("ground", "dress"):
+    dry = bool(getattr(ns, "dry_run", False) or os.environ.get("OC_DRY_RUN"))
+    code = ensure_sound_field(level, src, "build-level", stage=ns.stage, only=only, dry_run=dry)
+    if code != OK:
+        return code
+    stages = [ns.stage] if ns.stage else ("ground", "dress")
+    if dry:
+        say(f"dry run: would build-level ({', '.join(stages)}) on {level} from {src}")
+        return OK
+    for stage in stages:
         restart_clean(ns)
         args = {"stage": stage}
         if stage == "dress":
             args["stills"] = not ns.no_stills
-            if ns.only:
-                args["only"] = [g.strip() for g in ns.only.split(",") if g.strip()]
+            if only:
+                args["only"] = only
         code = wait(submit("build-level", args), ns.timeout)
         if code != OK:
             return code
@@ -1267,6 +1564,15 @@ def cmd_build_level(ns):
 
 
 def cmd_patch_ground(ns):
+    level, src = apply_build_target()
+    env_dry = bool(os.environ.get("OC_DRY_RUN"))
+    dry = bool(ns.dry_run or env_dry)
+    code = ensure_sound_field(level, src, "patch-ground", dry_run=dry)
+    if code != OK:
+        return code
+    if env_dry:
+        say(f"dry run: would patch-ground on {level} from {src}")
+        return OK
     restart_clean(ns)  # the level loads whole, once
     return wait(submit("patch-ground", {"dry_run": ns.dry_run}), ns.timeout)
 
@@ -1436,8 +1742,17 @@ def main(argv=None):
     s = add("rebuild-ground", cmd_rebuild_ground, help="restart on the empty map, rebuild, stills")
     s.add_argument("--no-stills", action="store_true")
     s.add_argument("--rebuild-grass", action="store_true")
+    s.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="validate level/data and show the sound-field step without starting Unreal",
+    )
     s.add_argument("--shots")
-    s = add("build-level", cmd_build_level, help="rebuild L_Hero from world_gen/climb")
+    s = add(
+        "build-level",
+        cmd_build_level,
+        help="rebuild OC_LEVEL from OC_SRC (default L_World from ride_hub)",
+    )
     s.set_defaults(timeout=1800.0)  # the ground stage imports the landscape: minutes
     s.add_argument("--stage", choices=("ground", "dress"), help="only this stage (default both)")
     s.add_argument(
@@ -1452,6 +1767,11 @@ def main(argv=None):
         "--stale-maps-ok",
         action="store_true",
         help="build even though a road or canopy map is newer than its imported texture",
+    )
+    s.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="validate level/data and show the sound-field step without starting Unreal",
     )
     s = add("build-test", cmd_build_test, help="build a small test level (snow, gravel, street)")
     s.set_defaults(timeout=1800.0)

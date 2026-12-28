@@ -119,6 +119,33 @@ $Charts | Copy-Item -Force -Destination "$Proj\Content\Charts"
 Remove-Item -Force -ErrorAction SilentlyContinue "$Proj\Content\Audio\menu_main.wav"
 $global:LASTEXITCODE = 0
 
+# Refuse a missing, unstamped or tampered sound_field.bin (vm_package.sh also checks the host
+# world_gen/ride_hub input hashes before starting the VM).
+$SoundField = Join-Path $Proj 'Content\Audio\sound_field.bin'
+$SoundStamp = Join-Path $Proj 'Content\Audio\sound_field.stamp.json'
+$SoundFix = 'nix develop -c python3 scripts/make_sound_field.py'
+if (-not (Test-Path -LiteralPath $SoundField -PathType Leaf)) {
+	throw "sound_field.bin is older than the world data ($SoundField is missing): run ``$SoundFix`` from veloverse/"
+}
+if (-not (Test-Path -LiteralPath $SoundStamp -PathType Leaf)) {
+	throw "sound_field.bin is older than the world data (missing input hash stamp $SoundStamp): run ``$SoundFix`` from veloverse/"
+}
+try {
+	$StampData = Get-Content -LiteralPath $SoundStamp -Raw | ConvertFrom-Json
+	$StampVersion = $StampData.version
+	$StampFieldHash = [string]$StampData.field_sha256
+	$StampInputs = $StampData.inputs
+} catch {
+	throw "sound_field.bin is older than the world data (unreadable stamp $SoundStamp): run ``$SoundFix`` from veloverse/"
+}
+if ($StampVersion -ne 1 -or -not $StampInputs) {
+	throw "sound_field.bin is older than the world data (unreadable stamp $SoundStamp): run ``$SoundFix`` from veloverse/"
+}
+$FieldHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $SoundField).Hash.ToLowerInvariant()
+if ($StampFieldHash.ToLowerInvariant() -ne $FieldHash) {
+	throw "sound_field.bin is older than the world data (sound_field.bin does not match its stamp): run ``$SoundFix`` from veloverse/"
+}
+
 # A fresh archive folder, so an old build's files never ship with this one.
 if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null

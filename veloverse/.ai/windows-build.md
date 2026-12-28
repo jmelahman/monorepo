@@ -151,7 +151,7 @@ the host, inside one Unreal kanban job:
 kanban job submit --resource unreal --expect 45m -- bash scripts/windows/vm_package.sh <commit>
 ```
 
-It starts the VM, stops the GitHub runner's service until the next boot (after any job the runner
+It checks that `Content/Audio/sound_field.bin` matches the host `world_gen/ride_hub` content hashes before booting the VM (and `build.ps1` verifies `sound_field.bin` against `sound_field.stamp.json` inside the guest), starts the VM, stops the GitHub runner's service until the next boot (after any job the runner
 has already taken, so a queued push build doesn't run beside the package), sends the commit's
 project, and runs `build.ps1 -Mode package -Version 1.1.0` (`VM_VERSION`) in `C:\veloverse`. The
 guest then serves `C:\veloverse\out\1.1.0` with Unreal's Python on its NAT address, behind a

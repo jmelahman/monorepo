@@ -14,6 +14,11 @@ ue_ddc
 proj=${OC_PKG_PROJECT:-$UE_DIR/Veloverse}
 out=${OC_PKG_OUT:-$UE_DIR/out/package}
 log=${OC_PKG_LOG:-$UE_DIR/package.log}
+sound_src=${OC_SRC:-$UE_DIR/world_gen/ride_hub}
+sound_field=${OC_SOUND_FIELD:-$proj/Content/Audio/sound_field.bin}
+python3 "$here/make_sound_field.py" --check \
+	--src "$sound_src" \
+	--out "$sound_field" || exit 1
 # Archive into a fresh folder: an old build's files would otherwise ship with this one.
 archive=()
 if [ -z "${OC_PKG_STAGE_ONLY:-}" ]; then

@@ -13,7 +13,7 @@ isn't importing, and never as a "check".
 2. `make_world_level.py` → `/workspace/ue/world_gen/ride_hub`: the 4065² landscape at 7 m (origin at minus half its size), layer weights, trees, road pieces, `road_dist.png`, and `info.json` with the routes and still views (`ride_NN_<island>`, `feat_*`, `above`).
 3. `make_features.py` → `ride_hub/features.json`: rocks, cliffs and wind turbines.
 
-The editor side is `scripts/oc.py`, run from `/workspace/ue` inside a queue step. Each command blocks until its job ends; don't poll it. Its last line is DONE, FAILED, CRASHED, TIMEOUT or NO EDITOR. Point every command at the hub with the env (without it, `oc.py` defaults to the old `L_Hero`):
+The editor side is `scripts/oc.py`, run from `/workspace/ue` inside a queue step. Each command blocks until its job ends; don't poll it. Its last line is DONE, FAILED, CRASHED, TIMEOUT or NO EDITOR. `build-level`, `patch-ground` and `rebuild-ground` default to `/Game/World/L_World` (via `oc_map.resolve_level`), derive `OC_SRC` from `OC_LEVEL` when unset, and refuse a mismatched `OC_LEVEL`/`OC_SRC` pair before starting any job or Unreal (naming both). They also keep `Content/Audio/sound_field.bin` current whenever `L_World`'s ground, coast or trees change — regenerating it from the same `OC_SRC` when its input content hashes differ, or failing with one plain message and the exact fix command (`--dry-run` on `build-level`/`rebuild-ground`, or `OC_DRY_RUN=1` on all three, checks the pair and prints the regeneration step without starting Unreal). Set `OC_SRC`/`OC_LEVEL` explicitly for other ops or non-default levels:
 
 ```sh
 export OC_SRC=/workspace/ue/world_gen/ride_hub OC_LEVEL=/Game/World/L_World
@@ -26,9 +26,10 @@ scripts/oc.py restart && scripts/oc.py rebuild-ground --rebuild-grass --no-still
 | Command | What it does | Time |
 | --- | --- | --- |
 | `look ... --shots a,b` | Sets material and post parameters without a rebuild, then takes stills. Use it to try values. | seconds per still |
-| `rebuild-ground [--rebuild-grass]` | Ground material, plus grass types and blade/plant/prop materials | ~1 min, ~10 with grass; ~23 after a plant-master change |
-| `build-level` | Whole level from `OC_SRC`, ending with a still per view | ~30 min |
-| `probe <scratch>/<ticket>/qa/X.py` | Read-only script inside the editor | seconds |
+| `rebuild-ground [--rebuild-grass] [--dry-run]` | Ground material, plus grass types and blade/plant/prop materials; refreshes `sound_field.bin` for `L_World` | ~1 min, ~10 with grass; ~23 after a plant-master change |
+| `build-level [--dry-run]` | Whole level from `OC_SRC`, ending with a still per view; refreshes `sound_field.bin` for `L_World` ground/coast/trees | ~30 min |
+| `patch-ground [--dry-run]` | Patch differing landscape components from `OC_SRC`; refreshes `sound_field.bin` for `L_World` (skipped on `--dry-run`) | minutes |
+| `probe <scratch>/<ticket>/qa/X.py` | Read-only script inside the editor; echoes `notes`, `log()`, `print()` and probe `LogPython` lines into the job log | seconds |
 | `scratch-prune` | Prune old/over-cap scratch files (also runs before render commands) | seconds |
 | `route-regions [KEY]` | Real snapped region boundaries in m per route (no Unreal) | seconds |
 | `fps`, `stills`, `static-trees`, `ride-track`, `road-look`, `restart`, `status`, `log`, `wait JOB` | See `oc.py -h` and below | |
@@ -44,9 +45,11 @@ A script that calls `oc_climb.Ground().build()` itself must first import the roa
 - `oc_server.py` reloads `oc_climb.py` afresh on every job (`load_ops()`), so edits there need no restart.
 - `build-level` drops fog and post settings, so re-run `look` after it.
 - **Small ground change:** `patch-ground --dry-run` logs how many samples and components of the
-  open level's landscape differ from `OC_SRC`; `patch-ground` writes only those components and saves
-  only their proxies, so the level, its lighting and everything on it stay. `build-level --stage
-  ground` is for a fresh level.
+  open level's landscape differ from `OC_SRC` (and shows the `sound_field.bin` step without writing
+  it); `patch-ground` writes only those components, saves only their proxies, and keeps
+  `Content/Audio/sound_field.bin` current on `L_World`, so the level, its lighting and everything
+  on it stay. `OC_DRY_RUN=1` validates `OC_LEVEL`/`OC_SRC` and prints the plan without starting
+  Unreal. `build-level --stage ground` is for a fresh level.
 - Ride the level with `scripts/play.sh` (on screen) or `scripts/ride_test.sh WATTS SHOTS START_M` (offscreen, with screenshots). Both default to `/Game/World/L_World`; `OC_MAP` picks another.
 - Before queuing a ride job, dry-run its command: `nix run --offline .#vv -- env OC_DRY_RUN=1 bash scripts/ride_test.sh ...` starts no Unreal, prints the command and fails on what the run would refuse.
 - For HUD-off stills at several places use `scripts/capture_spots.sh NAME:METRES ... [-- GAME_ARGS]` (also takes `OC_DRY_RUN=1`), not a script of your own. `scripts/still_stats.py STILL_OR_DIR [--crop NAME=L,T,R,B]` (in `nix develop`) prints crushed %, clipped % and mean.
@@ -120,7 +123,7 @@ Default layout is `${OC_SCRATCH_ROOT:-/workspace/ue/scratch}/<ticket>/<area>/...
 
 ## Packaging
 
-No routine releases: the storybook is the QA channel. Players get new versions from Steam only; [steam-release/README.md](../steam-release/README.md) covers both platforms' depot folders. Package only when the user asks; on Linux with `scripts/package_snapshot.sh` (a frozen copy, safe while the editor builds) or `scripts/package_job.sh` on the host (which calls `vv` itself and runs smoke tests). The job packages into `out/package_<date>` (`OC_PKG_NAME`) and hard-links Content into its snapshot to save its 47 GB; `package_snapshot.sh` run directly copies, and refuses to replace an existing package. Never delete or overwrite an older tarball, `package_snap` or an unpacked package yourself: the user tests from those builds. List them with their sizes in the closing note and let the user or director decide.
+No routine releases: the storybook is the QA channel. Players get new versions from Steam only; [steam-release/README.md](../steam-release/README.md) covers both platforms' depot folders. Package only when the user asks; on Linux with `scripts/package_snapshot.sh` (a frozen copy, safe while the editor builds) or `scripts/package_job.sh` on the host (which calls `vv` itself and runs smoke tests). Both Linux packaging (`scripts/package.sh`, `scripts/package_snapshot.sh`) and the Windows route (`scripts/windows/vm_package.sh`, `scripts/windows/build.ps1`) refuse a stale or unstamped `Content/Audio/sound_field.bin` before cooking or booting the VM. The job packages into `out/package_<date>` (`OC_PKG_NAME`) and hard-links Content into its snapshot to save its 47 GB; `package_snapshot.sh` run directly copies, and refuses to replace an existing package. Never delete or overwrite an older tarball, `package_snap` or an unpacked package yourself: the user tests from those builds. List them with their sizes in the closing note and let the user or director decide.
 
 ## Ride profiling
 
@@ -167,10 +170,17 @@ into CLIP.wav and fails when more than 0.5% of it is short gaps of exact zeros
 - `-RideSurfLog` prints the surf's inputs and gain once a second, to read the clip against;
   `-RideBridgeLog` is the bridge wind's log. The same line has the harbour water, woodland and
   wind/bike/bird levels; `RIDE bird` lines are the woodland calls.
-- **The sea, forest and bird levels come from `Content/World/sound_field.bin`, which world builds
-  don't rewrite.** After the coast or the forests move, run `nix develop -c python3
-  scripts/make_sound_field.py` (`OC_SRC`, `OC_SOUND_FIELD` override its paths). A stale field played
-  sea inland and left the forest silent.
+- **The sea, forest and bird levels come from `Content/Audio/sound_field.bin`, stamped by content
+  hash in `Content/Audio/sound_field.stamp.json`.** `scripts/make_sound_field.py` records SHA-256
+  hashes of `height.r16`, `canopy.png`, `info.json` and the output binary (so copied files with
+  changed mtimes still pass, while any input change is caught). `oc.py` (`build-level`,
+  `patch-ground`, `rebuild-ground` on `L_World`) regenerates a stale field from the same `OC_SRC`
+  or fails with one plain message and the fix command; packaging (`scripts/package.sh`,
+  `scripts/package_snapshot.sh`, `scripts/windows/vm_package.sh`, `scripts/windows/build.ps1`)
+  refuses a stale field with the same message. To regenerate by hand: `nix develop -c python3
+  scripts/make_sound_field.py` (`--check` verifies hashes with stdlib only; `--record-stamp` writes
+  the stamp for an already-current field; `OC_SRC`/`OC_SOUND_FIELD` override its paths). A stale
+  field played sea inland and left the forest silent.
 
 ## Jobs and packaged smoke tests
 
