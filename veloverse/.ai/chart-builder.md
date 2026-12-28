@@ -1,42 +1,73 @@
 # Advanced Stats graph builder — review plan
 
-Keep the existing Stats and Advanced Stats summaries. Add **Edit graphs** at the file-based
-section (“More ways to see your rides”). Edit mode keeps the two-column cards, numbers them
-in reading order, and shows **Add graph**, **Hidden graphs**, and per-card **Up**, **Down**,
-**Edit** (local) or **Copy to edit** (built-in), and **Remove**. Up/Down swap neighbours in
-reading order, even across rows; disable at ends. Done returns to viewing. Remove hides,
-never deletes; offer Undo immediately (until the next layout change or leaving edit mode).
-Hidden graphs can always be restored, appended at the end. Focus and scroll follow the card.
+Keep the existing summaries. **Edit graphs** at “More ways to see your rides” opens a
+numbered two-column list with **Add graph**, **Hidden graphs**, and per-card **Earlier**,
+**Later**, **Edit** (local) or **Make a copy** (built-in), and **Hide**. Earlier/Later swap
+neighbours in numbered order, even across rows; disable at ends. Focus and scroll follow
+the card. Hide never deletes; offer Undo until the next layout change or leaving edit mode.
+Hidden graphs can always be restored at the end. Locals also have **Delete** in edit mode
+(use a second action row if necessary). Confirm with Keep graph focused: “Move this file to
+Charts / Deleted?” Move without overwriting; leave the card if the move fails. Recover by
+moving the file back manually. Done returns to viewing.
 
 **Start from** lists New graph, all 19 shipped files (including the two not shown by default),
 and discovered local files, including hidden ones. Show the selected original at right.
 Use a copy opens a new draft; Cancel creates nothing. Broken files link to their diagnostic
-instead of the copy action. No import flow: externally obtained files go in the local Charts
-folder. Saving a new graph appends it; the original and its position are unaffected.
+instead of the copy action. Externally obtained files go in the local Charts folder.
+Saving a new graph appends it; the original and its position are unaffected.
 
 ## Exactly what the simple builder writes
 
-Use one validated v1 file, one `history` stream from `rides`, one XY view, one accent layer.
+One validated v1 file, one `history` stream from `rides`, one XY view and one accent layer.
 Defaults: Weekly distance, Total distance, Week, Line, Last 90 days, All rides, Off.
-Each selector opens one choice list. Do not make the page's Week/Month/Year/All time tabs
-change a saved graph's window. Labels and units follow the metric; no free-text expressions.
+Selectors open one list at a time. The Stats timeframe tabs do not apply to these cards;
+hide them while arranging and say “Each graph has its own date range” at the section.
+Name writes `title`: 1–80 UTF-8 bytes, nonblank, existing plain-text rules.
+
+**What to show** picks one metric. Use `["value",op,field]` for grouped rides and
+`["linear",unit,label]` for y. Each ride uses the same source field directly (Ride count
+uses `["formula","value",1]`); remove “Total” from the per-ride axis label. Numeric means
+are unweighted across recorded ride values; missing readings aren't zeros.
+
+| Heading | Labels → operator, field, unit |
+| --- | --- |
+| Volume | Total distance → sum `metres/distance`; Riding time → sum `seconds/s`; Climbing → sum `climbed_m/height`; Ride count → count with JSON null and unit `rides`; Average speed → mean `average_ms/speed`. |
+| Effort | Training load → sum `load/points`; Energy → sum `kj/kJ`; Average power → mean `average_w/W`; Weighted power (Normalized) → mean `weighted_w/W`; Peak power → max `max_w/W` (highest saved peak, not a duration record). |
+| Heart and cadence | Average heart rate → mean `average_bpm/bpm`; Average cadence → mean `average_rpm/rpm`; Efficiency factor (EF) → mean `efficiency/W/bpm` (field `efficiency`, unit `W/bpm`). |
+
+**Group by** determines both the x binding and allowed **Chart type** choices. Grouped
+modes calculate one key using `formula` and use `["group",["period"],…]`, yielding sorted
+unique keys. Line → `mark:"line",style:"markers"`; Columns → `mark:"bar"`; Dots → `mark:"point"`.
+
+| Group by | period expression and axis | Chart types |
+| --- | --- | --- |
+| Day | `["day","$start"]`; `["time","day","Day"]` | Line, Columns, Dots |
+| Week | `["week",["day","$start"]]` (Monday); `["time","day","Week of"]` | Line, Columns, Dots |
+| Month | `["-",["day","$start"],["-",["dayofmonth",["day","$start"]],1]]`; `["time","month","Month"]` | Line, Columns, Dots |
+| Day of week | `["weekday",["day","$start"]]`; `["linear","weekday","Day of week",[0,7]]` for fixed Mon–Sun category labels | Columns, Dots |
+| Time of day | `["hour","$start"]`; `["linear","clock-hour","Start time",[0,24]]` for fixed local hour bins | Columns, Dots |
+| Each ride | `["day","$start"]`, no group; `["time","day","Ride date"]` (same-day dots can overlap; append a start-hour formula for a clock-hour tooltip, plus the saved route label) | Dots only |
+
+For weekday/hour Columns add `["formula","edge",["+","$period",1]]` after grouping, bind
+`x:"period",x2:"edge"`; Dots instead bind x to a midpoint formula (`period+0.5`).
+Other modes bind x to `period`. Use Dots when a grouping change disallows the current type.
+Filter and smoothing are compact controls on the same screen:
 
 | Control | Choices and v1 mapping |
 | --- | --- |
-| Graph name | `title`; 1–80 UTF-8 bytes, nonblank, existing plain-text rules. Name is independent of filename. |
-| What to show | Total distance: `[["value","sum","metres"]]`, unit `distance`; Riding time: sum `seconds`, `s`; Elevation gained: sum `climbed_m`, `height`; Ride count: count with JSON null, `rides`; Average ride power: mean `average_w`, `W` (each recorded ride average counts equally, not each second). |
-| Group by | Day: `["day","$start"]`; Week: `["week",["day","$start"]]` (Monday); Month: `["-",["day","$start"],["-",["dayofmonth",["day","$start"]],1]]`. Append as `period` with `formula`; `["group",["period"],…]` produces sorted unique dates. |
-| Chart type | Line: `mark:"line",style:"markers"`; Columns: `mark:"bar"` (regular). Bind layer `data:"history",x:"period",y:"value"`, except smoothed y below. Axes: auto `["time","day","Day" or "Week of"]` or `["time","month","Month"]`, and `["linear", unit, metric label]`. |
-| Date range | Last 30 / 90 / 365 days, All time → `scope:30/90/365/"all"`. Includes today in local civil days; edge buckets may be partial. |
-| Include rides | All rides: no filter; Rides of 30 min or more: first step `["filter",[">=","$seconds",1800]]`. |
-| Smooth line | Off or Average over 3 groups → append `["mean","value","smooth",3]` after grouping and bind y to `smooth`. Only for Line; selecting Columns clears smoothing. Say “uses the last 3 groups with rides; starts at the third; missing readings are not zero.” |
+| Date range | Last 30 / 90 / 365 days, All time → `scope:30/90/365/"all"`. Includes today, by local ride start. |
+| Include rides | All rides: no filter; 30 min or more: first step `["filter",[">=","$seconds",1800]]`; Workouts only: `["filter",["not",["isnull","$workout"]]]` (no saved workout name → null); One route: `["filter",["=","$route",label]]` for one distinct saved route label, across maps. Use the history index, not arbitrary text: only nonempty names valid as v1 literals (at most 80 UTF-8 bytes, no leading `$`/`@`, existing text rules). Never truncate names to make a filter fit. |
+| Smooth line | Off or Average over 3 groups → append `["mean","value","smooth",3]` and bind y to `smooth`. Line only; switching away clears it. Help: “Uses the last 3 groups with rides; starts at the third.” |
 
-Groups without rides are omitted, not zero-filled; lines connect plotted groups, with null
-values breaking the line. Use normal rider units and the normal no-data message. The preview
-uses the existing worker, evaluator and plotter with the current draft and rider units;
-cancel superseded requests and publish only the latest draft. No preview data goes to disk.
-Empty history or a filter with no matches is a valid graph, not a validation failure.
-Keep Cancel and Save visible; same two-panel screen at 1080p and 720p on the design canvas.
+Omit empty groups, break lines on null readings. Keep the incomplete week/month point as
+drawn by v1 (no per-point hollow markers); show “Current week is still in progress” or
+“Current month is still in progress” under the preview and card when plotted, and flag a
+clipped first bucket too. Do not write a second layer merely to style one point.
+**Compare with is out for now:** separate v1 views autoscale separately; sharing dates
+reliably with sparse metrics would add domain logic and halve the preview at 720p.
+Preview uses the existing worker/evaluator/plotter, rider units, and latest draft only;
+cancel stale work. No preview data goes to disk. No rides or no matches is valid.
+Keep Cancel and Save visible on the same two-panel canvas at 1080p and 720p.
 
 ## Open, preserve, and diagnose
 
@@ -45,14 +76,25 @@ Keep Cancel and Save visible; same two-panel screen at 1080p and 720p on the des
   parsed structure (ignoring object key order/whitespace, not extra keys or tuple order).
   Be conservative: equivalent hand-written forms need not match. On changed settings,
   regenerate only this proven form; with no changes, leave the file alone.
-- **Partly editable:** valid v1, but not a full match (e.g. workout targets and actuals).
-  Offer only Graph name; no fake controls for the rest. The normal renderer previews the
-  entire original, including its own ride selector, legends and layers, under the draft name.
-  Keep the source bytes and the validated top-level title token span; patch just that token
-  with an escaped JSON string, validate again, and leave every other byte untouched. A copy
-  uses the same patch (or exact bytes if unchanged), never a rebuilt compiled graph.
+- **Partly editable:** valid v1 outside the whitelist. Offer Graph name; also offer Date
+  range if every reachable ride-backed root explicitly has the same scalar scope token
+  (integer or `"all"`); derived streams inherit and are not patched. Ignore non-ride roots
+  such as `one`; never patch selected, implicit, or input scopes or guess a shared range.
+  Offer the standard range choices plus the current value if different. Patch only changed
+  top-level title and eligible scope token spans in the original bytes, validate again,
+  never regenerate from the compiled chart. Show the whole graph in the normal renderer
+  with its existing inputs and ride selector, and explain which settings stay as-is.
+  A copy is exact bytes when unchanged. Offer Show file location after saving.
+- **Name and date range (6):** Power zones by week; Easy, moderate and hard by week;
+  Monthly efficiency; Monthly power and heart-rate drift; Power after 1,000 and 2,000 kJ;
+  Critical power and work reserve.
+- **Name only (13):** Ride calendar; Power vs cadence; When you ride; Heart-rate drift
+  within a ride; Ride average power; Ride load and weekly fitness ramp; Interval targets
+  and actual power; Same step across matching workouts; Estimated work reserve through a
+  ride; Planned and completed sessions; Planned and recorded load by plan week;
+  Fitness, fatigue and form; Best power across two periods.
 - **Won't open:** malformed JSON, rejected schema/unknown keys, or unsupported version.
-  Never rewrite or silently downgrade. Add structured parser diagnostics with byte spans
+  Never rewrite, auto-fix or silently downgrade. Add structured parser diagnostics with byte spans
   (including schema keys and offending operands), convert to 1-based line/column,
   and show filename, plain reason and read-only excerpt where available. Unsupported
   versions point to `version` and say what the game supports. For unreadable files or
@@ -73,7 +115,7 @@ Keep Cancel and Save visible; same two-panel screen at 1080p and 720p on the des
   bytes immediately before replace; detect external changes and offer Reload or Save a
   copy, never a forced overwrite. Ignore temp files in discovery. Cancel discards the
   draft, with Keep editing / Discard confirmation if dirty.
-- Keep order and hidden IDs in versioned `Charts/layout.json`, never profile or ride files.
+- Delete quarantines in `Charts/Deleted` (not scanned). Keep order and hidden IDs in versioned `Charts/layout.json`, never profile or ride files.
   IDs are tagged shipped resource IDs or local basenames, never list indexes. Start with
   the shipped 17 in current order plus discovered locals; append newly discovered IDs in
   deterministic order, retain missing IDs as placeholders in preferences but omit their
@@ -95,9 +137,9 @@ Keep Cancel and Save visible; same two-panel screen at 1080p and 720p on the des
 
 1. File model and diagnostics: engine-free builder → file → builder tests for all choices
    and compatible combinations; parsed/evaluated fixtures for calendar boundaries, filters,
-   missing data and smoothing. Copy all 19 shipped files, byte-diff title-only edits; check
+   missing data, time bins, route literals, peak power and smoothing. Copy all 19 shipped files, byte-diff title/scope edits; check
    malformed/new-version/type errors with exact positions, reloads, collisions and failed writes.
-2. Layout and screens: fixture profiles for default order, add, swap, hide, undo, restore,
+2. Layout and screens: fixture profiles for default order, add, swap, hide, undo, restore, confirmed delete,
    restart, missing files and migration. Test focus, scrolling, text entry, Cancel and
    Save with mouse, keyboard and controller; no ride writes.
 3. Live preview and QA: test cancellation/stale results, zero rides and external edits,
@@ -105,4 +147,4 @@ Keep Cancel and Save visible; same two-panel screen at 1080p and 720p on the des
    short rider guide in `docs/` with an example and recovery steps.
 
 Not in v1: sample-level builders, custom expressions/axes, multiple metrics or layers,
-chart styles beyond Line/Columns, an in-game JSON editor, accounts, sharing or Workshop.
+chart styles beyond Line/Columns/Dots, an in-game JSON editor, accounts, sharing or Workshop.
