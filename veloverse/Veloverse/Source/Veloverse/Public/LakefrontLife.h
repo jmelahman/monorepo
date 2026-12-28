@@ -929,10 +929,13 @@ public:
 		}
 		if (A.Kind == EAgentKind::Sitting)
 		{
-			// Beside the middle of the bench, on the ground it stands on.
+			// Beside the middle of the bench, feet on the slab: a bench may be set into it,
+			// so its pivot says where the seat is and not where the ground is.
 			const double Side = (A.Id % 2 == 0 ? 0.45 : -0.45);
 			const double Rad = (A.FaceYawDeg + 90.0) * 3.14159265358979323846 / 180.0;
-			return {{A.Seat.X + Side * std::cos(Rad), A.Seat.Y + Side * std::sin(Rad), A.Seat.Z}, A.FaceYawDeg};
+			return {{A.Seat.X + Side * std::cos(Rad), A.Seat.Y + Side * std::sin(Rad),
+			         Corridor.PointAt(A.S, A.CurrentOffsetM).Z},
+			        A.FaceYawDeg};
 		}
 		return {Corridor.PointAt(A.S, A.CurrentOffsetM), Corridor.TangentYawDeg(A.S, A.Dir)};
 	}

@@ -750,6 +750,8 @@ void TestSeatedFaceTheWaterAndStayPut()
 			{
 				assert(std::abs(NormalizeDeg(Sim.PoseOf(A).YawDeg - C.WaterYawDeg(A.S))) < 10.0);
 				assert(A.OutfitIdx < 2);
+				// Feet on the slab, wherever the bench's own pivot (here 0) is.
+				assert(Sim.PoseOf(A).Pos.Z == C.PointAt(A.S, A.CurrentOffsetM).Z);
 				Seated.push_back({A.Id, A.S});
 			}
 		}

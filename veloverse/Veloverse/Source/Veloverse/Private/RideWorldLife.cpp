@@ -135,8 +135,9 @@ void PoseWalker(UPoseableMeshComponent& Body, const TArray<FTransform>& Rest, in
                 const int32 LowerArmIdx[2], const int32 HandIdx[2], double HipHeight, double UpperLegSq,
                 double LowerLegSq, double LegReach, double UpperArmLen, double StrideClock, double ClockSeconds,
                 int32 SeedIndex, double SpeedMps, const FTransform& Now, FPredict&& Predict,
-                const FVector* GlanceTargetWorld, bool bSitting)
+                const FVector* GlanceTargetWorld, double SeatCm)
 {
+	const bool bSitting = SeatCm > 0.0; // the seat's height above the feet; 0 for everyone else
 	Body.SetWorldTransform(Now);
 
 	TArray<FTransform, TInlineAllocator<128>> Posed(Rest);
@@ -243,7 +244,7 @@ void PoseWalker(UPoseableMeshComponent& Body, const TArray<FTransform>& Rest, in
 		const FVector Hips = 0.5 * (Pelvis.Move(Rest[ThighIdx[0]].GetLocation()) +
 		                            Pelvis.Move(Rest[ThighIdx[1]].GetLocation()));
 		Pelvis.To.X += SitHipForwardCm - Hips.X;
-		Pelvis.To.Z += BenchSeatTopCm + SitHipOverSeatCm - Hips.Z;
+		Pelvis.To.Z += SeatCm + SitHipOverSeatCm - Hips.Z;
 	}
 	else
 	{
@@ -1901,7 +1902,10 @@ void URideWorldLife::TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, co
 			           Rig.UpperLegSq, Rig.LowerLegSq, Rig.LegReach, Rig.UpperArmLen, A.StrideClockS, Clock, A.Id,
 			           A.EffectiveSpeedMps, Now,
 			           [&](double DeltaSec) { return ToUeTransform(LakefrontSim.PredictWalkerPose(A, DeltaSec)); },
-			           GlancePtr, A.Kind == EAgentKind::Sitting);
+			           GlancePtr,
+			           A.Kind == EAgentKind::Sitting
+			               ? FMath::Clamp((A.Seat.Z - Pose.Pos.Z) * 100.0 + BenchSeatTopCm, 35.0, 62.0)
+			               : 0.0);
 		}
 	}
 
@@ -2023,6 +2027,17 @@ void URideWorldLife::TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, co
 			       static_cast<int32>(LakefrontSim.GetProps().size()),
 			       static_cast<int32>(LakefrontSim.GetStandingSpots().size()), Ms, LastVisibleCars, CarPool.Num(),
 			       static_cast<int32>(TrafficSim.GetAvenues().size()), LastTrafficMs);
+			// Where people are seated, for aiming -RideDrone at them.
+			for (const FAgent& A : Agents)
+			{
+				const FWorldPose P = LakefrontSim.PoseOf(A);
+				if (A.Kind == EAgentKind::Sitting &&
+				    FMath::Square(P.Pos.X - RiderM.X) + FMath::Square(P.Pos.Y - RiderM.Y) < FMath::Square(80.0))
+				{
+					UE_LOG(LogTemp, Display, TEXT("RIDE seated: id=%d rider=%.1f,%.1f at %.2f,%.2f,%.2f yaw %.1f"), A.Id,
+					       RiderM.X, RiderM.Y, P.Pos.X, P.Pos.Y, P.Pos.Z, P.YawDeg);
+				}
+			}
 		}
 	}
 }
