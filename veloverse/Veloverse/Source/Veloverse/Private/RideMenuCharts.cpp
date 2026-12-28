@@ -539,7 +539,6 @@ struct FCustomChartMenu
 	Live::FWorkGate WorkGate;
 	TFuture<FBatch> Work;
 	FQuery Pending, Current;
-	FAction NextAction;
 	FBatch Shown;
 	std::map<int, FInputs> Inputs;
 	std::map<int,std::string> Selection;
@@ -574,7 +573,7 @@ struct FCustomChartMenu
 	float EditorScrollMax = 0, OptionScrollMax = 0;
 	float SavedStatsScroll = 0;
 
-	bool Busy() const { return ActionRunning || NextAction.Kind != EAction::None; }
+	bool Busy() const { return ActionRunning; }
 	bool ArrangeAllowed() const
 	{
 		return Shown.Ready && Shown.Layout != Fs::ELayout::Newer && Shown.Layout != Fs::ELayout::Unreadable &&
@@ -672,9 +671,20 @@ struct FCustomChartMenu
 	void Queue(EAction Kind, int Id, std::string Bytes = {}, std::string Expected = {})
 	{
 		if (Busy()) return;
-		WorkGate.Invalidate();
-		NextAction = {Kind, Id, std::move(Bytes), std::move(Expected)};
+		// Dispatch before returning from the button handler. The menu may be
+		// removed before its next tick/paint. Serialize with an outstanding read,
+		// and give this write a token that can never be canceled by leaving Stats.
+		auto Token = WorkGate.Start(true);
+		auto Earlier = std::move(Work);
+		ActionRunning = true;
+		Pending = {};
+		LastRead = -10.;
 		Message.Reset();
+		Work = Async(EAsyncExecution::ThreadPool, [Worker = Worker, Token = std::move(Token),
+		        Earlier = std::move(Earlier), Action = FAction{Kind,Id,std::move(Bytes),std::move(Expected)}]() mutable {
+			if (Earlier.IsValid()) Earlier.Wait();
+			return Worker->Read({}, Action, [&] { return Token->load(); });
+		});
 	}
 	std::optional<FActionResult> Collect()
 	{
@@ -710,23 +720,19 @@ struct FCustomChartMenu
 		Visible = true;
 		if (Work.IsValid())
 		{
-			if (Pending != Next || NextAction.Kind != EAction::None) WorkGate.Invalidate();
+			if (Pending != Next) WorkGate.Invalidate();
 			return;
 		}
-		const bool DoAction = NextAction.Kind != EAction::None;
-		if (!DoAction && Next == Current && Now - LastRead < 2.) return;
+		if (Next == Current && Now - LastRead < 2.) return;
 		LastRead = Now;
 		for (auto It = Shown.Cards.begin(); It != Shown.Cards.end();)
 			if (std::find(Next.Visible.begin(), Next.Visible.end(), It->first) == Next.Visible.end())
 				It = Shown.Cards.erase(It);
 			else ++It;
 		Pending = Next;
-		auto Cancel = WorkGate.Start(DoAction);
-		ActionRunning = DoAction;
-		auto Action = std::exchange(NextAction, {});
-		Work = Async(EAsyncExecution::ThreadPool, [Worker = Worker, Cancel = std::move(Cancel), Next = std::move(Next),
-		                                          Action = std::move(Action)] {
-			return Worker->Read(Next, Action, [&] { return Cancel->load(); });
+		auto Cancel = WorkGate.Start(false);
+		Work = Async(EAsyncExecution::ThreadPool, [Worker = Worker, Cancel = std::move(Cancel), Next = std::move(Next)] {
+			return Worker->Read(Next, {}, [&] { return Cancel->load(); });
 		});
 	}
 };
@@ -813,7 +819,7 @@ void ChartPlot(const FPainter& P, const FCard& Card, float X, float Y, const FLi
 				End = X + T.At + W/2 + 7;
 				P.Text(X + T.At, Top + R.H + 16, Label, Font, Soft, EAlign::Centre);
 			}
-			P.Text(Left + R.W/2, Top + R.H + 40, P.Fit(ToText(Panel.XLabel), Font, R.W), Font, Muted, EAlign::Centre);
+			P.Text(Left + R.W/2, Top + R.H + Ch::AxisTitleOffset, P.Fit(ToText(Panel.XLabel), Font, R.W), Font, Muted, EAlign::Centre);
 			if (Panel.Name.empty())
 				P.Text(Left, Top - 9, P.Fit(ToText(Panel.YLabel), Font, R.W), Font, Muted);
 		}
@@ -1326,9 +1332,14 @@ void URideMenu::FinishChartAction()
 	{
 		if (Kind == EAction::Replace && Status == Fs::EFile::Conflict)
 		{
+			if (S.OriginalState == Live::EOriginal::Missing)
+			{
+				ChartFocus(TEXT("graph_save_copy"));
+				return;
+			}
 			S.Dialog = EChartDialog::Conflict;
-			S.DialogFocus = TEXT("graph_save");
-			ChartFocus(TEXT("graph_reload"));
+			S.DialogFocus = TEXT("graph_save_copy");
+			ChartFocus(TEXT("graph_confirm"));
 			return;
 		}
 		S.Dialog = EChartDialog::None;
@@ -2122,10 +2133,6 @@ void URideMenu::TickCustomCharts(float DeltaTime)
 	}
 	if (!OnStats)
 	{
-		// A click can queue a save just before the menu is switched, before it
-		// paints again. Dispatch that action even though its preview is gone.
-		if (CustomCharts && CustomCharts->NextAction.Kind != EAction::None && !CustomCharts->Work.IsValid())
-			CustomCharts->Request({}, FPlatformTime::Seconds());
 		ChartsOpened = 0;
 		return;
 	}
@@ -2380,6 +2387,13 @@ void URideMenu::FocusChartForTour(int32 Id)
 bool URideMenu::DriveChartEditorForTour(FStringView Step)
 {
 	if (Step==TEXT("place")) return PlaceChartForTour(0);
+	if (Step==TEXT("return-to-stats") && CustomCharts && GetVisibility()==ESlateVisibility::Collapsed)
+	{
+		// A save must finish even if the menu can neither tick nor paint.
+		if (CustomCharts->Work.IsValid() && !CustomCharts->Work.IsReady()) return false;
+		SetVisibility(ESlateVisibility::Visible);
+		return false; // Let the menu collect its completed action in the next tick.
+	}
 	if (!CustomCharts || !CustomCharts->Shown.Ready || CustomCharts->Busy()) return false;
 	auto& S=*CustomCharts;
 	const auto Do=[this](const FString& Key)
@@ -2496,9 +2510,9 @@ bool URideMenu::DriveChartEditorForTour(FStringView Step)
 	{
 		const bool Running=Step==TEXT("copy-and-leave");
 		if (Running && S.Work.IsValid()) return false;
-		if (!Do(Running ? TEXT("graph_save_copy") : TEXT("graph_save"))) return false;
-		if (Running) S.Request({},FPlatformTime::Seconds());
+		if (!Do(Running ? TEXT("graph_save_copy") : TEXT("graph_save")) || !S.ActionRunning) return false;
 		Show(ERideMenuPage::Start);
+		if (!Running) SetVisibility(ESlateVisibility::Collapsed);
 		return true;
 	}
 	if (Step==TEXT("return-to-stats"))
@@ -2551,12 +2565,11 @@ bool URideMenu::DriveChartEditorForTour(FStringView Step)
 	if (Step==TEXT("filter")) return Do(TEXT("graph_filter"));
 	if (Step==TEXT("workouts")) return Do(OptionKey(static_cast<int>(B::EFilter::Workouts)));
 	if (Step==TEXT("builder-list")) return S.List==EChartList::Metric &&
-	    S.Draft.Simple && S.Draft.Simple->Metric==B::EMetric::Load && S.Shown.Cards.contains(PreviewId) &&
-	    !S.Shown.Cards.at(PreviewId)->Plot.Shapes.empty();
+	    S.Draft.Simple && S.Draft.Simple->Metric==B::EMetric::Load && DraftReady() && !S.LastPreview->Plot.Shapes.empty();
 	if (Step==TEXT("list-back")) return Do(TEXT("graph_list_back"));
 	if (Step==TEXT("builder") || Step==TEXT("partly-editable"))
-		return S.Page==EChartPage::Builder && S.List==EChartList::None && S.Shown.Cards.contains(PreviewId) &&
-		    S.Draft.Partial()==(Step==TEXT("partly-editable")) && !S.Shown.Cards.at(PreviewId)->Plot.Shapes.empty();
+		return DraftReady() && S.List==EChartList::None &&
+		    S.Draft.Partial()==(Step==TEXT("partly-editable")) && !S.LastPreview->Plot.Shapes.empty();
 	if (Step==TEXT("cancel") || Step==TEXT("file-back")) return Do(TEXT("graph_cancel"));
 	if (Step==TEXT("discard")) return Do(TEXT("graph_confirm"));
 	if (Step==TEXT("zones")) return Do(PickerKey(2));

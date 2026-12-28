@@ -662,7 +662,7 @@ static void CompactCards()
 	assert(Ramp.Panels.size()==2);
 	const auto& Upper=Ramp.Panels[0];
 	const auto& Lower=Ramp.Panels[1];
-	assert(Upper.Plot.Y+Upper.Plot.H+33 < Lower.Plot.Y-9);
+	assert(Upper.Plot.Y+Upper.Plot.H+AxisTitleOffset+7 < Lower.Plot.Y-9);
 	assert(Upper.X.size()==Lower.X.size());
 	for (std::size_t I=0; I<Upper.X.size(); ++I)
 		assert(Upper.X[I].At==Lower.X[I].At && Upper.X[I].Label==Lower.X[I].Label);

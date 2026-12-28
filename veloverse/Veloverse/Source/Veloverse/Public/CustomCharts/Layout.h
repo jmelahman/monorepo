@@ -28,6 +28,7 @@ inline float SnapPixel(float At,float Scale) { return std::round(At*Scale)/Scale
 struct FTick { float At; std::string Label; };
 inline constexpr float AxisGutter = 91;
 inline constexpr float AxisEndGutter = 40;
+inline constexpr float AxisTitleOffset = 40;
 struct FLegend { std::string Text; std::string Role; int Variant; bool Ramp; bool Sized; bool Guide; };
 inline int ZonePaletteIndex(const FLegend& L)
 {
@@ -442,7 +443,6 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 	if (!V.Polar)
 	{
 		if (!Cells && V.X.Scale != EScale::Category) X.Pad=.028;
-		if (!Cells && V.Y.Scale != EScale::Category) Y.Pad=.080;
 	}
 	else Y.High = std::ceil(Y.High / std::max(1.,std::pow(10.,std::floor(std::log10(Y.High)))*.5)) *
 	                         std::max(1.,std::pow(10.,std::floor(std::log10(Y.High)))*.5);
@@ -470,11 +470,15 @@ inline bool LayoutView(const FChart& C, const FResult& R, const FView& V, int Vi
 	const int Lines = (static_cast<int>(Facets.size()) + Columns - 1) / Columns;
 	const float Width = Area.W / Columns, Height = Area.H / Lines;
 	if (Width < 230 || Height < 96) { Out.Small = true; return true; }
+	const float PlotHeight = Height - (V.Polar ? 63.f : 76.f);
+	// In a short facet, 8% alone may not even clear the radius of a dot.
+	if (!V.Polar && !Cells && V.Y.Scale != EScale::Category)
+		Y.Pad = std::max(.080, 8.5 / PlotHeight);
 	for (int I = 0; I < static_cast<int>(Facets.size()); ++I)
 	{
 		const float X0 = Area.X + (I % Columns) * Width, Y0 = Area.Y + (I / Columns) * Height;
 		const auto Gutter=Width<420 ? 72.f : AxisGutter;
-		FPanel P{{X0+Gutter,Y0+26.f,Width-Gutter-AxisEndGutter,Height-(V.Polar ? 63.f : 76.f)},
+		FPanel P{{X0+Gutter,Y0+26.f,Width-Gutter-AxisEndGutter,PlotHeight},
 		         Bins.empty() ? X.Ticks(Width < 500 ? 3 : 6, Imperial) : Bins,Y.Ticks(Height < 195 ? 3 : 5, Imperial),
 		         Facets.size()>1 ? CellLabel(C,R,FacetField,Facets[I]) : "",V.X.Label,V.Y.Label,V.Polar};
 		if (V.Polar)
