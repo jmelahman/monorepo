@@ -1,13 +1,12 @@
+use super::anchored_list::{place_after, AnchoredList};
 use crate::api::{Board, Column, Session, Ticket, TicketWait};
 use crate::harness;
 use crate::protocol::project_label;
 use crate::ticket_view::{agent_state, AgentStateSession};
 use crate::ui::widgets::{active_filter_count, filter_summary_label};
-use crate::ui::{
-    clear_box, sync_dropdown_model, OverviewBoardKey, OverviewColumnKey, OverviewTicketKey,
-    SelectedTicket, StudioWindow,
-};
+use crate::ui::{clear_box, sync_dropdown_model, OverviewTicketKey, SelectedTicket, StudioWindow};
 use gtk4::prelude::*;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -16,7 +15,25 @@ pub const OVERVIEW_WIDTH: i32 = 360;
 pub struct OverviewWidgets {
     pub root: gtk4::Box,
     pub filter_box: gtk4::Box,
-    pub tickets_box: gtk4::Box,
+    tickets_box: gtk4::Box,
+    list: AnchoredList,
+    rows: RefCell<HashMap<RowId, (Option<Row>, gtk4::Widget)>>,
+}
+
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+enum RowId {
+    Empty,
+    Board(i64),
+    Column(i64, i64),
+    Ticket(i64, i64),
+}
+
+#[derive(PartialEq, Eq)]
+enum Row {
+    Empty,
+    Board(String),
+    Column(String),
+    Ticket(OverviewTicketKey),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,10 +136,11 @@ pub fn build_overview_pane() -> OverviewWidgets {
         .margin_bottom(16)
         .build();
 
+    let list = AnchoredList::new(&tickets_box);
     let tickets_scroll = gtk4::ScrolledWindow::builder()
         .vexpand(true)
         .hscrollbar_policy(gtk4::PolicyType::Never)
-        .child(&tickets_box)
+        .child(&list)
         .build();
 
     root.append(&header);
@@ -132,6 +150,8 @@ pub fn build_overview_pane() -> OverviewWidgets {
         root,
         filter_box,
         tickets_box,
+        list,
+        rows: RefCell::default(),
     }
 }
 
@@ -302,7 +322,7 @@ impl StudioWindow {
     pub(super) fn render_overview_list(self: &Rc<Self>) {
         self.render_overview_filters();
 
-        let board_keys: Vec<OverviewBoardKey> = {
+        let rows = {
             let st = self.state.borrow();
             let projects = st.project_boards();
             let waiting: HashSet<(i64, &str)> = st
@@ -321,14 +341,11 @@ impl StudioWindow {
                 })
                 .collect();
 
-            let mut out = Vec::with_capacity(visible_boards.len());
+            let mut out = Vec::new();
             for board in visible_boards {
                 let label = project_label(board, st.director_board.as_ref()).to_uppercase();
+                out.push((RowId::Board(board.id), Row::Board(label)));
                 let Some(bs) = st.board_states.get(&board.id) else {
-                    out.push(OverviewBoardKey {
-                        label,
-                        columns: Vec::new(),
-                    });
                     continue;
                 };
 
@@ -345,7 +362,6 @@ impl StudioWindow {
                 let session_by_ticket: HashMap<i64, &Session> =
                     bs.sessions.iter().map(|s| (s.ticket_id, s)).collect();
 
-                let mut col_keys = Vec::new();
                 for col in cols {
                     let mut tickets: Vec<&Ticket> = bs
                         .tickets
@@ -357,7 +373,10 @@ impl StudioWindow {
                     }
                     tickets.sort_by_key(|t| t.position);
 
-                    let mut ticket_keys = Vec::with_capacity(tickets.len());
+                    out.push((
+                        RowId::Column(board.id, col.id),
+                        Row::Column(format!("{}  {}", col.name, tickets.len())),
+                    ));
                     for ticket in tickets {
                         let is_waiting = waiting.contains(&(board.id, ticket.slug.as_str()));
                         let sess = session_by_ticket.get(&ticket.id).copied();
@@ -374,132 +393,180 @@ impl StudioWindow {
                                 board_id: board.id,
                                 ticket_id: ticket.id,
                             });
-                        ticket_keys.push(OverviewTicketKey {
-                            board_id: board.id,
-                            ticket_id: ticket.id,
-                            title: ticket.title.clone(),
-                            badge_label: tag.as_ref().map(|t| t.label.clone()),
-                            badge_class: tag.as_ref().map(|t| t.css_class),
-                            badge_tooltip: tag.as_ref().and_then(|t| t.tooltip.clone()),
-                            badge_harness: tag.as_ref().and_then(|t| t.harness.clone()),
-                            selected: is_selected,
-                        });
+                        out.push((
+                            RowId::Ticket(board.id, ticket.id),
+                            Row::Ticket(OverviewTicketKey {
+                                board_id: board.id,
+                                ticket_id: ticket.id,
+                                title: ticket.title.clone(),
+                                badge_label: tag.as_ref().map(|t| t.label.clone()),
+                                badge_class: tag.as_ref().map(|t| t.css_class),
+                                badge_tooltip: tag.as_ref().and_then(|t| t.tooltip.clone()),
+                                badge_harness: tag.as_ref().and_then(|t| t.harness.clone()),
+                                selected: is_selected,
+                            }),
+                        ));
                     }
-
-                    col_keys.push(OverviewColumnKey {
-                        name: col.name.clone(),
-                        tickets: ticket_keys,
-                    });
                 }
-
-                out.push(OverviewBoardKey {
-                    label,
-                    columns: col_keys,
-                });
+            }
+            if out.is_empty() {
+                out.push((RowId::Empty, Row::Empty));
             }
             out
         };
 
-        if self.last_rendered_overview.borrow().as_ref() == Some(&board_keys) {
-            return;
-        }
-        *self.last_rendered_overview.borrow_mut() = Some(board_keys.clone());
-        clear_box(&self.overview.tickets_box);
-
-        if board_keys.is_empty() {
-            let empty = gtk4::Label::builder()
-                .label("No boards found.")
-                .css_classes(["text-dim", "mono"])
-                .margin_top(24)
-                .build();
-            self.overview.tickets_box.append(&empty);
-            return;
-        }
-
-        for board in board_keys {
-            let group = gtk4::Box::builder()
-                .orientation(gtk4::Orientation::Vertical)
-                .spacing(0)
-                .build();
-
-            let board_hdr = gtk4::Label::builder()
-                .label(&board.label)
-                .css_classes(["board-group-header"])
-                .halign(gtk4::Align::Start)
-                .build();
-            group.append(&board_hdr);
-
-            for col in board.columns {
-                let col_lbl = gtk4::Label::builder()
-                    .label(format!("{}  {}", col.name, col.tickets.len()))
-                    .css_classes(["column-group-header"])
-                    .halign(gtk4::Align::Start)
-                    .build();
-                group.append(&col_lbl);
-
-                for ticket in col.tickets {
-                    let row_box = gtk4::Box::builder()
-                        .orientation(gtk4::Orientation::Horizontal)
-                        .spacing(10)
-                        .build();
-
-                    let title_lbl = gtk4::Label::builder()
-                        .label(&ticket.title)
-                        .halign(gtk4::Align::Start)
-                        .xalign(0.0)
-                        .hexpand(true)
-                        .ellipsize(gtk4::pango::EllipsizeMode::End)
-                        .build();
-                    row_box.append(&title_lbl);
-
-                    if let (Some(label), Some(css_class)) =
-                        (ticket.badge_label.as_deref(), ticket.badge_class)
-                    {
-                        let badge: gtk4::Widget = match ticket.badge_harness.as_deref() {
-                            Some(harness) => {
-                                harness::harness_badge(harness, label, 12, &[css_class]).upcast()
-                            }
-                            None => gtk4::Label::builder()
-                                .label(label)
-                                .css_classes([css_class])
-                                .halign(gtk4::Align::End)
-                                .hexpand(false)
-                                .build()
-                                .upcast(),
-                        };
-                        if let Some(tip) = ticket.badge_tooltip.as_deref() {
-                            badge.set_tooltip_text(Some(tip));
-                        }
-                        row_box.append(&badge);
-                    }
-
-                    let btn = gtk4::Button::builder()
-                        .child(&row_box)
-                        .focus_on_click(false)
-                        .css_classes(["ticket-row"])
-                        .tooltip_text(&ticket.title)
-                        .build();
-
-                    if ticket.selected {
-                        btn.add_css_class("ticket-row-selected");
-                    }
-
-                    let weak = Rc::downgrade(self);
-                    let bid = ticket.board_id;
-                    let tid = ticket.ticket_id;
-                    btn.connect_clicked(move |_| {
-                        if let Some(s) = weak.upgrade() {
-                            s.open_ticket(bid, tid, None);
-                        }
-                    });
-
-                    group.append(&btn);
-                }
+        let weak = Rc::downgrade(self);
+        self.overview.render(rows, move |bid, tid| {
+            if let Some(s) = weak.upgrade() {
+                s.open_ticket(bid, tid, None);
             }
+        });
+    }
+}
 
-            self.overview.tickets_box.append(&group);
+impl OverviewWidgets {
+    pub(super) fn reset(&self) {
+        clear_box(&self.tickets_box);
+        self.rows.borrow_mut().clear();
+    }
+
+    fn render(&self, next: Vec<(RowId, Row)>, open: impl Fn(i64, i64) + Clone + 'static) {
+        let mut rows = self.rows.borrow_mut();
+        let mut child = self.tickets_box.first_child();
+        if rows.len() == next.len()
+            && next.iter().all(|(id, row)| {
+                let Some((old, widget)) = rows.get(id) else {
+                    return false;
+                };
+                if old.as_ref() != Some(row) || child.as_ref() != Some(widget) {
+                    return false;
+                }
+                child = widget.next_sibling();
+                true
+            })
+        {
+            return;
+        }
+        let ids: HashSet<_> = next.iter().map(|(id, _)| *id).collect();
+        let widgets: HashSet<_> = rows
+            .iter()
+            .filter(|(id, _)| ids.contains(id))
+            .map(|(_, (_, widget))| widget)
+            .collect();
+        self.list.preserve(
+            std::iter::successors(self.tickets_box.first_child(), |row| row.next_sibling())
+                .filter(|widget| widgets.contains(widget)),
+        );
+        rows.retain(|id, (_, widget)| {
+            if !ids.contains(id) {
+                self.tickets_box.remove(widget);
+                return false;
+            }
+            true
+        });
+        let mut previous = None;
+        for (id, row) in next {
+            let (old, widget) = rows.entry(id).or_insert_with(|| {
+                let widget = match id {
+                    RowId::Ticket(bid, tid) => {
+                        let button = gtk4::Button::builder()
+                            .focus_on_click(false)
+                            .css_classes(["ticket-row"])
+                            .build();
+                        let open = open.clone();
+                        button.connect_clicked(move |_| open(bid, tid));
+                        button.upcast()
+                    }
+                    _ => {
+                        let label = gtk4::Label::new(None);
+                        match id {
+                            RowId::Empty => {
+                                label.add_css_class("text-dim");
+                                label.add_css_class("mono");
+                                label.set_margin_top(24);
+                            }
+                            RowId::Board(_) => label.add_css_class("board-group-header"),
+                            RowId::Column(..) => label.add_css_class("column-group-header"),
+                            RowId::Ticket(..) => unreachable!(),
+                        }
+                        if id != RowId::Empty {
+                            label.set_halign(gtk4::Align::Start);
+                        }
+                        label.upcast()
+                    }
+                };
+                (None, widget)
+            });
+            if old.as_ref() != Some(&row) {
+                match &row {
+                    Row::Ticket(ticket) => {
+                        let Some(button) = widget.downcast_ref::<gtk4::Button>() else {
+                            continue;
+                        };
+                        if let Some(Row::Ticket(old)) = old {
+                            old.selected = ticket.selected;
+                        }
+                        if old.as_ref() != Some(&row) {
+                            button.set_child(Some(&row_contents(ticket)));
+                            button.set_tooltip_text(Some(&ticket.title));
+                        }
+                        if ticket.selected {
+                            button.add_css_class("ticket-row-selected");
+                        } else {
+                            button.remove_css_class("ticket-row-selected");
+                        }
+                    }
+                    _ => {
+                        let title = match &row {
+                            Row::Board(title) | Row::Column(title) => title,
+                            _ => "No boards found.",
+                        };
+                        if let Some(label) = widget.downcast_ref::<gtk4::Label>() {
+                            label.set_label(title);
+                        }
+                    }
+                }
+                *old = Some(row);
+            }
+            place_after(&self.tickets_box, widget, previous.as_ref());
+            previous = Some(widget.clone());
         }
     }
+}
+
+fn row_contents(ticket: &OverviewTicketKey) -> gtk4::Box {
+    let row_box = gtk4::Box::builder()
+        .orientation(gtk4::Orientation::Horizontal)
+        .spacing(10)
+        .build();
+
+    let title_lbl = gtk4::Label::builder()
+        .label(&ticket.title)
+        .halign(gtk4::Align::Start)
+        .xalign(0.0)
+        .hexpand(true)
+        .ellipsize(gtk4::pango::EllipsizeMode::End)
+        .build();
+    row_box.append(&title_lbl);
+
+    if let (Some(label), Some(css_class)) = (ticket.badge_label.as_deref(), ticket.badge_class) {
+        let badge: gtk4::Widget = match ticket.badge_harness.as_deref() {
+            Some(harness) => harness::harness_badge(harness, label, 12, &[css_class]).upcast(),
+            None => gtk4::Label::builder()
+                .label(label)
+                .css_classes([css_class])
+                .halign(gtk4::Align::End)
+                .hexpand(false)
+                .build()
+                .upcast(),
+        };
+        if let Some(tip) = ticket.badge_tooltip.as_deref() {
+            badge.set_tooltip_text(Some(tip));
+        }
+        row_box.append(&badge);
+    }
+
+    row_box
 }
 
 #[cfg(test)]

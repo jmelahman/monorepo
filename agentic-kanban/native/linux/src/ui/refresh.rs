@@ -94,9 +94,9 @@ impl StudioWindow {
         self.image_in_flight.borrow_mut().clear();
         *self.answers.borrow_mut() = Default::default();
         *self.last_rendered_inbox.borrow_mut() = (Vec::new(), Vec::new(), 0);
-        *self.last_rendered_board.borrow_mut() = None;
+        self.board_view.reset();
         *self.last_rendered_overview_filters.borrow_mut() = None;
-        *self.last_rendered_overview.borrow_mut() = None;
+        self.overview.reset();
         *self.last_rendered_ticket_info.borrow_mut() = None;
         *self.last_rendered_ticket_question.borrow_mut() = None;
         *self.last_rendered_progress_thumbs.borrow_mut() = None;

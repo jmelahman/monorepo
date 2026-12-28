@@ -1,3 +1,4 @@
+mod anchored_list;
 mod board;
 mod chart;
 mod confirm_modal;
@@ -243,9 +244,7 @@ pub struct StudioWindow {
     last_staff_probe: RefCell<Option<(i64, String, bool)>>,
     answers: RefCell<AnswerState>,
     last_rendered_inbox: RefCell<(Vec<String>, Vec<InboxItem>, u64)>,
-    last_rendered_board: RefCell<Option<Vec<BoardColumnKey>>>,
     last_rendered_overview_filters: RefCell<Option<OverviewFiltersKey>>,
-    last_rendered_overview: RefCell<Option<Vec<OverviewBoardKey>>>,
     last_rendered_ticket_info: RefCell<Option<TicketInfoKey>>,
     last_rendered_ticket_question: RefCell<Option<(String, InboxItem, u64)>>,
     last_rendered_ticket_diff: RefCell<Option<TicketDiffKey>>,

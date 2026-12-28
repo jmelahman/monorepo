@@ -60,18 +60,6 @@ pub(crate) struct OverviewTicketKey {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct OverviewColumnKey {
-    pub name: String,
-    pub tickets: Vec<OverviewTicketKey>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct OverviewBoardKey {
-    pub label: String,
-    pub columns: Vec<OverviewColumnKey>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ProgressThumbKey {
     pub still: progress::BoardProgressStill,
     pub board_id: i64,
