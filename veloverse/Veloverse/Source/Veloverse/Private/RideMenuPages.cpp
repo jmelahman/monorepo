@@ -219,10 +219,10 @@ struct FRiderSlide
 	bool bMass; // kilograms, shown and stepped in pounds under imperial
 };
 const FRiderSlide RiderSlides[] = {
-	{TEXT("ftp"), TEXT("FTP"), TEXT("The power you can hold for an hour"), 100.f, 450.f, 5.f, &FRideProfile::Ftp, false,
-	 TEXT("W"), false},
 	{TEXT("weight"), TEXT("Weight"), TEXT("Sets how hard the climbs feel"), 40.f, 150.f, 0.5f,
 	 &FRideProfile::WeightKg, true, TEXT("kg"), true},
+	{TEXT("ftp"), TEXT("FTP"), TEXT("The power you can hold for an hour"), 100.f, 450.f, 5.f, &FRideProfile::Ftp, false,
+	 TEXT("W"), false},
 	{TEXT("maxhr"), TEXT("Max heart rate"), TEXT("Sets the heart-rate zones"), 150.f, 215.f, 1.f, nullptr, false,
 	 TEXT("bpm"), false},
 	{TEXT("bike"), TEXT("Bike"), TEXT("The bike's weight"), 6.f, 20.f, 0.5f, &FRideProfile::BikeKg, true, TEXT("kg"),
@@ -231,8 +231,8 @@ const FRiderSlide RiderSlides[] = {
 // The welcome asks for the first three; a hint for a rider who doesn't know the number. The FTP's
 // is written in PaintSetUp, from the weight above it.
 const TCHAR* const SetUpHints[] = {
-	TEXT(""),
 	TEXT("Without the bike. Sets how hard the climbs feel"),
+	TEXT(""),
 	TEXT("Sets your heart-rate zones. If unsure, 220 minus your age"),
 };
 } // namespace
@@ -6051,13 +6051,17 @@ void URideMenu::PaintRiderSlider(FPaintContext& C, int32 Which, float X, float C
 		if (ARidePawn* R = M->Rider())
 		{
 			FRideProfile Changed = R->Profile;
-			// In the welcome, an FTP still at the suggestion for the old weight follows the new one.
-			if (Sp->Field == &FRideProfile::WeightKg && M->NeedsSetUp() &&
-			    FMath::IsNearlyEqual(Changed.Ftp, SuggestedFtp(Changed.WeightKg)))
+			if (Sp->Field == &FRideProfile::Ftp)
 			{
-				Changed.Ftp = SuggestedFtp(NewValue);
+				Veloverse::ChooseFtp(NewValue, Changed.Ftp, Changed.bFtpChosen);
 			}
-			if (Sp->Field)
+			else if (Sp->Field == &FRideProfile::WeightKg)
+			{
+				Changed.Ftp = Veloverse::FtpAfterWeightChange(
+				    NewValue, Changed.Ftp, Changed.bFtpChosen, Changed.bSetUp);
+				Changed.WeightKg = NewValue;
+			}
+			else if (Sp->Field)
 			{
 				Changed.*(Sp->Field) = NewValue;
 			}
@@ -6120,13 +6124,13 @@ void URideMenu::PaintSetUp(FPaintContext& C) const
 		const float TextW = Right - Left - SliderW - 32.f;
 		P.Text(Left, Cy - 16.f, RiderSlides[I].Name, P.Font("Bold", 20.f), Ink);
 		FString Hint = SetUpHints[I];
-		if (I == 0)
+		if (RiderSlides[I].Field == &FRideProfile::Ftp)
 		{
 			const ARidePawn* R = M->Rider();
 			const float Kg = R && R->Profile.WeightKg > 20.f ? R->Profile.WeightKg : 80.f;
 			Hint = FString::Printf(
 			    TEXT("The power you can hold for an hour. If you don't know, %d W is a rough estimate"),
-			    FMath::RoundToInt(SuggestedFtp(Kg)));
+			    FMath::RoundToInt(Veloverse::SuggestedFtp(Kg)));
 		}
 		P.Wrap(Left, Cy + 10.f, TextW, 20.f, Hint, P.Font("Medium", 15.f), Muted, 2);
 		PaintRiderSlider(C, I, Right - SliderW, Cy, SliderW);

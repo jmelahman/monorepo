@@ -210,6 +210,11 @@ FRideProfile FRideProfile::Load()
 		O->TryGetBoolField(TEXT("imperial"), Profile.bImperial);
 		O->TryGetBoolField(TEXT("erg"), Profile.bErg);
 		O->TryGetBoolField(TEXT("set_up"), Profile.bSetUp);
+		O->TryGetBoolField(TEXT("ftp_chosen"), Profile.bFtpChosen);
+		if (!Profile.bSetUp)
+		{
+			Profile.bFtpChosen = Veloverse::RestoreFtpChoice(Profile.WeightKg, Profile.Ftp, Profile.bFtpChosen);
+		}
 		if (O->TryGetNumberField(TEXT("fov"), Value))
 		{
 			Profile.Fov = FMath::Clamp(static_cast<float>(Value), 45.f, 100.f);
@@ -386,6 +391,7 @@ void FRideProfile::Save() const
 	O->SetBoolField(TEXT("imperial"), bImperial);
 	O->SetBoolField(TEXT("erg"), bErg);
 	O->SetBoolField(TEXT("set_up"), bSetUp);
+	O->SetBoolField(TEXT("ftp_chosen"), bFtpChosen);
 	O->SetNumberField(TEXT("fov"), Fov);
 	O->SetNumberField(TEXT("difficulty"), Difficulty);
 	O->SetNumberField(TEXT("weather"), Weather);

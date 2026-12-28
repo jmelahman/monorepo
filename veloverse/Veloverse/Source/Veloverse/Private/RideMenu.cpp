@@ -299,7 +299,7 @@ FString URideMenu::DefaultFocus() const
 {
 	switch (Current)
 	{
-	case ERideMenuPage::Start: return NeedsSetUp() ? TEXT("su_ftp") : TEXT("ride");
+	case ERideMenuPage::Start: return NeedsSetUp() ? TEXT("weight") : TEXT("ride");
 	case ERideMenuPage::Routes: return TEXT("start");
 	case ERideMenuPage::Workouts: return TEXT("wk_start");
 	case ERideMenuPage::Sensors: return TEXT("routes");

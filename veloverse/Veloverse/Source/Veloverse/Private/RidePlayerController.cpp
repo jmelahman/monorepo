@@ -1041,8 +1041,9 @@ void ARidePlayerController::SharedTour()
 
 void ARidePlayerController::Tour()
 {
-	// -RideTourCredits takes just the start screen and Settings > Credits.
-	if (FParse::Param(FCommandLine::Get(), TEXT("RideTourCredits")))
+	// -RideTourSetup takes just the welcome on an unfinished profile; -RideTourCredits also visits Credits.
+	static const bool bSetupOnly = FParse::Param(FCommandLine::Get(), TEXT("RideTourSetup"));
+	if (bSetupOnly || FParse::Param(FCommandLine::Get(), TEXT("RideTourCredits")))
 	{
 		float Settle = 0.f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideTourSettle="), Settle);
@@ -1050,14 +1051,19 @@ void ARidePlayerController::Tour()
 		{
 			return;
 		}
-		if (TourStep == 1)
+		if (bSetupOnly && TourStep > 0)
+		{
+			Quit();
+		}
+		else if (TourStep == 1)
 		{
 			Open(ERideMenuPage::Settings);
 			Menu->SetTab(ERideSettingsTab::Credits);
 		}
 		else if (TourStep == 0 || TourStep == 3)
 		{
-			const FString File = TourDir / (TourStep == 0 ? TEXT("start.png") : TEXT("credits.png"));
+			const FString File = TourDir / (bSetupOnly ? TEXT("setup.png") :
+			                                TourStep == 0 ? TEXT("start.png") : TEXT("credits.png"));
 			FScreenshotRequest::RequestScreenshot(File, true, false);
 			UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
 		}

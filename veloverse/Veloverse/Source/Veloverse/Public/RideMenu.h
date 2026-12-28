@@ -500,7 +500,7 @@ private:
 	void PaintRouteBuilder(FPaintContext& C) const;
 	void PaintFirstLaunchQuality(FPaintContext& C) const;
 	void PaintSetUp(FPaintContext& C) const; // the first run's welcome: FTP, weight, max heart rate
-	// One of the rider's sliders (RiderSlides: FTP, weight, max heart rate, bike) at X..X+Wd.
+	// One of the rider's sliders (RiderSlides: weight, FTP, max heart rate, bike) at X..X+Wd.
 	void PaintRiderSlider(FPaintContext& C, int32 Which, float X, float Cy, float Wd) const;
 
 	void PaintNoTrainer(FPaintContext& C) const; // StartRide's warning

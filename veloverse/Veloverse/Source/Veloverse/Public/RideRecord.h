@@ -13,16 +13,9 @@
 #include "RideReview.h"
 #include "RideStats.h"
 #include "RiderKit.h"
+#include "RiderSetup.h"
 
 #include <vector>
-
-// The FTP the welcome suggests for a rider's weight, and the rough estimate its hint names: 2.2 W
-// per kg, to the FTP slider's 5 W, kept within 160-200 W. Set low, so a beginner who doesn't know
-// their number isn't given workouts and climbs they can't hold.
-inline float SuggestedFtp(float WeightKg)
-{
-	return FMath::Clamp(FMath::RoundToFloat(2.2f * WeightKg / 5.f) * 5.f, 160.f, 200.f);
-}
 
 struct FRideProfile
 {
@@ -36,6 +29,7 @@ struct FRideProfile
 	// the profile file: first-launch quality detection saves the profile before the welcome, and a
 	// profile from an older build never had the welcome.
 	bool bSetUp = false;
+	bool bFtpChosen = false;     // an explicit FTP, even when it equals the setup suggestion
 
 	// The settings that ride with the rider (the screen's own are in GameUserSettings.ini).
 	bool bImperial = false;    // miles, mph and feet (Units.h)
