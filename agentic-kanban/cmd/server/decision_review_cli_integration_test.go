@@ -115,6 +115,24 @@ func TestDecisionReviewCLI(t *testing.T) {
 		t.Fatalf("expected no unreviewed calls, got:\n%s", out)
 	}
 
+	// Reviewing a timed-out call fails with 409.
+	timeoutID, err := store.RecordDecisionCall(t.Context(), systemone.Call{
+		CallSite: systemone.SiteErrorPreTriage,
+		Subject:  "slow-err",
+		Backend:  "kev",
+		Model:    "kev-4b",
+		Latency:  30 * time.Second,
+		Status:   systemone.StatusTimeout,
+		Error:    "context deadline exceeded",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := run("review", strconv.FormatInt(timeoutID, 10), "wrong"); err == nil ||
+		!strings.Contains(err.Error(), "409") || !strings.Contains(err.Error(), "timeout") {
+		t.Fatalf("review timeout err = %v; want 409 mentioning timeout", err)
+	}
+
 	// Keep unused import check clean when extending tests.
 	_ = http.StatusOK
 }

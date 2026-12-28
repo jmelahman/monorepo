@@ -471,7 +471,8 @@ func TestInsightsDecisionAccuracyAndOtherModels(t *testing.T) {
 						{"call_site":"error_pretriage","model":"kev-4b","calls":6,"answered":6,"applied":6,"hit_rate":1.0,"answered_rate":1.0,"latency_p95_ms":420,"reviewed":4,"correct":3,"wrong":1,"accuracy":0.75}
 					],
 					"other_models":[
-						{"call_site":"finished_triage","model":"kev-0.8b","calls":10,"answered":10,"applied":10,"hit_rate":1.0,"answered_rate":1.0,"latency_p95_ms":1900,"reviewed":10,"correct":5,"wrong":5,"accuracy":0.5}
+						{"call_site":"finished_triage","model":"kev-0.8b","calls":10,"answered":10,"applied":10,"hit_rate":1.0,"answered_rate":1.0,"latency_p95_ms":1900,"reviewed":10,"correct":5,"wrong":5,"accuracy":0.5},
+						{"call_site":"finished_triage","model":"","calls":1,"answered":0,"timeouts":1,"errors":1,"applied":0,"hit_rate":0,"answered_rate":0,"latency_p95_ms":30000}
 					]
 				}
 			}`)
@@ -493,6 +494,8 @@ func TestInsightsDecisionAccuracyAndOtherModels(t *testing.T) {
 		"accuracy too few reviewed (4)",
 		"Decision other finished_triage (kev-0.8b)",
 		"accuracy 50% of 10 reviewed",
+		"Decision other finished_triage (unknown model)",
+		"(1 timeouts)",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("insights output missing %q:\n%s", want, out)

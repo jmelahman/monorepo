@@ -153,7 +153,7 @@ func NewMux(d Deps) http.Handler {
 		procRoot:         cmp.Or(d.ProcRoot, "/proc"),
 		director:         d.Director,
 		triage:           systemone.Record(d.Triage, systemone.SiteFinishedTriage, d.Store),
-		decisionModel:    resolveDecisionModel(d.DecisionModel, d.Triage),
+		decisionModel:    strings.TrimSpace(d.DecisionModel),
 		metaReviewRunner: d.MetaReviewRunner,
 		deployCfg:        d.Deploy,
 		feed:             activity.New(),

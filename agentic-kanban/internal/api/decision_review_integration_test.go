@@ -117,10 +117,29 @@ func TestDecisionReviewAPIAuthAndWorkflow(t *testing.T) {
 		t.Fatalf("show missing full probabilities: %+v", detail.Answer)
 	}
 
-	// Reviewing a timed-out call is rejected (timeouts never count as wrong).
+	// Reviewing a timed-out or errored call is rejected with 409 Conflict
+	// (timeouts and errors never count as wrong answers).
 	toResp := e.sendAs(http.MethodPost, fmt.Sprintf("/api/decisions/%d/review", timeoutID), map[string]any{"verdict": "wrong"}, asDirector)
-	if toResp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("reviewing timeout call status=%d, want 400: %s", toResp.StatusCode, readBody(t, toResp))
+	if toResp.StatusCode != http.StatusConflict {
+		t.Fatalf("reviewing timeout call status=%d, want 409: %s", toResp.StatusCode, readBody(t, toResp))
+	}
+	errCallID, err := e.store.RecordDecisionCall(ctx, systemone.Call{
+		CallSite: systemone.SiteErrorPreTriage,
+		BoardID:  2,
+		Subject:  "http-500",
+		Backend:  "kev",
+		Model:    "kev-4b",
+		Latency:  50 * time.Millisecond,
+		Status:   systemone.StatusError,
+		Error:    "http 500",
+		At:       now.Add(-20 * time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	errResp := e.sendAs(http.MethodPost, fmt.Sprintf("/api/decisions/%d/review", errCallID), map[string]any{"verdict": "correct"}, asDirector)
+	if errResp.StatusCode != http.StatusConflict {
+		t.Fatalf("reviewing error call status=%d, want 409: %s", errResp.StatusCode, readBody(t, errResp))
 	}
 
 	// Multi-question call requires --question.
@@ -176,7 +195,7 @@ func TestDecisionReviewAPIAuthAndWorkflow(t *testing.T) {
 	if err := json.Unmarshal(readBody(t, modelResp), &listed); err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Calls) != 2 || listed.Calls[0].ID != timeoutID || listed.Calls[1].ID != checkinID {
+	if len(listed.Calls) != 3 || listed.Calls[0].ID != timeoutID || listed.Calls[1].ID != errCallID || listed.Calls[2].ID != checkinID {
 		t.Fatalf("model=kev-4b list = %+v", listed.Calls)
 	}
 }

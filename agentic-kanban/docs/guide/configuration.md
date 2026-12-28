@@ -271,7 +271,7 @@ The director or user can inspect recorded calls and record whether each answer
 matched what really happened (`correct`, `wrong`, or `unsure`, stored in
 `decision_reviews`) using [`kanban decision`](/reference/cli#decision) or the
 [`/api/decisions`](/reference/api#decision-call-review) endpoints. Workers are
-refused (`403`), and timeouts or errors cannot be marked wrong (`409`).
+refused (`403`), and timeouts or errors cannot be reviewed (`409`).
 
 Rows and their reviews are kept for **90 days** and capped at the newest
 **50,000**; each write prunes the rest. `--in-memory` discards them on shutdown

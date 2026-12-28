@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -217,4 +218,136 @@ func TestInsightsDecisionAccuracyAndModelSeparation(t *testing.T) {
 	if old.Model != "kev-0.8b" || old.Calls != 5 || old.Reviewed != 5 || old.Wrong != 5 || old.Accuracy == nil || *old.Accuracy != 0 {
 		t.Fatalf("other model = %+v", old)
 	}
+}
+
+// TestInsightsDecisionUnsetModelNeverLetsUnnamedTimeoutWin pins two cases when
+// [decision].model is unset:
+//  1. 12 reviewed kev-4b answers followed by a newer timeout with model "" must
+//     keep kev-4b primary in Sites and surface the unnamed timeout separately
+//     as "unknown model" (never letting "" win over a named model).
+//  2. Once the running backend reports a model (Kev.Model()), Insights prefers
+//     that reported model over whichever model happened to have the newest row.
+func TestInsightsDecisionUnsetModelNeverLetsUnnamedTimeoutWin(t *testing.T) {
+	ans := systemone.AnswerJSON(systemone.Result{
+		"review_depth": {
+			Type: systemone.KindChoice, Choice: "full read", Confidence: 0.85,
+			Probabilities: map[string]float64{"skim the diff": 0.1, "full read": 0.85, "full read plus rerun checks": 0.05},
+		},
+	})
+
+	t.Run("unnamed newer timeout does not displace kev-4b", func(t *testing.T) {
+		e := newEnv(t) // unset DecisionModel, no backend reporting yet
+		ctx := t.Context()
+		now := time.Now().UTC()
+
+		for i := range 12 {
+			id, err := e.store.RecordDecisionCall(ctx, systemone.Call{
+				CallSite: systemone.SiteFinishedTriage,
+				Backend:  "kev",
+				Model:    "kev-4b",
+				Latency:  900 * time.Millisecond,
+				Answer:   ans,
+				Status:   systemone.StatusOK,
+				At:       now.Add(-time.Hour + time.Duration(i)*time.Minute),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			verdict := db.DecisionVerdictCorrect
+			if i >= 10 {
+				verdict = db.DecisionVerdictWrong
+			}
+			if _, err := e.store.UpsertDecisionReview(ctx, db.DecisionReview{
+				CallID: id, QuestionID: "review_depth", Verdict: verdict, Reviewer: "director",
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// Newer timeout recorded after restart before Kev answered once -> model "".
+		if _, err := e.store.RecordDecisionCall(ctx, systemone.Call{
+			CallSite: systemone.SiteFinishedTriage,
+			Backend:  "kev",
+			Model:    "",
+			Latency:  30 * time.Second,
+			Status:   systemone.StatusTimeout,
+			Error:    "context deadline exceeded",
+			At:       now.Add(-5 * time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		resp := e.get("/api/insights?hours=24")
+		body := readBody(t, resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("insights status=%d: %s", resp.StatusCode, body)
+		}
+		var got api.InsightsResponse
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		d := got.Decision
+		if len(d.Sites) != 1 || d.Sites[0].Model != "kev-4b" || d.Sites[0].Calls != 12 || d.Sites[0].Reviewed != 12 {
+			t.Fatalf("sites = %+v; want kev-4b with 12 reviewed answers", d.Sites)
+		}
+		if d.Sites[0].Accuracy == nil || *d.Sites[0].Accuracy != 10.0/12.0 {
+			t.Fatalf("kev-4b accuracy = %v; want 10/12", d.Sites[0].Accuracy)
+		}
+		if len(d.OtherModels) != 1 || d.OtherModels[0].Model != api.DecisionUnknownModel ||
+			d.OtherModels[0].Calls != 1 || d.OtherModels[0].Timeouts != 1 {
+			t.Fatalf("other_models = %+v; want 1 timeout under %q", d.OtherModels, api.DecisionUnknownModel)
+		}
+	})
+
+	t.Run("prefers model last reported by running backend over newest call", func(t *testing.T) {
+		kevSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"model":"kev-4b","answers":{"q":{"type":"noul","noul":0.7}}}`))
+		}))
+		t.Cleanup(kevSrv.Close)
+
+		kev := systemone.NewKev(kevSrv.URL)
+		e := newEnvWith(t, kanbantest.Options{Triage: kev})
+		ctx := t.Context()
+		now := time.Now().UTC()
+
+		// Older kev-4b call and newer kev-0.8b call in the database.
+		if _, err := e.store.RecordDecisionCall(ctx, systemone.Call{
+			CallSite: systemone.SiteFinishedTriage, Backend: "kev", Model: "kev-4b",
+			Latency: 500 * time.Millisecond, Answer: ans, Status: systemone.StatusOK, At: now.Add(-2 * time.Hour),
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.store.RecordDecisionCall(ctx, systemone.Call{
+			CallSite: systemone.SiteFinishedTriage, Backend: "kev", Model: "kev-0.8b",
+			Latency: 500 * time.Millisecond, Answer: ans, Status: systemone.StatusOK, At: now.Add(-5 * time.Minute),
+		}); err != nil {
+			t.Fatal(err)
+		}
+
+		// The running Kev backend answers once and reports "kev-4b".
+		if _, err := kev.Ask(ctx, "state", []systemone.Question{{ID: "q", Type: systemone.KindNoul, Instructions: "x"}}); err != nil {
+			t.Fatal(err)
+		}
+
+		resp := e.get("/api/insights?hours=24")
+		body := readBody(t, resp)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("insights status=%d: %s", resp.StatusCode, body)
+		}
+		var got api.InsightsResponse
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		d := got.Decision
+		if d.ConfiguredModel != "kev-4b" {
+			t.Fatalf("configured_model = %q; want kev-4b from running backend", d.ConfiguredModel)
+		}
+		if len(d.Sites) != 1 || d.Sites[0].Model != "kev-4b" {
+			t.Fatalf("sites = %+v; want kev-4b primary", d.Sites)
+		}
+		if len(d.OtherModels) != 1 || d.OtherModels[0].Model != "kev-0.8b" {
+			t.Fatalf("other_models = %+v; want kev-0.8b separate", d.OtherModels)
+		}
+	})
 }

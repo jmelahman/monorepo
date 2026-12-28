@@ -822,7 +822,7 @@ func formatDecision(tw io.Writer, d insightsDecisionReport, rate func(*float64) 
 	for _, s := range d.OtherModels {
 		model := s.Model
 		if model == "" {
-			model = "unlabeled"
+			model = api.DecisionUnknownModel
 		}
 		fmtSite(fmt.Sprintf("Decision other %s (%s)", s.CallSite, model), s)
 	}

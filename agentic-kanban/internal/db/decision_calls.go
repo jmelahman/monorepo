@@ -353,8 +353,9 @@ func (s *Store) ListDecisionReviewsInWindow(ctx context.Context, since, until ti
 }
 
 // ListDecisionCallsFiltered lists calls newest first with optional filters and
-// attaches each call's reviews. When Unreviewed is true, only answered calls
-// with at least one unreviewed question are returned.
+// attaches each call's reviews. It omits the bounded state column (only
+// GetDecisionCall loads state). When Unreviewed is true, filtering and LIMIT
+// run directly in SQL so large tables are never scanned into Go memory.
 func (s *Store) ListDecisionCallsFiltered(ctx context.Context, f DecisionCallFilter) ([]DecisionCallWithReviews, error) {
 	limit := f.Limit
 	if limit <= 0 {
@@ -366,38 +367,46 @@ func (s *Store) ListDecisionCallsFiltered(ctx context.Context, f DecisionCallFil
 	var where []string
 	var args []any
 	if f.CallSite != "" {
-		where = append(where, "call_site = ?")
+		where = append(where, "c.call_site = ?")
 		args = append(args, f.CallSite)
 	}
 	if f.Model != "" {
-		where = append(where, "model = ?")
+		where = append(where, "c.model = ?")
 		args = append(args, f.Model)
 	}
 	if !f.Since.IsZero() {
-		where = append(where, "created_at_ms >= ?")
+		where = append(where, "c.created_at_ms >= ?")
 		args = append(args, f.Since.UnixMilli())
 	}
 	if f.Unreviewed {
-		where = append(where, "error = '' AND answer != ''")
+		where = append(where,
+			"c.error = ''",
+			"(c.status = '' OR c.status = 'ok')",
+			"c.answer != ''",
+			"json_valid(c.answer)",
+			`EXISTS (
+				SELECT 1 FROM json_each(c.answer) AS q
+				WHERE NOT EXISTS (
+					SELECT 1 FROM decision_reviews r
+					WHERE r.call_id = c.id AND r.question_id = q.key
+				)
+			)`,
+		)
 	}
-	q := `SELECT id, call_site, board_id, subject, backend, model,
-  latency_ms, state, answer, status, applied, outcome, error, queue_depth, created_at_ms
-  FROM decision_calls`
+	q := `SELECT c.id, c.call_site, c.board_id, c.subject, c.backend, c.model,
+  c.latency_ms, '', c.answer, c.status, c.applied, c.outcome, c.error, c.queue_depth, c.created_at_ms
+  FROM decision_calls c`
 	if len(where) > 0 {
 		q += " WHERE " + strings.Join(where, " AND ")
 	}
-	q += " ORDER BY created_at_ms DESC, id DESC"
-	// When filtering for unreviewed calls, scan a larger window in Go because
-	// multi-question calls may be partially reviewed.
-	if !f.Unreviewed {
-		q += " LIMIT ?"
-		args = append(args, limit)
-	}
+	q += " ORDER BY c.created_at_ms DESC, c.id DESC LIMIT ?"
+	args = append(args, limit)
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
-	var calls []DecisionCall
+	calls := make([]DecisionCall, 0, min(limit, 64))
+	callIDs := make([]int64, 0, min(limit, 64))
 	for rows.Next() {
 		c, err := scanDecisionCall(rows.Scan)
 		if err != nil {
@@ -405,6 +414,7 @@ func (s *Store) ListDecisionCallsFiltered(ctx context.Context, f DecisionCallFil
 			return nil, err
 		}
 		calls = append(calls, c)
+		callIDs = append(callIDs, c.ID)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
@@ -414,40 +424,46 @@ func (s *Store) ListDecisionCallsFiltered(ctx context.Context, f DecisionCallFil
 	if len(calls) == 0 {
 		return nil, nil
 	}
-	minAt, maxAt := calls[len(calls)-1].At, calls[0].At
-	byCall, err := s.ListDecisionReviewsInWindow(ctx, minAt, maxAt)
+	byCall, err := s.listDecisionReviewsForCalls(ctx, callIDs)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]DecisionCallWithReviews, 0, min(len(calls), limit))
+	out := make([]DecisionCallWithReviews, 0, len(calls))
 	for _, c := range calls {
-		revs := byCall[c.ID]
-		if f.Unreviewed && !hasUnreviewedQuestion(c.Answer, revs) {
-			continue
-		}
-		out = append(out, DecisionCallWithReviews{Call: c, Reviews: revs})
-		if len(out) >= limit {
-			break
-		}
+		out = append(out, DecisionCallWithReviews{Call: c, Reviews: byCall[c.ID]})
 	}
 	return out, nil
 }
 
-func hasUnreviewedQuestion(answerJSON string, reviews []DecisionReview) bool {
-	answers := systemone.ParseAnswer(answerJSON)
-	if len(answers) == 0 {
-		return false
+func (s *Store) listDecisionReviewsForCalls(ctx context.Context, callIDs []int64) (map[int64][]DecisionReview, error) {
+	if len(callIDs) == 0 {
+		return map[int64][]DecisionReview{}, nil
 	}
-	reviewed := make(map[string]bool, len(reviews))
-	for _, r := range reviews {
-		reviewed[r.QuestionID] = true
+	placeholders := strings.Repeat("?,", len(callIDs))
+	placeholders = placeholders[:len(placeholders)-1]
+	args := make([]any, len(callIDs))
+	for i, id := range callIDs {
+		args[i] = id
 	}
-	for qid := range answers {
-		if !reviewed[qid] {
-			return true
+	rows, err := s.db.QueryContext(ctx, `SELECT id, call_id, question_id, verdict, expected, note, reviewer, reviewed_at_ms
+  FROM decision_reviews
+  WHERE call_id IN (`+placeholders+`)
+  ORDER BY call_id, question_id`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[int64][]DecisionReview, len(callIDs))
+	for rows.Next() {
+		var r DecisionReview
+		var at int64
+		if err := rows.Scan(&r.ID, &r.CallID, &r.QuestionID, &r.Verdict, &r.Expected, &r.Note, &r.Reviewer, &at); err != nil {
+			return nil, err
 		}
+		r.ReviewedAt = time.UnixMilli(at).UTC()
+		out[r.CallID] = append(out[r.CallID], r)
 	}
-	return false
+	return out, rows.Err()
 }
 
 // UpsertDecisionReview records or updates a review for (call_id, question_id).

@@ -745,7 +745,7 @@ Inspects recorded decision-model calls and records whether each answer matched w
 
 - `list` shows recent calls with ID, time, site, model, subject, status (`ok`, `timeout`, `error`), latency, answer, and review status. `--since` accepts a Go duration (`24h`, `7d`) or RFC3339 timestamp.
 - `show <id>` prints the full call, including the bounded redacted `state` sent to the model, full answer probabilities, and any recorded reviews.
-- `review <id> correct|wrong|unsure` records a verdict for one question in the call (`--question` is required when a call has multiple questions, such as `finished_triage`'s `review_depth` and `attention_urgency`). Timeouts and errors cannot be marked wrong. Reviewed answers feed the **Decision models** accuracy column in Insights once a use has at least 10 reviewed calls for the same model.
+- `review <id> correct|wrong|unsure` records a verdict for one question in the call (`--question` is required when a call has multiple questions, such as `finished_triage`'s `review_depth` and `attention_urgency`). Timeouts and errors cannot be reviewed (the server returns `409`). Reviewed answers feed the **Decision models** accuracy column in Insights once a use has at least 10 reviewed calls for the same model.
 
 ## `friction`
 

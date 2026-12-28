@@ -123,6 +123,9 @@ func TestDecisionCallStateRedactionReviewsAndPruning(t *testing.T) {
 	if err != nil || len(unrev) != 1 || unrev[0].Call.ID != id1 {
 		t.Fatalf("partially reviewed call should remain unreviewed: %+v, err=%v", unrev, err)
 	}
+	if unrev[0].Call.State != "" {
+		t.Fatalf("ListDecisionCallsFiltered should omit state column, got len=%d", len(unrev[0].Call.State))
+	}
 	// Reviewing the second question removes it from --unreviewed.
 	if _, err := store.UpsertDecisionReview(ctx, db.DecisionReview{
 		CallID: id1, QuestionID: "attention_urgency", Verdict: db.DecisionVerdictCorrect, Reviewer: "director",
@@ -132,6 +135,56 @@ func TestDecisionCallStateRedactionReviewsAndPruning(t *testing.T) {
 	unrev, err = store.ListDecisionCallsFiltered(ctx, db.DecisionCallFilter{Unreviewed: true})
 	if err != nil || len(unrev) != 0 {
 		t.Fatalf("fully reviewed call should not appear unreviewed: %+v, err=%v", unrev, err)
+	}
+
+	// SQL --unreviewed + LIMIT skips reviewed/timeout/empty-answer rows and honors Limit.
+	singleAns := systemone.AnswerJSON(systemone.Result{
+		"worker_state": {Type: systemone.KindChoice, Choice: "progressing", Confidence: 0.9, Probabilities: map[string]float64{"progressing": 0.9, "looping": 0.1}},
+	})
+	base := time.Now().Add(-time.Hour)
+	idOldUnrev, err := store.RecordDecisionCall(ctx, systemone.Call{
+		CallSite: systemone.SiteCheckinWorkerState, Subject: "old-unrev", Model: "kev-4b",
+		State: "huge state", Answer: singleAns, Status: systemone.StatusOK, At: base,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idMidUnrev, err := store.RecordDecisionCall(ctx, systemone.Call{
+		CallSite: systemone.SiteCheckinWorkerState, Subject: "mid-unrev", Model: "kev-4b",
+		State: "huge state", Answer: singleAns, Status: systemone.StatusOK, At: base.Add(time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RecordDecisionCall(ctx, systemone.Call{
+		CallSite: systemone.SiteCheckinWorkerState, Subject: "timeout-row", Model: "kev-4b",
+		State: "huge state", Status: systemone.StatusTimeout, Error: "context deadline exceeded", At: base.Add(2 * time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RecordDecisionCall(ctx, systemone.Call{
+		CallSite: systemone.SiteCheckinWorkerState, Subject: "empty-ans", Model: "kev-4b",
+		Answer: "{}", Status: systemone.StatusOK, At: base.Add(3 * time.Minute),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	idNewUnrev, err := store.RecordDecisionCall(ctx, systemone.Call{
+		CallSite: systemone.SiteCheckinWorkerState, Subject: "new-unrev", Model: "kev-4b",
+		State: "huge state", Answer: singleAns, Status: systemone.StatusOK, At: base.Add(4 * time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = idOldUnrev
+	limited, err := store.ListDecisionCallsFiltered(ctx, db.DecisionCallFilter{Unreviewed: true, Limit: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(limited) != 2 || limited[0].Call.ID != idNewUnrev || limited[1].Call.ID != idMidUnrev {
+		t.Fatalf("limited unreviewed = %+v; want [%d, %d]", limited, idNewUnrev, idMidUnrev)
+	}
+	if limited[0].Call.State != "" || limited[1].Call.State != "" {
+		t.Fatalf("limited unreviewed should omit state column")
 	}
 
 	// Pruning the call also prunes its reviews.

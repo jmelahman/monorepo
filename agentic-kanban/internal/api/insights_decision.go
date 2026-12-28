@@ -19,6 +19,10 @@ import (
 // "too few reviewed".
 const DecisionMinReviewed = 10
 
+// DecisionUnknownModel labels calls recorded without a model name (for example
+// early timeouts before a backend without [decision].model has answered once).
+const DecisionUnknownModel = "unknown model"
+
 func resolveDecisionModel(configured string, asker systemone.Asker) string {
 	if s := strings.TrimSpace(configured); s != "" {
 		return s
@@ -133,7 +137,10 @@ func (h *handlers) aggregateDecision(ctx context.Context, resp *InsightsResponse
 		return err
 	}
 	d := &resp.Decision
-	d.ConfiguredModel = h.decisionModel
+	// Prefer explicit config, else the model the running backend last reported
+	// (read dynamically so Kev.Model() updates as soon as it answers once).
+	activeModel := resolveDecisionModel(h.decisionModel, h.triage)
+	d.ConfiguredModel = activeModel
 	d.MinReviewed = DecisionMinReviewed
 	if len(calls) == 0 {
 		return nil
@@ -151,13 +158,14 @@ func (h *handlers) aggregateDecision(ctx context.Context, resp *InsightsResponse
 	for _, c := range calls {
 		d.Calls++
 		all = append(all, c.LatencyMS)
-		key := decisionSiteModelKey{site: c.CallSite, model: c.Model}
+		model := strings.TrimSpace(c.Model)
+		key := decisionSiteModelKey{site: c.CallSite, model: model}
 		bySiteModel[key] = append(bySiteModel[key], c)
 		if siteModels[c.CallSite] == nil {
 			siteModels[c.CallSite] = map[string]time.Time{}
 		}
-		if prev, ok := siteModels[c.CallSite][c.Model]; !ok || c.At.After(prev) {
-			siteModels[c.CallSite][c.Model] = c.At
+		if prev, ok := siteModels[c.CallSite][model]; !ok || c.At.After(prev) {
+			siteModels[c.CallSite][model] = c.At
 		}
 		status := c.EffectiveStatus()
 		if status == systemone.StatusOK {
@@ -190,15 +198,19 @@ func (h *handlers) aggregateDecision(ctx context.Context, resp *InsightsResponse
 		d.QueueDepth.Mean = new(float64(depthSum) / float64(d.QueueDepth.Samples))
 	}
 
-	// Never mix accuracy of different models: per call site, pick the
-	// currently configured model (or the site's latest model when none is
-	// configured) for Sites, and keep all other models separate in OtherModels.
+	// Never mix accuracy of different models: per call site, prefer the
+	// configured or last-reported backend model; otherwise pick the site's
+	// newest named model (never letting "" win while a named model exists).
+	// Unnamed calls stay visible labeled "unknown model".
 	for _, site := range slices.Sorted(maps.Keys(siteModels)) {
 		models := siteModels[site]
-		primary := h.decisionModel
+		primary := activeModel
 		if primary == "" {
 			var latest time.Time
 			for _, m := range slices.Sorted(maps.Keys(models)) {
+				if m == "" {
+					continue
+				}
 				if latest.IsZero() || models[m].After(latest) {
 					latest = models[m]
 					primary = m
@@ -206,7 +218,11 @@ func (h *handlers) aggregateDecision(ctx context.Context, resp *InsightsResponse
 			}
 		}
 		for _, model := range slices.Sorted(maps.Keys(models)) {
-			stat := aggregateDecisionSite(site, model, bySiteModel[decisionSiteModelKey{site: site, model: model}], reviewsByCall)
+			displayModel := model
+			if displayModel == "" {
+				displayModel = DecisionUnknownModel
+			}
+			stat := aggregateDecisionSite(site, displayModel, bySiteModel[decisionSiteModelKey{site: site, model: model}], reviewsByCall)
 			if model == primary {
 				d.Sites = append(d.Sites, stat)
 			} else {

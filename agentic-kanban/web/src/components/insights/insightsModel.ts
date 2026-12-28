@@ -864,19 +864,38 @@ export function formatLatencyMs(ms: number | null): string {
   return `${(ms / 1000).toFixed(1)}s`;
 }
 
+const UNKNOWN_DECISION_MODEL = "unknown model";
+
+function isUnknownDecisionModel(model: string): boolean {
+  return model === "" || model === UNKNOWN_DECISION_MODEL;
+}
+
 /** Per-use decision-model table for the configured model; null when no calls ran. */
 export function decisionTable(r: InsightsReport): DecisionTable | null {
   const d = r.decision;
   if (d.calls === 0) return null;
   const minReviewed = d.min_reviewed > 0 ? d.min_reviewed : 10;
-  const distinctSiteModels = new Set(d.sites.map((s) => s.model).filter(Boolean));
+  const distinctSiteModels = new Set(
+    d.sites.map((s) => s.model).filter((m) => !isUnknownDecisionModel(m)),
+  );
+  const configured = !isUnknownDecisionModel(d.configured_model) ? d.configured_model : "";
   const headerModel =
-    d.configured_model || (distinctSiteModels.size === 1 ? [...distinctSiteModels][0] : "");
+    configured || (distinctSiteModels.size === 1 ? [...distinctSiteModels][0] : "");
 
-  const rows: DecisionRow[] = d.sites.map((s) => {
+  const unknownOther = d.other_models.filter((s) => isUnknownDecisionModel(s.model));
+  const namedOther = d.other_models.filter((s) => !isUnknownDecisionModel(s.model));
+  const seenSites = new Set(d.sites.map((s) => s.call_site));
+  const displayed = [
+    ...d.sites.flatMap((s) => [s, ...unknownOther.filter((u) => u.call_site === s.call_site)]),
+    ...unknownOther.filter((u) => !seenSites.has(u.call_site)),
+  ];
+
+  const rows: DecisionRow[] = displayed.map((s) => {
+    const unknown = isUnknownDecisionModel(s.model);
+    const modelName = unknown ? UNKNOWN_DECISION_MODEL : s.model;
     const label =
-      s.model && s.model !== headerModel
-        ? `${decisionSiteLabel(s.call_site)} (${s.model})`
+      unknown || (modelName !== "" && modelName !== headerModel)
+        ? `${decisionSiteLabel(s.call_site)} (${modelName})`
         : decisionSiteLabel(s.call_site);
     const inTime = s.answered_rate !== null ? s.answered_rate * 100 : percent(s.answered, s.calls);
     let accuracy: string;
@@ -888,7 +907,7 @@ export function decisionTable(r: InsightsReport): DecisionTable | null {
       accuracy = "too few reviewed";
     }
     return {
-      key: `${s.call_site}/${s.model}`,
+      key: `${s.call_site}/${modelName}`,
       small: s.reviewed < minReviewed,
       cells: [
         label,
@@ -901,7 +920,7 @@ export function decisionTable(r: InsightsReport): DecisionTable | null {
   });
 
   let take: string;
-  if (rows.length === 0 && d.other_models.length > 0) {
+  if (rows.length === 0 && namedOther.length > 0) {
     take = headerModel
       ? `No calls yet for ${headerModel} in this period.`
       : "No calls for the current model in this period.";
@@ -910,10 +929,10 @@ export function decisionTable(r: InsightsReport): DecisionTable | null {
   }
 
   const notes: string[] = [];
-  if (d.other_models.length > 0) {
+  if (namedOther.length > 0) {
     notes.push("Earlier models are kept separate; run kanban insights to compare them.");
   }
-  if (d.sites.some((s) => s.timeouts > 0 || s.errors > 0)) {
+  if (displayed.some((s) => s.timeouts > 0 || s.errors > 0)) {
     notes.push("Timeouts and errors are excluded from accuracy.");
   }
   return { take, rows, note: notes.join(" ") };

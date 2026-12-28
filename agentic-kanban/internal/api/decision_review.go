@@ -207,12 +207,12 @@ func (h *handlers) reviewDecisionCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if call.Error != "" || call.EffectiveStatus() != systemone.StatusOK {
-		h.httpError(w, fmt.Errorf("cannot review call #%d (%s): timeouts and errors are tracked separately and do not count as wrong answers", id, call.EffectiveStatus()), http.StatusBadRequest)
+		h.httpError(w, fmt.Errorf("cannot review call #%d (%s): timeouts and errors are tracked separately and cannot be reviewed", id, call.EffectiveStatus()), http.StatusConflict)
 		return
 	}
 	answers := systemone.ParseAnswer(call.Answer)
 	if len(answers) == 0 {
-		h.httpError(w, fmt.Errorf("cannot review call #%d: call has no recorded answer", id), http.StatusBadRequest)
+		h.httpError(w, fmt.Errorf("cannot review call #%d: call has no recorded answer", id), http.StatusConflict)
 		return
 	}
 	qids := slices.Sorted(maps.Keys(answers))

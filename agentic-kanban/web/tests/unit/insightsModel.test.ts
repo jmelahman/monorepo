@@ -305,4 +305,58 @@ test("decisionTable handles empty, few reviewed, enough reviewed, and model sepa
   ]);
   expect(table?.note).toContain("Earlier models are kept separate");
   expect(table?.note).toContain("Timeouts and errors are excluded from accuracy.");
+
+  const withUnknown = normalizeInsights({
+    decision: {
+      scope: "server-wide",
+      min_reviewed: 10,
+      calls: 13,
+      answered: 12,
+      timeouts: 1,
+      errors: 1,
+      sites: [
+        {
+          call_site: "finished_triage",
+          model: "kev-4b",
+          calls: 12,
+          answered: 12,
+          answered_rate: 1,
+          latency_p95_ms: 900,
+          reviewed: 12,
+          correct: 10,
+          wrong: 2,
+          accuracy: 10 / 12,
+        },
+      ],
+      other_models: [
+        {
+          call_site: "finished_triage",
+          model: "unknown model",
+          calls: 1,
+          answered: 0,
+          timeouts: 1,
+          errors: 1,
+          answered_rate: 0,
+          latency_p95_ms: 30000,
+          reviewed: 0,
+        },
+      ],
+    },
+  });
+  const uTable = decisionTable(withUnknown);
+  expect(uTable?.take).toBe("kev-4b · server-wide");
+  expect(uTable?.rows).toEqual([
+    {
+      key: "finished_triage/kev-4b",
+      small: false,
+      cells: ["Finished work", "12", "100%", "900ms", "83% of 12 reviewed"],
+    },
+    {
+      key: "finished_triage/unknown model",
+      small: true,
+      cells: ["Finished work (unknown model)", "1", "0%", "30.0s", "too few reviewed"],
+    },
+  ]);
+  expect(uTable?.note).toContain("Timeouts and errors are excluded from accuracy.");
+  expect(uTable?.note).not.toContain("Earlier models are kept separate");
 });

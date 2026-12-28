@@ -1177,6 +1177,12 @@ pub fn format_latency_ms(ms: Option<i64>) -> String {
     }
 }
 
+const UNKNOWN_DECISION_MODEL: &str = "unknown model";
+
+fn is_unknown_decision_model(model: &str) -> bool {
+    model.is_empty() || model == UNKNOWN_DECISION_MODEL
+}
+
 /// Per-use decision-model table for the configured model; None when no calls ran.
 pub fn decision_table(resp: &InsightsResponse) -> Option<DecisionTable> {
     let d = &resp.decision;
@@ -1192,11 +1198,11 @@ pub fn decision_table(resp: &InsightsResponse) -> Option<DecisionTable> {
         .sites
         .iter()
         .map(|s| s.model.as_str())
-        .filter(|m| !m.is_empty())
+        .filter(|m| !is_unknown_decision_model(m))
         .collect();
     distinct_models.sort_unstable();
     distinct_models.dedup();
-    let header_model = if !d.configured_model.is_empty() {
+    let header_model = if !is_unknown_decision_model(&d.configured_model) {
         d.configured_model.as_str()
     } else if distinct_models.len() == 1 {
         distinct_models[0]
@@ -1204,12 +1210,42 @@ pub fn decision_table(resp: &InsightsResponse) -> Option<DecisionTable> {
         ""
     };
 
-    let rows: Vec<DecisionRow> = d
-        .sites
+    let unknown_other: Vec<&crate::api::InsightsDecisionSite> = d
+        .other_models
+        .iter()
+        .filter(|s| is_unknown_decision_model(&s.model))
+        .collect();
+    let mut displayed: Vec<&crate::api::InsightsDecisionSite> =
+        Vec::with_capacity(d.sites.len() + unknown_other.len());
+    for s in &d.sites {
+        displayed.push(s);
+        for u in &unknown_other {
+            if u.call_site == s.call_site {
+                displayed.push(u);
+            }
+        }
+    }
+    for u in &unknown_other {
+        if !d.sites.iter().any(|s| s.call_site == u.call_site) {
+            displayed.push(u);
+        }
+    }
+    let has_named_other = d
+        .other_models
+        .iter()
+        .any(|s| !is_unknown_decision_model(&s.model));
+
+    let rows: Vec<DecisionRow> = displayed
         .iter()
         .map(|s| {
-            let label = if !s.model.is_empty() && s.model != header_model {
-                format!("{} ({})", decision_site_label(&s.call_site), s.model)
+            let unknown = is_unknown_decision_model(&s.model);
+            let model_name = if unknown {
+                UNKNOWN_DECISION_MODEL
+            } else {
+                s.model.as_str()
+            };
+            let label = if unknown || (!model_name.is_empty() && model_name != header_model) {
+                format!("{} ({})", decision_site_label(&s.call_site), model_name)
             } else {
                 decision_site_label(&s.call_site).to_string()
             };
@@ -1244,7 +1280,7 @@ pub fn decision_table(resp: &InsightsResponse) -> Option<DecisionTable> {
         })
         .collect();
 
-    let take = if rows.is_empty() && !d.other_models.is_empty() {
+    let take = if rows.is_empty() && has_named_other {
         if !header_model.is_empty() {
             format!("No calls yet for {header_model} in this period.")
         } else {
@@ -1257,10 +1293,10 @@ pub fn decision_table(resp: &InsightsResponse) -> Option<DecisionTable> {
     };
 
     let mut notes = Vec::new();
-    if !d.other_models.is_empty() {
+    if has_named_other {
         notes.push("Earlier models are kept separate; run kanban insights to compare them.");
     }
-    if d.sites.iter().any(|s| s.timeouts > 0 || s.errors > 0) {
+    if displayed.iter().any(|s| s.timeouts > 0 || s.errors > 0) {
         notes.push("Timeouts and errors are excluded from accuracy.");
     }
     Some(DecisionTable {
@@ -1581,5 +1617,45 @@ mod tests {
         assert!(table
             .note
             .contains("Timeouts and errors are excluded from accuracy."));
+
+        // Unnamed timeouts stay visible as "unknown model" alongside the named model.
+        let with_unknown: InsightsResponse = serde_json::from_str(
+            r#"{"decision":{
+                "scope":"server-wide",
+                "min_reviewed":10,
+                "calls":13,
+                "answered":12,
+                "timeouts":1,
+                "errors":1,
+                "sites":[
+                    {"call_site":"finished_triage","model":"kev-4b","calls":12,"answered":12,"answered_rate":1.0,"latency_p95_ms":900,"reviewed":12,"correct":10,"wrong":2,"accuracy":0.833333}
+                ],
+                "other_models":[
+                    {"call_site":"finished_triage","model":"unknown model","calls":1,"answered":0,"timeouts":1,"errors":1,"answered_rate":0.0,"latency_p95_ms":30000,"reviewed":0}
+                ]
+            }}"#,
+        )
+        .expect("parse decision insights with unknown model");
+        let u_table = decision_table(&with_unknown).expect("unknown model table");
+        assert_eq!(u_table.take, "kev-4b · server-wide");
+        assert_eq!(u_table.rows.len(), 2);
+        assert_eq!(
+            u_table.rows[0].cells,
+            vec!["Finished work", "12", "100%", "900ms", "83% of 12 reviewed"]
+        );
+        assert_eq!(
+            u_table.rows[1].cells,
+            vec![
+                "Finished work (unknown model)",
+                "1",
+                "0%",
+                "30.0s",
+                "too few reviewed"
+            ]
+        );
+        assert!(u_table
+            .note
+            .contains("Timeouts and errors are excluded from accuracy."));
+        assert!(!u_table.note.contains("Earlier models are kept separate"));
     }
 }

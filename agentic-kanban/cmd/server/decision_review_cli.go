@@ -137,7 +137,10 @@ func decisionReviewCmd(serverURL *string) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "review <id> correct|wrong|unsure [--question Q] [--expected ANSWER] [--note T] [--json]",
 		Short: "Record whether a decision-model answer was right, wrong, or unsure",
-		Args:  cobra.ExactArgs(2),
+		Long: `Record whether a decision-model answer matched what really happened.
+Timeouts and errors are tracked separately and cannot be reviewed (the server
+returns 409 Conflict).`,
+		Args: cobra.ExactArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id, err := strconv.ParseInt(args[0], 10, 64)
 			if err != nil || id <= 0 {
