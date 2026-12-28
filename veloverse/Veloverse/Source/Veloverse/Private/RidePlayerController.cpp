@@ -1176,16 +1176,18 @@ void ARidePlayerController::ChartTour()
 		}
 		static constexpr const TCHAR* Review[] = {
 		    TEXT("place"),TEXT("@normal"),TEXT("arrange"),TEXT("@edit-graphs"),TEXT("hidden"),TEXT("@hidden-graphs"),
-		    TEXT("back"),TEXT("add"),TEXT("zones"),TEXT("@start-from"),TEXT("new"),TEXT("use"),TEXT("metric"),TEXT("training"),
+		    TEXT("back"),TEXT("add"),TEXT("zones"),TEXT("@start-from"),TEXT("new"),TEXT("mouse-build"),
+		    TEXT("tab-metric"),TEXT("keyboard-metric"),TEXT("controller-option"),TEXT("controller-list-back"),TEXT("metric"),TEXT("training"),
 		    TEXT("group"),TEXT("each-ride"),TEXT("filter"),TEXT("workouts"),TEXT("metric"),TEXT("@builder-list"),
 		    TEXT("list-back"),TEXT("@builder"),TEXT("cancel"),TEXT("discard"),TEXT("zones"),TEXT("use"),
 		    TEXT("@partly-editable"),TEXT("cancel"),TEXT("bad"),TEXT("use"),TEXT("@broken-file"),
+		    TEXT("file-back"),TEXT("reserved"),TEXT("use"),TEXT("@reserved-name"),
 		    TEXT("file-back"),TEXT("cancel"),TEXT("delete-fixture"),TEXT("@delete-confirmation")
 		};
 		static constexpr const TCHAR* Create[] = {
 		    TEXT("place"),TEXT("normal"),TEXT("arrange"),TEXT("add"),TEXT("mouse-build"),
 		    TEXT("tab-metric"),TEXT("keyboard-metric"),TEXT("controller-option"),TEXT("controller-list-back"),
-		    TEXT("metric"),TEXT("training"),TEXT("group"),TEXT("each-ride"),TEXT("save"),
+		    TEXT("metric"),TEXT("training"),TEXT("group"),TEXT("each-ride"),TEXT("save-and-leave"),TEXT("return-to-stats"),
 		    TEXT("scroll-arrange-top"),TEXT("move-created"),TEXT("persisted-order"),TEXT("moved-focus")
 		};
 		static constexpr const TCHAR* Resume[] = {
@@ -1197,15 +1199,42 @@ void ARidePlayerController::ChartTour()
 		    TEXT("delete-confirmation"),TEXT("keep-created"),TEXT("delete-created"),TEXT("delete-confirmation"),
 		    TEXT("select-delete"),TEXT("delete"),TEXT("check-deleted")
 		};
-		const bool Making=Batch==TEXT("builder_create"), Resuming=Batch==TEXT("builder_resume");
-		const int Limit=Making ? UE_ARRAY_COUNT(Create) : Resuming ? UE_ARRAY_COUNT(Resume) : UE_ARRAY_COUNT(Review);
+		static constexpr const TCHAR* Live[] = {
+		    TEXT("place"),TEXT("normal"),TEXT("arrange"),TEXT("edit-fixture"),TEXT("preview-ready"),
+		    TEXT("select-name"),TEXT("long-name"),TEXT("@long-name-selected"),
+		    TEXT("type-name"),TEXT("end-typing"),TEXT("outside-edit"),TEXT("@outside-changed"),
+		    TEXT("review-change"),TEXT("close-change"),TEXT("outside-delete"),TEXT("@outside-missing"),
+		    TEXT("copy-and-leave"),TEXT("return-to-stats")
+		};
+		static constexpr const TCHAR* Empty[] = {
+		    TEXT("place"),TEXT("@empty-stats"),TEXT("arrange"),TEXT("@empty-arrange"),
+		    TEXT("add"),TEXT("mouse-build"),TEXT("@empty-preview")
+		};
+		static constexpr const TCHAR* NoMatches[] = {
+		    TEXT("place"),TEXT("normal"),TEXT("arrange"),TEXT("add"),TEXT("mouse-build"),
+		    TEXT("filter"),TEXT("workouts"),TEXT("@no-matches")
+		};
+		static constexpr const TCHAR* Bench[] = {
+		    TEXT("place"),TEXT("normal"),TEXT("arrange"),TEXT("add"),TEXT("mouse-build"),
+		    TEXT("group"),TEXT("each-ride"),TEXT("range"),TEXT("all-time"),
+		    TEXT("preview-ready"),TEXT("rapid-preview"),TEXT("latest-preview"),
+		    TEXT("bench-start"),TEXT("bench-done"),TEXT("@builder")
+		};
+		TArrayView<const TCHAR* const> Steps(Review);
+		if (Batch==TEXT("builder_create")) Steps=MakeArrayView(Create);
+		else if (Batch==TEXT("builder_resume")) Steps=MakeArrayView(Resume);
+		else if (Batch.StartsWith(TEXT("builder_live_"))) Steps=MakeArrayView(Live);
+		else if (Batch.StartsWith(TEXT("builder_empty_"))) Steps=MakeArrayView(Empty);
+		else if (Batch.StartsWith(TEXT("builder_nomatch_"))) Steps=MakeArrayView(NoMatches);
+		else if (Batch.StartsWith(TEXT("builder_bench_"))) Steps=MakeArrayView(Bench);
+		const int Limit=Steps.Num();
 		if (TourStep>Limit)
 		{
 			UE_LOG(LogTemp, Display, TEXT("RIDE graph tour %s passed"), *Batch);
 			Quit();
 			return;
 		}
-		FStringView Step((Making ? Create : Resuming ? Resume : Review)[TourStep-1]);
+		FStringView Step(Steps[TourStep-1]);
 		const bool Shot=Step[0]==TEXT('@');
 		if (Shot) Step.RightChopInline(1);
 		const double Now = GetWorld()->GetRealTimeSeconds();

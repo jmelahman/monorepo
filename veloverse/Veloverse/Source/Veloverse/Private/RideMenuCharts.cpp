@@ -2,9 +2,11 @@
 #include "RideMenuStyle.h"
 
 #include "Async/Async.h"
+#include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformApplicationMisc.h"
 #include "HAL/PlatformProcess.h"
+#include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "RidePawn.h"
 #include "TrainingPlan.h"
@@ -565,6 +567,9 @@ struct FCustomChartMenu
 	std::shared_ptr<const FCard> LastPreview;
 	double PreviewAt = 0.;
 	FString DeferredFocus;
+	int TourFrames = 0;
+	double TourSeconds = 0., TourPeak = 0.;
+	bool TourMeasuring = false;
 	float ArrangeScroll = 0, HiddenScroll = 0, PickerScroll = 0, OptionsScroll = 0;
 	float EditorScrollMax = 0, OptionScrollMax = 0;
 	float SavedStatsScroll = 0;
@@ -598,6 +603,20 @@ struct FCustomChartMenu
 			PreviewAt = FPlatformTime::Seconds();
 		}
 		Message.Reset();
+	}
+	void PasteName(const FString& Clipboard)
+	{
+		auto Text = SelectName ? FString() : Draft.Name;
+		for (const TCHAR Ch : Clipboard.TrimStartAndEnd())
+			if (Ch>=32 && !FChar::IsControl(Ch) && Ch!=127) Text.AppendChar(Ch);
+		if (ToUtf8(Text).size()>80)
+		{
+			Message=TEXT("That pasted name is too long. Try a shorter one.");
+			return;
+		}
+		Draft.Name=std::move(Text);
+		SelectName=false;
+		RefreshDraft();
 	}
 	void ClosePreview()
 	{
@@ -670,7 +689,7 @@ struct FCustomChartMenu
 			if (const auto Result = Done.Cards.find(PreviewId); Result != Done.Cards.end())
 			{
 				LastPreview = Result->second;
-				if (PreviewAt > 0.)
+				if (PreviewAt > 0. && FParse::Param(FCommandLine::Get(),TEXT("RideChartPreviewTiming")))
 				{
 					UE_LOG(LogTemp, Display, TEXT("RIDE graph preview: %.1f ms from edit"),
 					       1000.*(FPlatformTime::Seconds()-PreviewAt));
@@ -679,6 +698,7 @@ struct FCustomChartMenu
 			}
 		Shown = std::move(Done);
 		CheckOriginal();
+		if (Page == EChartPage::Start && Pick >= 0 && !File(Pick)) Pick = -1;
 		Current = Pending;
 		Hover.clear();
 		LastMouse = {-1,-1};
@@ -2119,6 +2139,12 @@ void URideMenu::TickCustomCharts(float DeltaTime)
 	if (CustomCharts)
 	{
 		CustomCharts->Opened = ChartsOpened;
+		if (CustomCharts->TourMeasuring && CustomCharts->Page == EChartPage::Builder)
+		{
+			++CustomCharts->TourFrames;
+			CustomCharts->TourSeconds += DeltaTime;
+			CustomCharts->TourPeak = FMath::Max(CustomCharts->TourPeak,static_cast<double>(DeltaTime));
+		}
 		if (CustomCharts->Visible && ((CustomCharts->Work.IsValid() && CustomCharts->Work.IsReady()) ||
 		    (!CustomCharts->Work.IsValid() && FPlatformTime::Seconds()-CustomCharts->LastRead >= 2.)))
 			Invalidate(EInvalidateWidgetReason::Paint);
@@ -2239,16 +2265,9 @@ bool URideMenu::CustomChartKey(const FKeyEvent& Event)
 			else if (Event.IsControlDown() && Key==EKeys::A) S.SelectName=true;
 			else if (Event.IsControlDown() && Key==EKeys::V)
 			{
-				auto Text=S.SelectName ? FString() : S.Draft.Name;
 				FString Clipboard;
 				FPlatformApplicationMisc::ClipboardPaste(Clipboard);
-				for (const TCHAR Ch : Clipboard.TrimStartAndEnd())
-					if (Ch>=32 && !FChar::IsControl(Ch) && Ch!=127) Text.AppendChar(Ch);
-				if (ToUtf8(Text).size()<=80)
-				{
-					S.Draft.Name=std::move(Text); S.SelectName=false; S.RefreshDraft();
-				}
-				else S.Message=TEXT("That pasted name is too long. Try a shorter one.");
+				S.PasteName(Clipboard);
 			}
 			else if (bBack || Pressed || Up || Down || Key==EKeys::Tab)
 			{
@@ -2381,6 +2400,115 @@ bool URideMenu::DriveChartEditorForTour(FStringView Step)
 	};
 	const int Fixture=FindLocalChartForTour("weekly_fixture.chart.json");
 	const int Generated=FindLocalChartForTour("training_load_by_ride.chart.json");
+	const auto DraftReady=[&S] {
+		return S.Page==EChartPage::Builder && S.LastPreview && S.Current.Preview==S.Preview;
+	};
+	const auto DemoCharts=[]() -> FString {
+		// Only the launcher's marked, private demo profile can be mutated by QA.
+		FString Expected, Marker;
+		const FString Actual=FPaths::ConvertRelativePathToFull(FRideProfile::Folder()/TEXT("Charts"));
+		if (!FParse::Value(FCommandLine::Get(),TEXT("RideChartFixture="),Expected) ||
+		    !FPaths::IsSamePath(Expected,Actual) ||
+		    !FFileHelper::LoadFileToString(Marker,*(Actual/TEXT(".chart-tour"))) ||
+		    Marker!=TEXT("veloverse-private-chart-tour")) return {};
+		return Actual;
+	};
+	if (Step==TEXT("empty-stats")) return S.Page==EChartPage::Stats && S.Shown.NoRides;
+	if (Step==TEXT("empty-arrange")) return S.Page==EChartPage::Arrange && S.Shown.NoRides;
+	if (Step==TEXT("empty-preview"))
+		return DraftReady() && S.Shown.NoRides && !S.LastPreview->Data.HasData && S.LastPreview->Problem.empty();
+	if (Step==TEXT("no-matches"))
+		return DraftReady() && !S.Shown.NoRides && !S.LastPreview->Data.HasData &&
+		    S.LastPreview->Problem.empty() && S.Draft.Simple && S.Draft.Simple->Filter==B::EFilter::Workouts;
+	if (Step==TEXT("preview-ready")) return DraftReady() && !S.LastPreview->Plot.Shapes.empty();
+	if (Step==TEXT("rapid-preview"))
+	{
+		if (!DraftReady() || !S.Draft.Simple || S.Work.IsValid()) return false;
+		const auto Before=S.LastPreview;
+		auto Immediate=S.Current;
+		S.Draft.Simple->Metric=B::EMetric::Energy;
+		S.RefreshDraft();
+		Immediate.Preview=S.Preview;
+		S.Request(std::move(Immediate),FPlatformTime::Seconds());
+		S.Draft.Simple->Metric=B::EMetric::Load;
+		S.RefreshDraft();
+		return !S.WorkGate.Accept() && S.LastPreview==Before;
+	}
+	if (Step==TEXT("latest-preview"))
+		return DraftReady() && S.Draft.Simple && S.Draft.Simple->Metric==B::EMetric::Load &&
+		    S.LastPreview->Chart.Title==ToUtf8(S.Draft.Title()) && S.LastPreview->Data.Rows(0)==1000 &&
+		    !S.LastPreview->Plot.Shapes.empty();
+	if (Step==TEXT("bench-start"))
+	{
+		if (!DraftReady()) return false;
+		S.TourMeasuring=true;
+		return true;
+	}
+	if (Step==TEXT("bench-done"))
+	{
+		if (S.TourFrames<180) return false;
+		S.TourMeasuring=false;
+		UE_LOG(LogTemp, Display, TEXT("RIDE graph editor bench: mean %.2f ms max %.2f ms (%d frames)"),
+		    1000.*S.TourSeconds/S.TourFrames,1000.*S.TourPeak,S.TourFrames);
+		return true;
+	}
+	if (Step==TEXT("edit-fixture")) return Fixture>=0 && Do(CardKey(Fixture)+TEXT("_open"));
+	if (Step==TEXT("long-name-selected")) return S.Typing && S.SelectName && !S.Message.IsEmpty();
+	if (Step==TEXT("select-name") || Step==TEXT("long-name"))
+	{
+		const FModifierKeysState Ctrl(false,false,true,false,false,false,false,false,false);
+		if (Step==TEXT("select-name") && !Do(TEXT("graph_name"))) return false;
+		if (!KeyDown(EKeys::A,Ctrl) || !S.SelectName) return false;
+		if (Step==TEXT("long-name"))
+		{
+			const auto Previous=S.Draft.Name;
+			S.PasteName(FString::ChrN(81,TEXT('W')));
+			Invalidate(EInvalidateWidgetReason::Paint);
+			return S.Draft.Name==Previous && S.SelectName && S.Message.StartsWith(TEXT("That pasted name"));
+		}
+		return true;
+	}
+	if (Step==TEXT("outside-edit"))
+	{
+		const auto Folder=DemoCharts();
+		if (Folder.IsEmpty() || !S.Draft.Original || !S.Draft.Dirty()) return false;
+		const auto Edited=S.Draft.Original->Doc->Patch("Outside edit",{});
+		return Edited && FFileHelper::SaveStringToFile(ToText(*Edited),*(Folder/TEXT("weekly_fixture.chart.json")),
+		    FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM) &&
+		    FFileHelper::SaveStringToFile(ToText(*Edited),*(Folder/TEXT("outside.chart.json")),
+		    FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
+	}
+	if (Step==TEXT("outside-changed"))
+		return S.OriginalState==Live::EOriginal::Changed && S.Draft.Name==TEXT("Unsaved graph") &&
+		    S.File(Fixture) && S.File(Fixture)->Title=="Outside edit" &&
+		    FindLocalChartForTour("outside.chart.json")>=0 && !Find(TEXT("graph_save"));
+	if (Step==TEXT("review-change")) return Do(TEXT("graph_review_change"));
+	if (Step==TEXT("close-change")) return KeyDown(EKeys::Escape) && S.Dialog==EChartDialog::None;
+	if (Step==TEXT("outside-delete"))
+	{
+		const auto Folder=DemoCharts();
+		return !Folder.IsEmpty() && IFileManager::Get().Delete(*(Folder/TEXT("weekly_fixture.chart.json")),true);
+	}
+	if (Step==TEXT("outside-missing"))
+		return S.OriginalState==Live::EOriginal::Missing && S.Draft.Name==TEXT("Unsaved graph") && Fixture<0 &&
+		    !Find(TEXT("graph_save"));
+	if (Step==TEXT("save-and-leave") || Step==TEXT("copy-and-leave"))
+	{
+		const bool Running=Step==TEXT("copy-and-leave");
+		if (Running && S.Work.IsValid()) return false;
+		if (!Do(Running ? TEXT("graph_save_copy") : TEXT("graph_save"))) return false;
+		if (Running) S.Request({},FPlatformTime::Seconds());
+		Show(ERideMenuPage::Start);
+		return true;
+	}
+	if (Step==TEXT("return-to-stats"))
+	{
+		if (Current!=ERideMenuPage::Start || !S.SavedLocation || S.Page!=EChartPage::Arrange ||
+		    Focus.StartsWith(TEXT("graph_")) || Focus.StartsWith(TEXT("chart_"))) return false;
+		Show(ERideMenuPage::Stats);
+		SetStatsAdvanced(true);
+		return true;
+	}
 	if (Step==TEXT("normal")) return S.Page==EChartPage::Stats && S.Shown.Cards.contains(0);
 	if (Step==TEXT("arrange")) return Do(TEXT("graph_arrange"));
 	if (Step==TEXT("edit-graphs")) return S.Page==EChartPage::Arrange && S.Current.Arrange && !S.Shown.Cards.empty();
@@ -2418,6 +2546,8 @@ bool URideMenu::DriveChartEditorForTour(FStringView Step)
 	if (Step==TEXT("training")) return Do(OptionKey(static_cast<int>(B::EMetric::Load)));
 	if (Step==TEXT("group")) return Do(TEXT("graph_group"));
 	if (Step==TEXT("each-ride")) return Do(OptionKey(static_cast<int>(B::EGroup::Ride)));
+	if (Step==TEXT("range")) return Do(TEXT("graph_range"));
+	if (Step==TEXT("all-time")) return Do(OptionKey(0));
 	if (Step==TEXT("filter")) return Do(TEXT("graph_filter"));
 	if (Step==TEXT("workouts")) return Do(OptionKey(static_cast<int>(B::EFilter::Workouts)));
 	if (Step==TEXT("builder-list")) return S.List==EChartList::Metric &&
@@ -2435,7 +2565,20 @@ bool URideMenu::DriveChartEditorForTour(FStringView Step)
 		const int Id=FindLocalChartForTour("bad_example.chart.json");
 		return Id>=0 && Do(PickerKey(Id));
 	}
-	if (Step==TEXT("broken-file")) return S.Page==EChartPage::Broken && S.Broken && S.Broken->Error.Line>0;
+	if (Step==TEXT("reserved"))
+	{
+		const int Id=FindLocalChartForTour("reserved.chart.json");
+		return Id>=0 && Do(PickerKey(Id));
+	}
+	if (Step==TEXT("broken-file") || Step==TEXT("reserved-name"))
+	{
+		if (S.Page!=EChartPage::Broken || !S.Broken) return false;
+		const bool Reserved = Step==TEXT("reserved-name");
+		const auto Expected = Reserved ? "\"rides\"" : "\"clmbed_m\"";
+		const auto& Error=S.Broken->Error;
+		return Error.Line==(Reserved ? 4u : 6u) && S.Broken->Bytes().substr(Error.Bytes.First,
+		    Error.Bytes.End-Error.Bytes.First)==Expected;
+	}
 	if (Step==TEXT("delete-fixture")) return Fixture>=0 && Do(CardKey(Fixture)+TEXT("_delete"));
 	if (Step==TEXT("delete-confirmation")) return S.Dialog==EChartDialog::Delete && Focus==TEXT("graph_keep");
 	if (Step==TEXT("save")) return Do(TEXT("graph_save"));
@@ -2451,7 +2594,7 @@ bool URideMenu::DriveChartEditorForTour(FStringView Step)
 	if (Step==TEXT("edit-created")) return Generated>=0 && Do(CardKey(Generated)+TEXT("_open"));
 	if (Step==TEXT("type-name"))
 	{
-		if (S.Page!=EChartPage::Builder || !Do(TEXT("graph_name"))) return false;
+		if (S.Page!=EChartPage::Builder || (!S.Typing && !Do(TEXT("graph_name")))) return false;
 		const FModifierKeysState Ctrl(false,false,true,false,false,false,false,false,false);
 		if (!KeyDown(EKeys::A,Ctrl)) return false;
 		for (const TCHAR C : FString(TEXT("Unsaved graph")))
