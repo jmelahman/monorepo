@@ -27,9 +27,8 @@
 
 <meta name="theme-color" content="#0a0e0c">
 <link rel="icon" type="image/svg+xml" href="favicon.svg">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,600&family=Inter:opsz,wght@14..32,400..700&family=Plus+Jakarta+Sans:wght@400;600&display=swap" rel="stylesheet">
+<link rel="preload" href="fonts/source-serif-4-semibold-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="fonts/fonts.css">
 <style>
 /* Theme: dark only. Riders open this beside a trainer in a garage or spare room, often in the
    evening, and the page exists to show screenshots of a lit 3D world; a light page would wash
@@ -52,8 +51,8 @@
   --accent-glow: oklch(0.82 0.14 65 / 0.35);
   --accent-tint: oklch(0.82 0.14 65 / 0.14);
   --on-accent: #17130a;
-  --display: "Source Serif 4", Georgia, serif;
-  --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --display: "Source Serif 4", "Source Serif Fallback", Georgia, "Times New Roman", "Liberation Serif", "DejaVu Serif", serif;
+  --sans: "Inter", "Inter Fallback", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --r-control: 12px;
@@ -157,7 +156,7 @@ p { text-wrap: pretty; }
 /* Coming to Steam: a line of type, not a control, so it never reads as a disabled button */
 .steam-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.7rem; margin: 0 0 1.25rem; }
 .steam-state b { display: inline-flex; align-items: baseline; gap: 0.55rem; font: 600 1.6rem/1.2 var(--display); }
-.steam-state b::before { content: "\25C6"; font-size: 0.7rem; color: var(--accent); transform: translateY(-0.2em); }
+.steam-state b::before { font-family: Georgia, serif; content: "\25C6"; font-size: 0.7rem; color: var(--accent); transform: translateY(-0.2em); }
 .steam-state span { color: var(--muted); font-size: 0.95rem; }
 .finale .steam-state { justify-content: center; }
 
@@ -231,8 +230,8 @@ p { text-wrap: pretty; }
 .stat:first-child { padding-left: 0; }
 .stat:last-child { border-right: 0; padding-right: 0; }
 /* The feature row keeps the original page's Plus Jakarta Sans */
-.stat { font-family: "Plus Jakarta Sans", var(--sans); }
-.stat b { display: block; font: 600 1.05rem/1.2 "Plus Jakarta Sans", var(--sans); }
+.stat { font-family: "Plus Jakarta Sans", "Jakarta Fallback", var(--sans); }
+.stat b { display: block; font: 600 1.05rem/1.2 "Plus Jakarta Sans", "Jakarta Fallback", var(--sans); }
 .stat span { font-size: 0.82rem; color: var(--muted); }
 
 /* Sections */
