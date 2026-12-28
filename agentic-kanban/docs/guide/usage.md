@@ -21,7 +21,7 @@ The web Claude headline, native rings and harness rows show the fullest
 reported plan window, with ties favoring the shorter window. Claude's 5-hour
 session limit is labeled `5h` where the percentage is printed; the weekly
 limit is labeled `wk`. Hover a harness row or native ring for all reported
-windows, reset times, rolling cost/tokens and observation times.
+windows, reset times, rolling cost/tokens and when the harness was last seen.
 
 In the native header, each harness's logo keeps its harness color across the
 app: Claude is orange (`#fb923c`), agy is blue (`#60a5fa`), Codex is green
@@ -66,10 +66,11 @@ output (or a newly started worker); stopping an idle worker is not activity.
 Readings without a known observation time are also marked stale. The header
 labels a stale headline instead of giving it the high-usage warning, dims the
 harness row, and shows its age (for example `stale · as of 2d ago`), while the
-native ring dims. Hover for each window's status and observation time: reset
+native ring dims. Hover for each window's status and the harness's last-seen age: reset
 times are relative countdowns (for example `resets in 3h 12m` or
-`resets in 4d 2h`, with a passed reset shown as `reset due`), and observation
-times show their age (for example `as of 5m ago` or `stale · as of 2h ago`).
+`resets in 4d 2h`, with a passed reset shown as `reset due`), an out-of-date
+window is marked `stale`, and the `Last seen` line shows the observation age
+once (for example `Last seen 5m ago`).
 Free-text reset text is shown as provided. A new session reading does not make
 a weekly reading current.
 

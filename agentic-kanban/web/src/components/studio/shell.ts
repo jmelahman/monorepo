@@ -313,16 +313,15 @@ function resetSuffix(
   return resetText ? ` · resets ${resetText}` : "";
 }
 
-function observation(asOf: string | undefined, stale: boolean | undefined, now: number): string {
-  if (!asOf) return stale ? " · stale" : "";
-  const age = formatObservationAge(asOf, now);
-  return stale ? ` · stale · as of ${age}` : ` · as of ${age}`;
+function staleSuffix(stale: boolean | undefined): string {
+  return stale ? " · stale" : "";
 }
 
 export type UsageWindowRow = { label: string; text: string };
 
 // usageHarnessWindows is the plain list of each plan window with its reset
-// time and freshness: shown in the usage popover, not hidden in a tooltip.
+// time and stale marker: shown in the usage popover and tooltip. Omit per-limit
+// "as of" ages here; the age appears once on the harness header and Last seen line.
 export function usageHarnessWindows(h: HarnessUsage, now = Date.now()): UsageWindowRow[] {
   const p = h.plan;
   if (!p) return [];
@@ -334,7 +333,7 @@ export function usageHarnessWindows(h: HarnessUsage, now = Date.now()): UsageWin
         p.session_resets_at,
         p.session_reset_text,
         now,
-      )}${observation(p.session_as_of, p.session_stale, now)}`,
+      )}${staleSuffix(p.session_stale)}`,
     });
   }
   if (p.weekly_percent != null) {
@@ -344,7 +343,7 @@ export function usageHarnessWindows(h: HarnessUsage, now = Date.now()): UsageWin
         p.weekly_resets_at,
         p.weekly_reset_text,
         now,
-      )}${observation(p.weekly_as_of, p.weekly_stale, now)}`,
+      )}${staleSuffix(p.weekly_stale)}`,
     });
   }
   if (p.monthly_percent != null) {
@@ -354,7 +353,7 @@ export function usageHarnessWindows(h: HarnessUsage, now = Date.now()): UsageWin
         p.monthly_resets_at,
         p.monthly_reset_text,
         now,
-      )}${observation(p.monthly_as_of, p.monthly_stale, now)}`,
+      )}${staleSuffix(p.monthly_stale)}`,
     });
   }
   if (p.quota_percent != null) {
@@ -364,7 +363,7 @@ export function usageHarnessWindows(h: HarnessUsage, now = Date.now()): UsageWin
         p.quota_resets_at,
         p.quota_reset_text,
         now,
-      )}${observation(p.quota_as_of, p.quota_stale, now)}`,
+      )}${staleSuffix(p.quota_stale)}`,
     });
   }
   return rows;

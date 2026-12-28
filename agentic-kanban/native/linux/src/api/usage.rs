@@ -342,8 +342,9 @@ impl HarnessUsage {
         self.window_rows_at(now_unix())
     }
 
-    /// Each plan window with its reset time and observation age, listed in
-    /// the usage popover instead of living only in a hover tooltip.
+    /// Each plan window with its reset time and stale status, listed in the
+    /// usage popover and tooltip. Per-window "as of" ages are omitted here;
+    /// the age is shown once beside the harness name and on the Last seen line.
     pub fn window_rows_at(&self, now: i64) -> Vec<UsageWindowRow> {
         let Some(p) = &self.plan else {
             return Vec::new();
@@ -355,7 +356,7 @@ impl HarnessUsage {
                 p.session_reset_text.as_deref(),
                 now,
             );
-            let as_of = format_observation(p.session_as_of.as_deref(), p.session_stale, now);
+            let stale = stale_suffix(p.session_stale);
             let label = if self.id == "claude" {
                 "5-hour session limit"
             } else {
@@ -363,7 +364,7 @@ impl HarnessUsage {
             };
             rows.push(UsageWindowRow {
                 label: label.to_string(),
-                text: format!("{}{reset}{as_of}", format_percent(pct)),
+                text: format!("{}{reset}{stale}", format_percent(pct)),
             });
         }
         if let Some(pct) = p.weekly_percent {
@@ -372,10 +373,10 @@ impl HarnessUsage {
                 p.weekly_reset_text.as_deref(),
                 now,
             );
-            let as_of = format_observation(p.weekly_as_of.as_deref(), p.weekly_stale, now);
+            let stale = stale_suffix(p.weekly_stale);
             rows.push(UsageWindowRow {
                 label: "Weekly limit".to_string(),
-                text: format!("{}{reset}{as_of}", format_percent(pct)),
+                text: format!("{}{reset}{stale}", format_percent(pct)),
             });
         }
         if let Some(pct) = p.monthly_percent {
@@ -384,10 +385,10 @@ impl HarnessUsage {
                 p.monthly_reset_text.as_deref(),
                 now,
             );
-            let as_of = format_observation(p.monthly_as_of.as_deref(), p.monthly_stale, now);
+            let stale = stale_suffix(p.monthly_stale);
             rows.push(UsageWindowRow {
                 label: "Monthly limit".to_string(),
-                text: format!("{}{reset}{as_of}", format_percent(pct)),
+                text: format!("{}{reset}{stale}", format_percent(pct)),
             });
         }
         rows
@@ -475,16 +476,12 @@ pub(crate) fn format_observation_age(as_of: &str, now: i64) -> String {
     }
 }
 
-fn format_observation(as_of: Option<&str>, stale: bool, now: i64) -> String {
-    let mut text = if stale {
-        " · stale".to_owned()
+fn stale_suffix(stale: bool) -> &'static str {
+    if stale {
+        " · stale"
     } else {
-        String::new()
-    };
-    if let Some(time) = as_of {
-        text.push_str(&format!(" · as of {}", format_observation_age(time, now)));
+        ""
     }
-    text
 }
 
 pub fn fallback_usage_workers(q: &QueueSummary) -> Vec<UsageWorker> {

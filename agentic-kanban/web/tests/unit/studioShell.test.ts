@@ -303,14 +303,15 @@ describe("header usage helpers", () => {
     h.plan!.session_as_of = "2026-12-16T18:00:00Z";
     expect(harnessUsageChip(h)).toContain("stale 99% 5h");
     expect(usageCompactSummary(u)).toContain("Claude stale 99% 5h");
-    expect(usageHarnessTooltip(h)).toContain("99% · stale · as of");
+    expect(usageHarnessTooltip(h)).toContain("99% · stale");
+    expect(usageHarnessTooltip(h)).not.toContain("as of");
     expect(harnessUsageWarning(h)).toBe(false);
     h.plan!.session_percent = 20;
     expect(harnessUsageChip(h)).toBe("Claude 0/0 · 92.5% wk");
     expect(usageHarnessTooltip(h)).toContain("20% · stale");
   });
 
-  test("shows stale readings as as-of ages and dims them", () => {
+  test("shows stale readings once in freshness and Last seen, not on limit lines", () => {
     const now = Date.parse("2026-12-21T16:00:00Z");
     const u = usage();
     const h = u.harnesses[2];
@@ -323,7 +324,9 @@ describe("header usage helpers", () => {
     expect(formatObservationAge("2026-12-21T15:40:00Z", now)).toBe("20m ago");
     expect(usageHarnessFreshness(h, now)).toBe("stale · as of 2d ago");
     const tip = usageHarnessTooltip(h, now);
-    expect(tip).toContain("34% · stale · as of 2d ago");
+    expect(tip).toContain("Weekly limit: 34% · stale");
+    expect(tip).toContain("Last seen 2d ago (opencode-db)");
+    expect(tip).not.toContain("as of");
     expect(tip).not.toContain("2026-12-19T16:00:00Z");
     h.plan!.stale = false;
     h.plan!.weekly_stale = false;
@@ -385,7 +388,7 @@ describe("header usage helpers", () => {
     ]);
   });
 
-  test("lists both Claude windows with reset times and observation age for the popover", () => {
+  test("lists both Claude windows with reset times and stale status without per-limit ages", () => {
     const now = Date.parse("2026-12-19T18:05:00Z");
     const claude = {
       id: "claude",
@@ -405,11 +408,11 @@ describe("header usage helpers", () => {
     expect(usageHarnessWindows(claude, now)).toEqual([
       {
         label: "5-hour session limit",
-        text: "35% · resets in 3h · stale · as of 1h ago",
+        text: "35% · resets in 3h · stale",
       },
       {
         label: "Weekly limit",
-        text: "91% · resets in 3d · as of 5m ago",
+        text: "91% · resets in 3d",
       },
     ]);
   });
@@ -450,7 +453,8 @@ describe("header usage helpers", () => {
     };
     const now = Date.parse("2026-12-21T00:00:00Z");
     const tip = usageHarnessTooltip(base, now);
-    expect(tip).toContain("Weekly limit: 100% · resets in 4d 2h · as of just now");
+    expect(tip).toContain("Weekly limit: 100% · resets in 4d 2h");
+    expect(tip).not.toContain("as of");
     expect(tip).toContain("Session limit: 50% · reset due");
     expect(tip).toContain("Monthly limit: 40% · resets in 2h 30m");
   });
@@ -469,7 +473,8 @@ describe("header usage helpers", () => {
       },
     };
     const tip = usageHarnessTooltip(agy, Date.parse("2026-12-22T15:00:00Z"));
-    expect(tip).toContain("Quota limit: 100% · resets in 14m · as of just now");
+    expect(tip).toContain("Quota limit: 100% · resets in 14m");
+    expect(tip).not.toContain("as of");
     expect(tip.toLowerCase()).not.toContain("weekly");
     expect(tip.toLowerCase()).not.toContain("5-hour");
   });
@@ -498,11 +503,12 @@ describe("header usage helpers", () => {
     expect(harnessUsageChip(opencode)).toBe("OpenCode 2/28 · 100% wk · $0.00 7d");
     expect(harnessUsageWarning(opencode)).toBe(true);
     const tip = usageHarnessTooltip(opencode, Date.parse("2026-12-20T00:27:16Z"));
-    expect(tip).toContain("Weekly limit: 100% · resets in 23h 33m · as of just now");
+    expect(tip).toContain("Weekly limit: 100% · resets in 23h 33m");
+    expect(tip).not.toContain("as of");
     expect(tip).toContain("Monthly limit: 100% · resets in 9d 23h");
   });
 
-  test("Claude tooltip shows each limit's observation time", () => {
+  test("Claude tooltip shows the observation age once on Last seen, not on limit lines", () => {
     const tip = usageHarnessTooltip(
       {
         id: "claude",
@@ -514,12 +520,19 @@ describe("header usage helpers", () => {
           weekly_as_of: "2026-12-19T18:00:00Z",
           session_percent: 35,
           session_as_of: "2026-12-19T16:00:00Z",
+          session_stale: true,
+          last_seen_at: "2026-12-19T18:00:00Z",
         },
       },
       Date.parse("2026-12-19T18:05:00Z"),
     );
-    expect(tip).toContain("Weekly limit: 91% · as of 5m ago");
-    expect(tip).toContain("5-hour session limit: 35% · as of 2h ago");
+    expect(tip).toBe(
+      "Claude Code: 1 workers\n" +
+        "5-hour session limit: 35% · stale\n" +
+        "Weekly limit: 91%\n" +
+        "Last seen 5m ago (claude-mixed)",
+    );
+    expect(tip).not.toContain("as of");
     expect(tip).not.toContain("2026-12-19T18:00:00Z");
   });
 

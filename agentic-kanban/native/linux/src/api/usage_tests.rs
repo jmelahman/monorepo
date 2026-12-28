@@ -15,10 +15,11 @@ mod tests {
         let ring = &harness_rings_at(Some(&usage), now)[0];
         assert!(ring.stale);
         assert!(
-            ring.tooltip.contains("89% · stale · as of 5m ago"),
+            ring.tooltip.contains("Weekly limit: 89% · stale"),
             "{}",
             ring.tooltip
         );
+        assert!(!ring.tooltip.contains("as of"), "{}", ring.tooltip);
         let h = &mut usage.harnesses[0];
         assert!(h.chip_text().contains("stale 89% wk"));
         assert!(!h.warning());
@@ -71,13 +72,11 @@ mod tests {
         let now = parse_rfc3339_unix("2026-12-16T18:00:00Z").unwrap();
         let claude = usage.harnesses[0].tooltip_at(now);
         assert!(
-            claude.contains("Weekly limit: 92.5% · resets in 2d · as of 1h ago"),
+            claude.contains("Weekly limit: 92.5% · resets in 2d"),
             "{claude}"
         );
-        assert!(
-            claude.contains("5-hour session limit: 99% · as of just now"),
-            "{claude}"
-        );
+        assert!(claude.contains("5-hour session limit: 99%"), "{claude}");
+        assert!(!claude.contains("as of"), "{claude}");
         assert!(!claude.contains("2026-12-16 17:00 UTC"), "{claude}");
         assert!(
             claude.contains("Last seen just now (claude-cache)"),
@@ -331,13 +330,14 @@ mod tests {
         let now = parse_rfc3339_unix("2026-12-20T00:27:16Z").unwrap();
         let tip = opencode.tooltip_at(now);
         assert!(
-            tip.contains("Weekly limit: 100% · resets in 23h 33m · as of just now"),
+            tip.contains("Weekly limit: 100% · resets in 23h 33m"),
             "{tip}"
         );
         assert!(
             tip.contains("Monthly limit: 100% · resets in 9d 23h"),
             "{tip}"
         );
+        assert!(!tip.contains("as of"), "{tip}");
         assert!(!tip.contains("2026-12-21 00:00 UTC"), "{tip}");
     }
 
@@ -355,7 +355,7 @@ mod tests {
         let now = parse_rfc3339_unix("2026-12-21T00:00:00Z").unwrap();
         let tip = opencode.tooltip_at(now);
         assert!(
-            tip.contains("Weekly limit: 100% · resets in 4d 2h · as of just now"),
+            tip.contains("Weekly limit: 100% · resets in 4d 2h"),
             "{tip}"
         );
         assert!(tip.contains("Session limit: 50% · reset due"), "{tip}");
@@ -363,6 +363,7 @@ mod tests {
             tip.contains("Monthly limit: 40% · resets in 2h 30m"),
             "{tip}"
         );
+        assert!(!tip.contains("as of"), "{tip}");
         assert_eq!(
             format_observation_age("2026-12-20T23:40:00Z", now),
             "20m ago"
@@ -399,13 +400,20 @@ mod tests {
             vec![
                 UsageWindowRow {
                     label: "5-hour session limit".to_string(),
-                    text: "35% · resets in 3h · stale · as of 1h ago".to_string(),
+                    text: "35% · resets in 3h · stale".to_string(),
                 },
                 UsageWindowRow {
                     label: "Weekly limit".to_string(),
-                    text: "91% · resets in 3d · as of 5m ago".to_string(),
+                    text: "91% · resets in 3d".to_string(),
                 },
             ]
+        );
+        assert_eq!(
+            claude.tooltip_at(now),
+            "Claude Code: 1 workers\n\
+             5-hour session limit: 35% · resets in 3h · stale\n\
+             Weekly limit: 91% · resets in 3d\n\
+             Last seen 1h ago (claude-mixed)"
         );
         assert_eq!(
             claude.freshness_text_at(now).as_deref(),
