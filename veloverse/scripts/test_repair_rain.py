@@ -1,4 +1,4 @@
-"""repair_rain takes knocks at its measured times out of rain and leaves the rest of it alone."""
+"""repair_rain takes knocks out of rain, listed or only measured, and leaves the rest alone."""
 
 import os
 import sys
@@ -14,13 +14,16 @@ import repair_rain  # noqa: E402
 SR = 44100
 
 
+# Loud single drops at times nothing lists, one of them on the loop join.
+SINGLES = (2.97, 9.55, 11.999)
+
+
 def rain_with_knocks():
     rng = np.random.default_rng(3)
-    rain = rng.standard_normal((12 * SR, 2)) * 0.03
-    x = rain.copy()
+    x = rng.standard_normal((12 * SR, 2)) * 0.03
     n = int(0.008 * SR)
     knock = rng.standard_normal((n, 1)) * np.exp(-np.arange(n) / (0.002 * SR))[:, None] * 0.4
-    for t in repair_rain.HITS:
+    for t in repair_rain.DRIPS + SINGLES:
         x[(np.arange(n) + int(t * SR)) % len(x)] += knock
     return x
 
@@ -28,9 +31,12 @@ def rain_with_knocks():
 def test_the_knocks_go_and_the_rain_stays():
     x = rain_with_knocks()
     assert np.median(repair_rain.strength(x, SR)) > 12
+    assert repair_rain.strength(x, SR, SINGLES).min() > 12
     y = repair_rain.mend(x, SR)
     assert y.shape == x.shape
-    assert repair_rain.strength(y, SR).max() < 9
+    for low_hz in repair_rain.BANDS_HZ:
+        assert repair_rain.over_rain(y, SR, low_hz).max() < repair_rain.KNOCK_DB
+    assert repair_rain.knocks(y, SR) == []
     assert abs(repair_rain.loudness(y, SR) - repair_rain.loudness(x, SR)) < 0.02
     # Between hits only the loudness gain has touched it.
     quiet = slice(int(1.40 * SR), int(1.65 * SR))

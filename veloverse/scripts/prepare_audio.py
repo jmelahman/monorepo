@@ -289,7 +289,7 @@ def write_bed(name: str, layers: list, dur: float, rms: float, start: float = 3.
     if peak > 0.92:
         mix *= 0.92 / peak
     if name == "bed_rain.wav":
-        mix = repair_rain.mend(mix.astype(np.float64), TARGET_SR)  # two drips knock in it
+        mix = repair_rain.mend(mix.astype(np.float64), TARGET_SR)  # loud drops knock in it
     write_wav(name, mix)
 
 
