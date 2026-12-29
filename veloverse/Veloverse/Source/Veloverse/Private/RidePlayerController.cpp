@@ -1324,7 +1324,9 @@ void ARidePlayerController::Tour()
 	}
 	// -RideTourSetup takes just the welcome on an unfinished profile; -RideTourCredits also visits Credits.
 	static const bool bSetupOnly = FParse::Param(FCommandLine::Get(), TEXT("RideTourSetup"));
-	if (bSetupOnly || FParse::Param(FCommandLine::Get(), TEXT("RideTourCredits")))
+	// -RideTourStrava extends the start/credits tour with the disconnected setup panel on a fresh profile.
+	static const bool bStrava = FParse::Param(FCommandLine::Get(), TEXT("RideTourStrava"));
+	if (bSetupOnly || bStrava || FParse::Param(FCommandLine::Get(), TEXT("RideTourCredits")))
 	{
 		float Settle = 0.f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideTourSettle="), Settle);
@@ -1341,14 +1343,18 @@ void ARidePlayerController::Tour()
 			Open(ERideMenuPage::Settings);
 			Menu->SetTab(ERideSettingsTab::Credits);
 		}
-		else if (TourStep == 0 || TourStep == 3)
+		else if (bStrava && TourStep == 5)
 		{
-			const FString File = TourDir / (bSetupOnly ? TEXT("setup.png") :
-			                                TourStep == 0 ? TEXT("start.png") : TEXT("credits.png"));
+			Menu->SetTab(ERideSettingsTab::Strava);
+		}
+		else if (TourStep == 0 || TourStep == 3 || (bStrava && TourStep == 7))
+		{
+			const FString File = TourDir / (bSetupOnly ? TEXT("setup.png") : TourStep == 0 ? TEXT("start.png") :
+			                                TourStep == 3 ? TEXT("credits.png") : TEXT("strava.png"));
 			FScreenshotRequest::RequestScreenshot(File, true, false);
 			UE_LOG(LogTemp, Display, TEXT("RIDE shot %s"), *File);
 		}
-		else if (TourStep > 4)
+		else if (TourStep > (bStrava ? 8 : 4))
 		{
 			Quit();
 		}
