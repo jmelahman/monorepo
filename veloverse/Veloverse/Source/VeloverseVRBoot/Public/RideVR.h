@@ -57,6 +57,13 @@ constexpr float HorizonPitch(bool bLock, float SmoothedRoadPitch)
 	return bLock ? 0.f : Gentle < -8.f ? -8.f : Gentle > 8.f ? 8.f : Gentle;
 }
 
+// Clamp bike-only corner lean and pedal rock to +-22 deg, and force 0 when motion comfort is Off.
+// The head/horizon rig stays at roll 0 regardless of this value.
+constexpr float BikeRollTarget(int MotionLevel, float BikeRoll)
+{
+	return MotionLevel <= 0 ? 0.f : BikeRoll < -22.f ? -22.f : BikeRoll > 22.f ? 22.f : BikeRoll;
+}
+
 // Degrees/second of bike yaw, not head motion or a route teleport. Ease the weight at both ends.
 constexpr float TurnVignette(float WrappedYawDelta, float Dt)
 {

@@ -4543,7 +4543,7 @@ void ARidePawn::Place()
 	const float TyreLift = GroundTyres(BikeAt, FrameYaw, Tip, Dt);
 	if (VRCamera)
 	{
-		PlaceRideVR(RoadPos, BikeAt, SmoothFrameYaw, Tip, TyreLift, VRPoseDt);
+		PlaceRideVR(RoadPos, BikeAt, SmoothFrameYaw, Tip, BikeRoll, TyreLift, VRPoseDt);
 		return;
 	}
 	BikeAt.Z += TyreLift;

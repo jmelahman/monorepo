@@ -5,8 +5,10 @@
 #include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/WidgetComponent.h"
 #include "Engine/Engine.h"
 #include "HAL/IConsoleManager.h"
+#include "HAL/PlatformTime.h"
 #include "GameFramework/WorldSettings.h"
 #include "IHeadMountedDisplay.h"
 #include "ISpectatorScreenController.h"
@@ -160,16 +162,18 @@ void ARidePawn::RecenterRideVR()
 }
 
 void ARidePawn::PlaceRideVR(const FVector& RoadPos, const FVector& BikeAt, float Yaw, float RoadPitch,
-                           float TyreLift, float Dt)
+                           float BikeRoll, float TyreLift, float Dt)
 {
 	const float Blend = Veloverse::VR::BikePoseBlend(Dt, VRSettings.BikeDamping);
+	const float TargetRoll = Veloverse::VR::BikeRollTarget(Profile.MotionLevel(), BikeRoll);
 	VRBikePitch = FMath::Lerp(VRBikePitch, RoadPitch, Blend);
+	VRBikeRoll = FMath::Lerp(VRBikeRoll, TargetRoll, Blend);
 	VRRigPitch = FMath::Lerp(VRRigPitch, Veloverse::VR::HorizonPitch(VRSettings.bHorizonLock, VRBikePitch), Blend);
 	const float Turn = Veloverse::VR::TurnVignette(FRotator::NormalizeAxis(Yaw - VRLastYaw), Dt);
 	VRTurnWeight = FMath::Lerp(VRTurnWeight, Turn, Veloverse::VR::BikePoseBlend(Dt));
 	VRLastYaw = Yaw;
 	const FRotator Level(0.f, Yaw, 0.f);
-	const FRotator Frame(VRBikePitch, Yaw, 0.f);
+	const FRotator Frame(VRBikePitch, Yaw, VRBikeRoll);
 	FVector NeutralEye;
 	if (BikeParts.Num() > 0)
 	{
@@ -193,4 +197,22 @@ void ARidePawn::PlaceRideVR(const FVector& RoadPos, const FVector& BikeAt, float
 		Cockpit->SetWorldLocationAndRotation(RoadPos + FVector(0.f, 0.f, Veloverse::VR::SeatEyeHeight), Frame);
 	}
 	PlaceVRPanels(NeutralEye, Yaw);
+	if (FParse::Param(FCommandLine::Get(), TEXT("RideVRLogPose")))
+	{
+		static double NextLog = 0.0;
+		const double Now = FPlatformTime::Seconds();
+		if (Dt == 0.f || Now >= NextLog)
+		{
+			NextLog = Now + 0.5;
+			const float ActorRoll = GetActorRotation().Roll;
+			const float BikeWorldRoll = BikeParts.Num() > 0 ? Bike->GetComponentRotation().Roll
+			                                                : Cockpit->GetComponentRotation().Roll;
+			const float HudRoll = VRHud && VRHud->IsVisible() ? VRHud->GetComponentRotation().Roll : 0.f;
+			const float MenuRoll = VRMenu && VRMenu->IsVisible() ? VRMenu->GetComponentRotation().Roll : 0.f;
+			UE_LOG(LogTemp, Display,
+			       TEXT("RideVR: pose motion=%d s=%.1f yaw=%.2f inRoll=%.2f vrBikeRoll=%.2f bikeRoll=%.2f actorRoll=%.2f hudRoll=%.2f menuRoll=%.2f"),
+			       Profile.MotionLevel(), Distance / 100.0, Yaw, BikeRoll, VRBikeRoll, BikeWorldRoll, ActorRoll,
+			       HudRoll, MenuRoll);
+		}
+	}
 }

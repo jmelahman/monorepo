@@ -705,6 +705,7 @@ private:
 	bool bVRWasPaused = false;
 	bool bVRConfirmQuit = false;
 	float VRBikePitch = 0.f;
+	float VRBikeRoll = 0.f;
 	float VRBikeLift = 0.f;
 	void InitExposureWatch();
 	void SetupRideVR();
@@ -722,7 +723,7 @@ private:
 	int32 RideWeather() const { return VRWeather.Get(Profile.Weather); }
 	void ApplyRideVRHeadMask();
 	void PlaceRideVR(const FVector& RoadPos, const FVector& BikeAt, float Yaw, float RoadPitch,
-	                 float TyreLift, float Dt);
+	                 float BikeRoll, float TyreLift, float Dt);
 	void Place();
 	void PlaceRain(float Dt);
 	bool Sheltered(float Dt);

@@ -34,6 +34,13 @@ static_assert(ParseRenderScale("55", 85) == 55);
 static_assert(HorizonPitch(true, 12.f) == 0.f);
 static_assert(HorizonPitch(false, 10.f) == 3.5f);
 static_assert(HorizonPitch(false, -40.f) == -8.f);
+static_assert(BikeRollTarget(0, 12.f) == 0.f);
+static_assert(BikeRollTarget(0, -12.f) == 0.f);
+static_assert(BikeRollTarget(-1, 8.f) == 0.f);
+static_assert(BikeRollTarget(1, 6.f) == 6.f);
+static_assert(BikeRollTarget(2, -13.5f) == -13.5f);
+static_assert(BikeRollTarget(3, 30.f) == 22.f);
+static_assert(BikeRollTarget(3, -30.f) == -22.f);
 static_assert(TurnVignette(0.f, 0.1f) == 0.f);
 static_assert(TurnVignette(100.f, 0.f) == 0.f); // teleport
 static_assert(TurnVignette(-5.f, 0.1f) == 1.f);
