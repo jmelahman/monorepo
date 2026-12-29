@@ -2,7 +2,7 @@
 // them without Unreal (in the style of RideSky.h).
 //
 // Sea-level morning mist sits at Z = 0 with falloff 0.6 (~17 m half-height), so it vanishes long
-// before Vael's climb (30 m at the bridgehead to 515 m at the summit). On clear mornings in Vael,
+// before Vael's climb (30 m at the bridgehead to 515 m at the summit). On clear mornings in Vael and Frostholm,
 // the second fog layer smoothly broadens its height falloff so luminous mist fills the lower valley
 // (~0..250 m), riders climb out into clear air above ~300 m, and the summit stays clear while
 // looking down on layered valley mist with ridges rising above. Coast, harbour, moor and mainland
@@ -20,7 +20,7 @@ constexpr float SeaMistDensity = 0.06f;
 constexpr float SeaMistFalloff = 0.6f;
 constexpr float SeaMistBaseM = 0.f;
 
-// Vael valley mist parameters (at full clear morning, weight = 1):
+// Shared mountain valley mist parameters (at full clear morning, weight = 1):
 // Gentle falloff (~100 m half-height) avoids a sharp horizontal cutoff so the mist never reads as a
 // flat white sheet from above, stays clear at the 515 m summit (< 0.003, well below primary W.Fog),
 // keeps the road readable at the 30 m bridgehead (< 0.08) and inside the 100..200 m valley
@@ -46,7 +46,7 @@ inline float MistSmoothStep(float Edge0, float Edge1, float X)
 	return T * T * (3.f - 2.f * T);
 }
 
-inline bool HasVaelValley(std::string_view MapId)
+inline bool HasMountainValleys(std::string_view MapId)
 {
 	return MapId == "harbour_isle";
 }
@@ -58,7 +58,7 @@ inline bool HasVaelValley(std::string_view MapId)
 // (X = -2900 m .. -1400 m).
 inline float VaelMistWeight(double WorldXCm, double WorldYCm, std::string_view MapId)
 {
-	if (!HasVaelValley(MapId))
+	if (!HasMountainValleys(MapId))
 	{
 		return 0.f;
 	}
@@ -69,6 +69,21 @@ inline float VaelMistWeight(double WorldXCm, double WorldYCm, std::string_view M
 	return North * East;
 }
 
+// Tour / Snow Loop coordinates in metres. Complete Vael's fade across High Pass,
+// wrap around the fjord to the south, and ease out over the bridge to the Moor.
+inline float FrostholmWeight(double WorldXCm, double WorldYCm, std::string_view MapId)
+{
+	if (!HasMountainValleys(MapId))
+	{
+		return 0.f;
+	}
+	const float X = static_cast<float>(WorldXCm * 0.01);
+	const float Y = static_cast<float>(WorldYCm * 0.01);
+	const float South = 1.f - MistSmoothStep(-4100.f, -2800.f, Y);
+	const float West = 1.f - MistSmoothStep(1050.f, 2400.f, X);
+	return South * West * (1.f - VaelMistWeight(WorldXCm, WorldYCm, MapId));
+}
+
 // Clear-morning fraction [0, 1] from FDaylight::Mist (0.06 at morning, thinning toward 0 at midday,
 // 0 at midday/evening/weather>=2) and sky cloud cover [0, 1].
 inline float MorningMistFraction(float DaylightMist, float Cloud)
@@ -76,6 +91,15 @@ inline float MorningMistFraction(float DaylightMist, float Cloud)
 	const float ByTime = std::clamp(DaylightMist / SeaMistDensity, 0.f, 1.f);
 	const float ClearSky = 1.f - MistSmoothStep(0.15f, 0.50f, Cloud);
 	return ByTime * ClearSky;
+}
+
+// Thin banks drift across the upper road, leaving lulls even for a stationary
+// rider. Fade out again before the 410 m overlook. No rain, wetness or sky change.
+inline float PassFlurry(float Frost, float Morning, float HeightM, float Seconds)
+{
+	const float Band = MistSmoothStep(145.f, 215.f, HeightM) * (1.f - MistSmoothStep(305.f, 390.f, HeightM));
+	const float Wave = std::sin(Seconds * 0.21f) + 0.35f * std::sin(Seconds * 0.09f);
+	return Frost * Morning * Band * MistSmoothStep(0.f, 1.2f, Wave);
 }
 
 // Local effective SecondFogData density at world height WorldZM (metres), matching Unreal's
@@ -92,20 +116,23 @@ inline float MistDensityAtHeightM(const FHeightFogLayer& Layer, float WorldZM)
 }
 
 // Second fog layer for the rider's current world position, map, daylight mist density and cloud.
-// When VaelWeight == 0 (or bValleyMistEnabled is false), returns the exact existing sea-level mist.
+// Outside both mountain regions (or bValleyMistEnabled is false), returns the exact existing sea-level mist.
 // Across region boundaries, log-interpolates falloff and interpolates sea-level density before
 // shifting to BaseM so no density spike can occur at intermediate heights.
 inline FHeightFogLayer MistLayerFor(double WorldXCm, double WorldYCm, std::string_view MapId,
-                                    float DaylightMist, float Cloud, bool bValleyMistEnabled = true)
+                                    float DaylightMist, float Cloud, bool bValleyMistEnabled = true,
+                                    bool bFrostholmEnabled = true)
 {
 	const float SafeMist = std::max(0.f, DaylightMist);
-	const float W = bValleyMistEnabled ? VaelMistWeight(WorldXCm, WorldYCm, MapId) : 0.f;
+	const float Vael = VaelMistWeight(WorldXCm, WorldYCm, MapId);
+	const float Frost = bFrostholmEnabled ? FrostholmWeight(WorldXCm, WorldYCm, MapId) : 0.f;
+	const float W = bValleyMistEnabled ? Vael + Frost : 0.f;
 	if (W <= 0.f)
 	{
 		return {SafeMist, SeaMistFalloff, SeaMistBaseM * 100.f};
 	}
 	const float Morning = MorningMistFraction(SafeMist, Cloud);
-	if (Morning <= 0.f)
+	if (SafeMist <= 0.f)
 	{
 		return {0.f, SeaMistFalloff, SeaMistBaseM * 100.f};
 	}

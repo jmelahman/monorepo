@@ -6598,7 +6598,8 @@ void ARidePawn::PlaceRain(float Dt)
 			}
 		}
 		const FVector ToSun = SunAim.Pitch < 360.f ? -SunAim.Vector() : FVector::UpVector;
-		RainField.Update(Dt, CamPos, CamFwd, BikeVel, RoadAt, CurrentRain, CurrentSnow, CurrentWet, Tyres,
+		RainField.Update(Dt, CamPos, CamFwd, BikeVel, RoadAt, FMath::Max(CurrentRain, PassSnow),
+		                 PassSnow > 0.f ? 1.f : CurrentSnow, CurrentWet, Tyres,
 		                 bPaused ? 0.f : Dt, ToSun);
 		return;
 	}
@@ -7372,17 +7373,25 @@ void ARidePawn::ApplyWeather()
 	static int32 ValleyMistOpt = 1;
 	static const bool bValleyMistOpt = FParse::Value(FCommandLine::Get(), TEXT("RideValleyMist="), ValleyMistOpt);
 	(void)bValleyMistOpt;
+	// Keep Vael in the control for paired Frostholm captures.
+	static const bool bFrost = !FParse::Param(FCommandLine::Get(), TEXT("RideNoFrostMist"));
+	// The moon also has positive elevation; only daylight can drive mist and snow.
+	const float MistAmount = bNight ? 0.f : D.Mist * FMath::SmoothStep(0.f, 5.f, W.Elevation);
+	const float Frost = !bNight && bFrost && ValleyMistOpt != 0 ? Veloverse::FrostholmWeight(RiderPos.X, RiderPos.Y, CurrentMap().Id) : 0.f;
+	const float Flurry = Frost > 0.f && W.Rain == 0.f
+	    ? Veloverse::PassFlurry(Frost, Veloverse::MorningMistFraction(MistAmount, Cloud), RiderPos.Z * 0.01f, Elapsed)
+	    : 0.f;
+	PassSnow = 0.18f * Flurry;
 	if (Fog.IsValid())
 	{
-		Fog->SetFogDensity((bNight ? NightL.FogDensity : W.Fog) * FogMul);
+		// A passing veil in the primary haze, not a second layer above the skyline.
+		Fog->SetFogDensity((bNight ? NightL.FogDensity : W.Fog + 0.012f * Flurry) * FogMul);
 		Fog->SetVolumetricFog(true);
 		Fog->SetStartDistance(0.f);
 		Fog->SetFogHeightFalloff(0.02f);
 		Fog->SetVolumetricFogAlbedo(EffD.FogTint);
-		// Region-aware second fog layer: sea-level mist on the coast/harbour, valley mist in Vael
-		// on clear mornings, smoothly blended across the bridge and high pass (ValleyMist.h).
-		const Veloverse::FHeightFogLayer MistLayer =
-		    Veloverse::MistLayerFor(RiderPos.X, RiderPos.Y, CurrentMap().Id, EffD.Mist, Cloud, ValleyMistOpt != 0);
+		const Veloverse::FHeightFogLayer MistLayer = Veloverse::MistLayerFor(
+		    RiderPos.X, RiderPos.Y, CurrentMap().Id, MistAmount, Cloud, ValleyMistOpt != 0, bFrost);
 		// The second fog's height is from the fog actor's.
 		const float MistDensity = MistLayer.Density * FogMul;
 		const float MistOffset = MistLayer.BaseCm - Fog->GetComponentLocation().Z;

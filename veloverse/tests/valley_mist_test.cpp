@@ -29,14 +29,14 @@ int main()
 	    {423500.0, -159000.0},  // Moor Crossroads (The Moor)
 	    {-549500.0, 86700.0},   // Southernmost mainland Greenwood (greenwood_fig8)
 	    {-269800.0, 369000.0},  // Greenwood Crossroads
-	    {54300.0, -464900.0},   // Frostholm Bridgehead
+	    {312000.0, -344300.0},  // Moor shore
 	};
 	for (const auto& Spot : UnchangedSpots)
 	{
 		const FHeightFogLayer L = MistLayerFor(Spot[0], Spot[1], "harbour_isle", SeaMistDensity, 0.f);
-		Check(Near(L.Density, SeaMistDensity), "non-Vael keeps exact sea mist density");
-		Check(Near(L.HeightFalloff, SeaMistFalloff), "non-Vael keeps exact sea mist falloff");
-		Check(Near(L.BaseCm, 0.f), "non-Vael keeps sea-level base");
+		Check(Near(L.Density, SeaMistDensity), "outside mountains keeps exact sea mist density");
+		Check(Near(L.HeightFalloff, SeaMistFalloff), "outside mountains keeps exact sea mist falloff");
+		Check(Near(L.BaseCm, 0.f), "outside mountains keeps sea-level base");
 	}
 	{
 		const FHeightFogLayer OtherMap = MistLayerFor(-500000.0, -100000.0, "central_park", SeaMistDensity, 0.f);
@@ -126,6 +126,34 @@ int main()
 		Check(Near(Off.Density, SeaMistDensity) && Near(Off.HeightFalloff, SeaMistFalloff) && Near(Off.BaseCm, 0.f),
 		      "disabling valley mist restores exact sea-level mist");
 	}
+
+	// Frostholm Bridgehead and Snow Loop crest. The control keeps Vael on.
+	const auto Frost = MistLayerFor(54300., -464900., "harbour_isle", SeaMistDensity, 0.f);
+	Check(Near(MistDensityAtHeightM(Frost, 103.f), MistDensityAtHeightM(Vael, 103.f)), "mist at Bridgehead");
+	Check(MistDensityAtHeightM(Frost, 410.f) < 0.006f, "clear above Frostholm");
+	Check(Near(MistLayerFor(54300., -464900., "harbour_isle", SeaMistDensity, 0.f, true, false).Density,
+	           SeaMistDensity), "Frostholm control");
+	Check(FrostholmWeight(54300., -464900., "central_park") == 0.f, "map gate");
+	Check(FrostholmWeight(-300000., -402000., "harbour_isle") == 0.f, "no Vael flurries");
+	Check(MistLayerFor(54300., -464900., "harbour_isle", 0.f, 0.f).Density == 0.f, "clear night");
+	for (int Axis = 0; Axis < 2; ++Axis)
+	{
+		float Last = -1.f;
+		for (int M = 0; M <= 2500; M += 10)
+		{
+			const double X = Axis ? 54300. : (800 + M) * 100.;
+			const double Y = Axis ? (-4800 + M) * 100. : -465000.;
+			const auto L = MistLayerFor(X, Y, "harbour_isle", SeaMistDensity, 0.f);
+			const float D = MistDensityAtHeightM(L, 20.f);
+			Check(D < 0.086f && (Last < 0.f || std::fabs(D - Last) < 0.002f), "smooth Moor approach");
+			Last = D;
+		}
+		Check(Near(Last, SeaMistDensity * std::exp2(-1.2f)), "back to sea mist");
+	}
+	Check(PassFlurry(1, 1, 240, 8) > 0.95f && PassFlurry(1, 1, 240, 22) == 0.f, "gust then lull");
+	Check(PassFlurry(1, 1, 103, 8) == 0 && PassFlurry(1, 1, 410, 8) == 0, "valley and crest clear");
+	Check(PassFlurry(0, 1, 240, 8) == 0 && PassFlurry(1, MorningMistFraction(0, 0), 240, 8) == 0 &&
+	      PassFlurry(1, MorningMistFraction(SeaMistDensity, 0.6f), 240, 8) == 0, "region, night and weather gates");
 
 	std::printf("valley_mist: ok\n");
 }

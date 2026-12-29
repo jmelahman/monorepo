@@ -400,6 +400,7 @@ public:
 	float CurrentRain = 0.f;
 	float CurrentWet = 0.f;
 	float CurrentSnow = 0.f;
+	float PassSnow = 0.f; // Local dry flakes only; never drive rain audio, spray or surface wetness.
 	// The start screen's view: a backdrop spot from the active map's definition, or a named stretch
 	// override (-RideBackdropIn=). False if no route reaches it, and the rider's own start serves.
 	bool Backdrop(const URideTrack*& On, double& At) const;
