@@ -30,14 +30,16 @@ return Col * (core + halo) * mask * twinkle * Opacity;
 
 AURORA_HLSL = r"""
 float u = UV.x;
-float v = UV.y;
+// Breathe along the lower edge, leaving gaps of sky between the folds.
+float v = UV.y + 0.037 * sin(UV.x * 33.0 + Time * 0.14 + Curtain * 5.0)
+               + 0.018 * sin(UV.x * 72.0 - Time * 0.09);
 float p = Curtain * 6.2831853;
 
 // Soft edge taper at ribbon ends so curtains never terminate abruptly.
 float edgeX = smoothstep(0.0, 0.13, u) * smoothstep(1.0, 0.87, u);
 
 // Slow drifting horizontal warp across the magnetic curtain folds.
-float drift = Time * (0.018 + 0.006 * Curtain);
+float drift = Time * (0.009 + 0.003 * Curtain);
 float w1 = sin((u * 9.0 + drift * 2.4) * 6.2831853 + p);
 float w2 = sin((u * 21.0 - drift * 1.7 + v * 0.45) * 6.2831853 + p * 1.7);
 float uWarp = u + 0.014 * w1 + 0.005 * w2;
@@ -55,7 +57,7 @@ float gap = smoothstep(0.14, 0.62, band + 0.25 * w1);
 
 // Realistic vertical profile: sharp luminous lower arc, tall fading upper veil.
 float baseRise = smoothstep(0.0, 0.11, v);
-float lowEdge = baseRise * exp(-max(0.0, v - 0.09) * 3.4);
+float lowEdge = baseRise * exp(-max(0.0, v - 0.09) * 4.5) * (1.0 - smoothstep(0.72, 1.0, v));
 float upperVeil = baseRise * exp(-max(0.0, v - 0.10) * 1.95) * (1.0 - smoothstep(0.84, 1.0, v));
 
 // Physical auroral emission colours:
@@ -66,18 +68,18 @@ float upperVeil = baseRise * exp(-max(0.0, v - 0.10) * 1.95) * (1.0 - smoothstep
 float3 fringeCol = float3(0.76, 0.13, 0.42);
 float3 greenCol  = float3(0.11, 1.00, 0.42);
 float3 tealCol   = float3(0.06, 0.80, 0.72);
-float3 violetCol = float3(0.50, 0.15, 0.86);
+float3 violetCol = float3(0.64, 0.18, 1.00);
 
 float fringeW = smoothstep(0.02, 0.065, v) * (1.0 - smoothstep(0.075, 0.135, v)) * saturate(band);
 float3 col = lerp(greenCol, tealCol, smoothstep(0.24, 0.54, v));
-col = lerp(col, violetCol, smoothstep(0.46, 0.86, v));
+col = lerp(col, violetCol, smoothstep(0.19, 0.54, v));
 col = lerp(col, fringeCol, fringeW * 0.48);
 
 // Higher curtains favour softer upper violet rays slightly more than the lowest arc.
 float curtainWeight = lerp(1.0, 0.68, Curtain);
 float intensity = (lowEdge * 1.35 + upperVeil * 0.85) * rays * gap * edgeX;
 intensity *= curtainWeight * Opacity;
-return col * intensity * 1.15;
+return col * intensity * 0.065;
 """
 
 

@@ -66,6 +66,9 @@ struct FNightLight
 	float AzimuthTurnDeg = 145.f;
 	float MoonLux = 180.f;
 	float SkyIntensity = 0.030f;
+	// SkyIntensity meters the scene. The captured night sky is itself very dim;
+	// amplify its diffuse contribution independently to keep shaded bends readable.
+	float SkyFill = 130.f;
 	float FogDensity = 0.009f;
 	float Rain = 0.f;
 	float Wet = 0.f;
@@ -78,7 +81,7 @@ struct FNightLight
 	std::array<std::uint8_t, 3> FogTint = {42, 62, 108};
 	// Offset relative to CameraLook's plain AutoExposureBias (-0.35 EV), plus Min/Max bounds
 	// around the raw scene EV so auto-exposure stays genuinely dark without crushing road edges.
-	float ExposureBiasOffset = -1.45f;
+	float ExposureBiasOffset = 0.85f;
 	float ExposureMinBelowEv = 0.6f;
 	float ExposureMaxAboveEv = 1.8f;
 };
@@ -103,7 +106,8 @@ inline FNightLight NightLightFor(int Weather, float AuroraStrength = 0.f)
 		L.SkyTint = {0.36f, 0.44f, 0.60f};
 		L.SkyLuminance = {0.08f, 0.10f, 0.15f};
 		L.FogTint = {38, 48, 72};
-		L.ExposureBiasOffset = -1.05f;
+		L.ExposureBiasOffset = 1.65f;
+		L.SkyFill = 65.f;
 		L.ExposureMinBelowEv = 0.9f;
 		L.ExposureMaxAboveEv = 1.8f;
 	}
@@ -122,7 +126,8 @@ inline FNightLight NightLightFor(int Weather, float AuroraStrength = 0.f)
 		L.SkyTint = {0.34f, 0.42f, 0.56f};
 		L.SkyLuminance = {0.07f, 0.09f, 0.14f};
 		L.FogTint = {36, 46, 68};
-		L.ExposureBiasOffset = -0.85f;
+		L.ExposureBiasOffset = 1.85f;
+		L.SkyFill = 55.f;
 		L.ExposureMinBelowEv = 1.1f;
 		L.ExposureMaxAboveEv = 1.9f;
 	}
@@ -144,13 +149,13 @@ inline float NightHeadlightCandelas(int Weather)
 {
 	if (Weather >= 3)
 	{
-		return 15000.f;
+		return 22000.f;
 	}
 	if (Weather == 2)
 	{
-		return 13000.f;
+		return 20000.f;
 	}
-	return 11000.f;
+	return 18000.f;
 }
 
 // Use the same stretches as snowfall. A world-space rectangle includes the northern Moor

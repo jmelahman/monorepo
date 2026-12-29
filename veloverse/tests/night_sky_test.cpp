@@ -52,7 +52,12 @@ int main()
 	const FNightLight RainNight = NightLightFor(3, 1.f);
 	Check(ClearNight.MoonLux > 0.f && ClearNight.MoonLux < 500.f, "moonlight dimmer than sun");
 	Check(ClearNight.SkyIntensity < 0.1f, "night sky dim");
-	Check(ClearNight.ExposureBiasOffset < -1.0f, "clear night bias dark enough to feel like night");
+	for (const auto& L : {ClearNight, RainNight, OvercastNight})
+	{
+		const float Fill = L.SkyIntensity * L.SkyFill;
+		Check(Fill >= 3.f && Fill <= 5.f, "balanced shaded road fill");
+	}
+	Check(ClearNight.ExposureBiasOffset < 1.f, "clear night lift below one stop");
 	Check(AuroraNight.SkyIntensity > ClearNight.SkyIntensity, "aurora lifts snow sky fill slightly");
 	Check(AuroraNight.SkyTint[1] > ClearNight.SkyTint[1], "aurora tints snow bounce faintly green");
 	Check(OvercastNight.Cloud > 0.7f && OvercastNight.Rain == 0.f, "overcast night dry & cloudy");

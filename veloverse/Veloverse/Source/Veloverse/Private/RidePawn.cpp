@@ -26,6 +26,7 @@
 #include "Components/DirectionalLightComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Components/SkyAtmosphereComponent.h"
+#include "Components/VolumetricCloudComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Animation/AnimSequence.h"
 #include "Components/PointLightComponent.h"
@@ -557,6 +558,21 @@ ARidePawn::ARidePawn()
 	Headlight->SetVolumetricScatteringIntensity(0.35f);
 	Headlight->SetCastShadows(false);
 	Headlight->SetVisibility(false);
+
+	// Broad diffuse moon bounce for canyons and dense tree cover. The captured sky
+	// alone leaves the road black where the direct moon is occluded (Vael at 33.7 km).
+	NightFill = CreateDefaultSubobject<UPointLightComponent>(TEXT("NightFill"));
+	NightFill->SetupAttachment(RootComponent);
+	NightFill->SetRelativeLocation(FVector(-1400.f, 0.f, 4500.f));
+	NightFill->SetMobility(EComponentMobility::Movable);
+	NightFill->SetIntensityUnits(ELightUnits::Candelas);
+	NightFill->SetIntensity(65000.f);
+	NightFill->SetAttenuationRadius(12500.f);
+	NightFill->SetLightColor(FLinearColor(0.44f, 0.61f, 1.f));
+	NightFill->SetSpecularScale(0.f);
+	NightFill->SetVolumetricScatteringIntensity(0.f);
+	NightFill->SetCastShadows(false);
+	NightFill->SetVisibility(false);
 
 }
 
@@ -7198,9 +7214,39 @@ void ARidePawn::ApplyWeather()
 	    Track ? Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f) : GetActorLocation();
 	CurrentClearNight = bNight ? Veloverse::ClearNightSkyFactor(Profile.TimeOfDay, Cloud) : 0.f;
 	CurrentAurora = CurrentClearNight * AuroraRegion;
-	if (bNight != bNightWindows)
+	// Vael's high wooded pass is in deep terrain shadow. Restore diffuse light
+	// smoothly with altitude, without raising the headlight exposure on pacers.
+	const float Pass = CurrentClearNight > 0.f
+	    ? Veloverse::VaelMistWeight(RiderPos.X, RiderPos.Y, CurrentMap().Id)
+	          * FMath::SmoothStep(150.f, 350.f, static_cast<float>(RiderPos.Z * 0.01))
+	    : 0.f;
+	if (bNight)
 	{
-		bNightWindows = bNight;
+		NightFill->SetIntensity(FMath::Lerp(65000.f, 450000.f, Pass));
+	}
+	// The authored daytime cloud layer still catches the moon on a clear night.
+	// Hide only a visible layer, and restore it when entering weather or returning to day.
+	if (CurrentClearNight > 0.f && !HiddenNightCloud.IsValid())
+	{
+		for (TActorIterator<AVolumetricCloud> It(GetWorld()); It; ++It)
+		{
+			if (!It->IsHidden())
+			{
+				HiddenNightCloud = *It;
+				It->SetActorHiddenInGame(true);
+				break;
+			}
+		}
+	}
+	else if (CurrentClearNight == 0.f && HiddenNightCloud.IsValid())
+	{
+		HiddenNightCloud->SetActorHiddenInGame(false);
+		HiddenNightCloud.Reset();
+	}
+	if (bNight != bNightLighting)
+	{
+		bNightLighting = bNight;
+		NightFill->SetVisibility(bNight);
 		if (auto* Collection = LoadObject<UMaterialParameterCollection>(
 		        nullptr, TEXT("/Game/Coast/Materials/MPC_Night.MPC_Night")))
 		{
@@ -7293,7 +7339,7 @@ void ARidePawn::ApplyWeather()
 		FParse::Value(FCommandLine::Get(), TEXT("RideSkyMul="), SkyMul);
 		if (bNight)
 		{
-			SkyLight->SetIntensity(NightL.SkyIntensity * SkyMul);
+			SkyLight->SetIntensity(NightL.SkyIntensity * NightL.SkyFill * SkyMul);
 			SkyLight->SetLightColor(EffD.SkyTint);
 		}
 		else
@@ -7387,7 +7433,7 @@ void ARidePawn::ApplyWeather()
 		const bool bLowSun = !bOwn && Profile.Weather < 2 && LowSunFrac > 0.01f;
 		float NightBiasExtra = 0.f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideNightBias="), NightBiasExtra);
-		const float Lift = bNight ? (NightL.ExposureBiasOffset + NightBiasExtra)
+		const float Lift = bNight ? (NightL.ExposureBiasOffset + NightBiasExtra + 0.65f * Pass)
 		                          : (CloudNoon * ByDay * Cloud + (bLowSun ? Eve * LowSunFrac : 0.f) + NoonLift * Noon);
 		FPostProcessSettings Plain;
 		CameraLook(Plain);
@@ -7512,8 +7558,8 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 		bHeadlightNightApplied = bNight;
 		// Aim slightly lower at night (StVZO-like cutoff) so the beam reads on asphalt ahead
 		// without burning pacer riders' jerseys bright white right in front of the wheel.
-		Headlight->SetRelativeRotation(FRotator(bNight ? -6.2f : -4.2f, 0.f, 0.f));
-		Headlight->SetInnerConeAngle(bNight ? 8.f : 9.f);
+		Headlight->SetRelativeRotation(FRotator(bNight ? -5.4f : -4.2f, 0.f, 0.f));
+		Headlight->SetInnerConeAngle(bNight ? 10.f : 9.f);
 		Headlight->SetOuterConeAngle(bNight ? 25.f : 28.f);
 		Headlight->SetAttenuationRadius(bNight ? 6500.f : 6000.f);
 	}
@@ -7679,7 +7725,9 @@ void ARidePawn::UpdateLampLights(float Dt)
 			: 1.f - FMath::SmoothStep(float(Full), float(Reach), float(FVector::Dist(LampBulbs[Lamp], Here)));
 		LampLightAlpha[L] = FMath::Lerp(LampLightAlpha[L], Lamp == INDEX_NONE ? 0.f : 1.f, 1.f - FMath::Exp(-Dt / 0.4f));
 		const float A = On * Edge * LampLightAlpha[L];
-		LampLights[L]->SetIntensity(LampCandelas * A);
+		// The daylight lamps would wash out the rider at the night exposure.
+		const float Gain = Veloverse::IsNight(Profile.TimeOfDay) ? 0.36f : 1.f;
+		LampLights[L]->SetIntensity(LampCandelas * Gain * A);
 		LampLights[L]->SetVisibility(A > 0.01f);
 	}
 }
@@ -7729,7 +7777,7 @@ void ARidePawn::BuildNightStars()
 		const FVector Right = FVector::CrossProduct(UpRef, Dir).GetSafeNormal();
 		const FVector Up = FVector::CrossProduct(Dir, Right).GetSafeNormal();
 		const FVector Center = Dir * RadiusCm;
-		const float HalfSize = RadiusCm * S.AngularRadiusRad * 1.45f;
+		const float HalfSize = RadiusCm * S.AngularRadiusRad * 1.08f;
 		const FVector R = Right * HalfSize;
 		const FVector U = Up * HalfSize;
 		const int32 V = Verts.Num();
@@ -7835,7 +7883,7 @@ void ARidePawn::UpdateNightSky(float Dt)
 	static float AuroraGain = 1.f;
 	static const bool bAuroraGain = FParse::Value(FCommandLine::Get(), TEXT("RideAuroraGain="), AuroraGain);
 	(void)bAuroraGain;
-	static float StarGain = 1.f;
+	static float StarGain = 0.8f;
 	static const bool bStarGain = FParse::Value(FCommandLine::Get(), TEXT("RideStarGain="), StarGain);
 	(void)bStarGain;
 

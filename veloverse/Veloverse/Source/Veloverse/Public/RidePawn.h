@@ -106,6 +106,7 @@ public:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Cockpit;
 	// The headlight under the out-front mount: on through the ride, off on the start screen.
 	UPROPERTY(VisibleAnywhere) TObjectPtr<USpotLightComponent> Headlight;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<class UPointLightComponent> NightFill;
 	float HeadlightAlpha = 0.f;
 	bool bHeadlightWanted = false; // the last switch logged
 	// Auto head-lift pitch (deg) when climbing in Cockpit / Eyes views.
@@ -637,7 +638,8 @@ private:
 	float NightSkyClock = 0.f;
 	float StarsAlphaSet = -1.f;
 	float AuroraAlphaSet = -1.f;
-	bool bNightWindows = false;
+	TWeakObjectPtr<AActor> HiddenNightCloud;
+	bool bNightLighting = false;
 	bool bNightStarsBuilt = false;
 	bool bAuroraBuilt = false;
 	bool bNightStarsWarned = false;
