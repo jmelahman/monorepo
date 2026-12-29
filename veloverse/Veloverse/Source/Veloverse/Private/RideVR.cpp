@@ -1,11 +1,12 @@
 #include "RidePawn.h"
 #include "RideVR.h"
+#include "RideVRSettings.h"
 
 #include "Camera/CameraComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/Engine.h"
-#include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
 #include "GameFramework/WorldSettings.h"
 #include "IHeadMountedDisplay.h"
 #include "ISpectatorScreenController.h"
@@ -15,20 +16,29 @@
 #include "Misc/Parse.h"
 #include "StereoRendering.h"
 
+bool ARidePawn::ActiveRideVR()
+{
+	const TCHAR* Line = FCommandLine::Get();
+	return Veloverse::VR::Requested(FParse::Param(Line, TEXT("RideVR")), FParse::Param(Line, TEXT("nohmd")),
+	                                !GIsEditor && !IsRunningCommandlet() && !IsRunningDedicatedServer()) &&
+	       GEngine && GEngine->XRSystem && GEngine->StereoRenderingDevice &&
+	       GEngine->StereoRenderingDevice->IsStereoEnabled();
+}
+
 void ARidePawn::SetupRideVR()
 {
-	if (!FParse::Param(FCommandLine::Get(), TEXT("RideVR")) ||
-	    FParse::Param(FCommandLine::Get(), TEXT("nohmd")))
+	const TCHAR* Line = FCommandLine::Get();
+	if (!FParse::Param(Line, TEXT("RideVR")) || FParse::Param(Line, TEXT("nohmd")))
 	{
 		return;
 	}
-
-	IXRTrackingSystem* XR = GEngine->XRSystem.Get();
-	if (!XR || !GEngine->StereoRenderingDevice || !GEngine->StereoRenderingDevice->IsStereoEnabled())
+	if (!ActiveRideVR())
 	{
 		UE_LOG(LogTemp, Warning, TEXT("RideVR: no active stereo device; staying on the desktop"));
 		return;
 	}
+
+	IXRTrackingSystem* XR = GEngine->XRSystem.Get();
 
 	GetWorld()->GetWorldSettings()->WorldToMeters = Veloverse::VR::WorldUnitsPerMetre;
 	XR->SetTrackingOrigin(EHMDTrackingOrigin::Local); // seated, not floor height
@@ -53,22 +63,33 @@ void ARidePawn::SetupRideVR()
 	VRCamera->bLockToHmd = true;
 	VRCamera->RegisterComponent();
 	Camera->Deactivate();
-	FString EyeOffset, Forward, Up;
-	if (FParse::Value(FCommandLine::Get(), TEXT("-RideVREyeOffset="), EyeOffset, false))
+	VRSettings = Veloverse::VR::LoadSettings();
+	FString Arg;
+	if (FParse::Value(Line, TEXT("-RideVRScale="), Arg, false))
 	{
-		float X, Z;
-		if (EyeOffset.Split(TEXT(","), &Forward, &Up) &&
+		VRSettings.RenderScale = Veloverse::VR::ParseRenderScale(TCHAR_TO_UTF8(*Arg), VRSettings.RenderScale);
+	}
+	if (FParse::Value(Line, TEXT("-RideVREyeOffset="), Arg, false))
+	{
+		FString Forward;
+		FString Up;
+		float X;
+		float Z;
+		if (Arg.Split(TEXT(","), &Forward, &Up) &&
 		    FDefaultValueHelper::ParseFloat(Forward, X) && FDefaultValueHelper::ParseFloat(Up, Z) &&
 		    FMath::IsFinite(X) && FMath::IsFinite(Z))
 		{
-			VREyeOffset = FVector2D(Veloverse::VR::ClampEyeOffset(X), Veloverse::VR::ClampEyeOffset(Z));
+			VRSettings.ForwardCm = X;
+			VRSettings.UpCm = Z;
 		}
 		else
 		{
-			UE_LOG(LogTemp, Warning, TEXT("RideVR: expected -RideVREyeOffset=X,Z in cm; using default seat"));
+			UE_LOG(LogTemp, Warning, TEXT("RideVR: expected -RideVREyeOffset=X,Z in cm; keeping saved seat"));
 		}
 	}
-	UE_LOG(LogTemp, Display, TEXT("RideVR: eye offset forward %.1f cm, up %.1f cm"), VREyeOffset.X, VREyeOffset.Y);
+	ApplyVRSettings(TEXT("launch"), false);
+	InitExposureWatch();
+	SetupVRPanels();
 	UE_LOG(LogTemp, Display, TEXT("RideVR: stereo cockpit active (100 uu/m, local tracking); face the bars and press F8 to centre"));
 }
 
@@ -101,11 +122,25 @@ void ARidePawn::ApplyRideVRHeadMask()
 	UE_LOG(LogTemp, Display, TEXT("RideVR: cockpit head masked (%d headgear slots)"), Hidden);
 }
 
-void ARidePawn::UpdateRideVR(APlayerController& Player)
+void ARidePawn::ApplyVRSettings(const TCHAR* Reason, bool bLive)
 {
-	// The first valid pose can be while the rider is looking at the desktop or putting the
-	// headset on. Never use it, or a pose from a later frame after a failed F8, as seated forward.
-	if (!Player.WasInputKeyJustPressed(EKeys::F8) || !GEngine->XRSystem.IsValid())
+	VRSettings.Clamp();
+	IConsoleVariable* Scale = IConsoleManager::Get().FindConsoleVariable(TEXT("r.ScreenPercentage"));
+	if (Scale)
+	{
+		// Boot sets the scene scale at command-line priority; the menu can still change it.
+		Scale->Set(VRSettings.RenderScale, bLive ? ECVF_SetByConsole : ECVF_SetByCommandline);
+	}
+	UE_LOG(LogTemp, Display, TEXT("RideVR: %s: r.ScreenPercentage=%d, eye offset forward %.1f cm, up %.1f cm; damping %.2f s; horizon %s; vignette %.2f; HUD %s"),
+	       Reason, Scale ? Scale->GetInt() : -1, VRSettings.ForwardCm, VRSettings.UpCm, VRSettings.BikeDamping,
+	       VRSettings.bHorizonLock ? TEXT("level") : TEXT("follow"), VRSettings.Vignette,
+	       VRSettings.bShowHud ? TEXT("on") : TEXT("off"));
+}
+
+void ARidePawn::RecenterRideVR()
+{
+	// Never take the first pose automatically, or keep trying after a failed F8.
+	if (!GEngine->XRSystem.IsValid())
 	{
 		return;
 	}
@@ -127,28 +162,35 @@ void ARidePawn::UpdateRideVR(APlayerController& Player)
 void ARidePawn::PlaceRideVR(const FVector& RoadPos, const FVector& BikeAt, float Yaw, float RoadPitch,
                            float TyreLift, float Dt)
 {
-	const float Blend = Veloverse::VR::BikePoseBlend(Dt);
+	const float Blend = Veloverse::VR::BikePoseBlend(Dt, VRSettings.BikeDamping);
 	VRBikePitch = FMath::Lerp(VRBikePitch, RoadPitch, Blend);
+	VRRigPitch = FMath::Lerp(VRRigPitch, Veloverse::VR::HorizonPitch(VRSettings.bHorizonLock, VRBikePitch), Blend);
+	const float Turn = Veloverse::VR::TurnVignette(FRotator::NormalizeAxis(Yaw - VRLastYaw), Dt);
+	VRTurnWeight = FMath::Lerp(VRTurnWeight, Turn, Veloverse::VR::BikePoseBlend(Dt));
+	VRLastYaw = Yaw;
 	const FRotator Level(0.f, Yaw, 0.f);
 	const FRotator Frame(VRBikePitch, Yaw, 0.f);
-	const float VREyeHeight = Veloverse::VR::SeatEyeHeight + VREyeOffset.Y;
+	FVector NeutralEye;
 	if (BikeParts.Num() > 0)
 	{
-		// The bike and yaw-only rig travel together. Filter tyre corrections before giving
-		// both the same vertical anchor, so uneven contact samples don't shake the bars.
+		// Give the bike and rig the same filtered tyre height anchor.
 		VRBikeLift = FMath::Lerp(VRBikeLift, float(BikeAt.Z - RoadPos.Z) + TyreLift, Blend);
 		FVector Anchor = BikeAt;
 		Anchor.Z = RoadPos.Z + VRBikeLift;
-		SetActorLocationAndRotation(Anchor + Level.RotateVector(
-		    FVector(-40.8f + Veloverse::VR::SeatEyeBack + VREyeOffset.X, 0.f, VREyeHeight)), Level);
+		NeutralEye = Anchor + Level.RotateVector(
+		    FVector(-40.8f + Veloverse::VR::SeatEyeBack, 0.f, Veloverse::VR::SeatEyeHeight));
+		SetActorLocationAndRotation(NeutralEye + Level.RotateVector(FVector(VRSettings.ForwardCm, 0.f, VRSettings.UpCm)),
+		                            FRotator(VRRigPitch, Yaw, 0.f));
 		Bike->SetWorldLocationAndRotation(Anchor, Frame);
 		PoseBike();
 	}
 	else
 	{
 		// The legacy handlebar mesh's origin is the flat eyes, not the bottom bracket.
-		SetActorLocationAndRotation(RoadPos + Level.RotateVector(
-		    FVector(-45.f + VREyeOffset.X, 0.f, VREyeHeight)), Level);
+		NeutralEye = RoadPos + Level.RotateVector(FVector(-45.f, 0.f, Veloverse::VR::SeatEyeHeight));
+		SetActorLocationAndRotation(NeutralEye + Level.RotateVector(FVector(VRSettings.ForwardCm, 0.f, VRSettings.UpCm)),
+		                            FRotator(VRRigPitch, Yaw, 0.f));
 		Cockpit->SetWorldLocationAndRotation(RoadPos + FVector(0.f, 0.f, Veloverse::VR::SeatEyeHeight), Frame);
 	}
+	PlaceVRPanels(NeutralEye, Yaw);
 }

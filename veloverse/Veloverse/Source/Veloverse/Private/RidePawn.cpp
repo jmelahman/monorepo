@@ -438,7 +438,9 @@ bool ARidePawn::Automated()
 	FString Text;
 	return FParse::Value(Line, TEXT("RideStart="), Unused) || FParse::Value(Line, TEXT("RideFrom="), Text) ||
 	       FParse::Value(Line, TEXT("RideWatts="), Unused) || FParse::Value(Line, TEXT("RideShots="), Text) ||
-	       FParse::Value(Line, TEXT("RideClip="), Text) || FParse::Param(Line, TEXT("RideNoMenu"));
+	       FParse::Value(Line, TEXT("RideClip="), Text) ||
+	       (FParse::Param(Line, TEXT("RideNoMenu")) &&
+	        !(FParse::Param(Line, TEXT("RideVRBootNoMenu")) && ActiveRideVR()));
 }
 
 ARidePawn::ARidePawn()
@@ -715,7 +717,7 @@ void ARidePawn::BeginPlay()
 	ReadCommandLine();
 	MakeBikeParts();
 	MakeRider();
-	bStarted = bStarted || Automated();
+	bStarted = bStarted || VRCamera || Automated();
 	if (!bStartGiven)
 	{
 		// The start chosen before "Back to the start", if this route has it, else the track's own.
@@ -1280,7 +1282,8 @@ void ARidePawn::CalcCamera(float Dt, FMinimalViewInfo& Out)
 		Out.PostProcessSettings.MotionBlurAmount = 0.f;
 		Out.PostProcessSettings.bOverride_MotionBlurAmount = true;
 		Out.PostProcessSettings.SceneFringeIntensity = 0.f;
-		Out.PostProcessSettings.VignetteIntensity = 0.f;
+		Out.PostProcessSettings.bOverride_VignetteIntensity = true;
+		Out.PostProcessSettings.VignetteIntensity = VRVignetteIntensity();
 		return;
 	}
 	Super::CalcCamera(Dt, Out);
@@ -1305,7 +1308,7 @@ void ARidePawn::Tick(float Dt)
 			// Apply saved graphics quality & upscaling AFTER frame 1 has registered the camera in
 			// LastFrameCameras so DefaultScalability.ini cannot restore grass.CullDistanceScale=1
 			// on frame 0 and spawn 251M whole-world grass instances during LoadMap.
-			if (!Automated())
+			if (!VRCamera && !Automated())
 			{
 				ApplyGraphics();
 			}
@@ -1345,7 +1348,10 @@ void ARidePawn::Tick(float Dt)
 		LogFrame(Dt); // what the last frame drew, before this one moves anything
 	}
 	ReadKeys();
-	PhoneRemote(Dt);
+	if (!VRCamera)
+	{
+		PhoneRemote(Dt);
+	}
 	if (SweepPeriod > 0.f && bStarted)
 	{
 		LookYawTarget = 80.f * FMath::Sin(2.f * PI * float(Elapsed) / SweepPeriod);
@@ -1370,6 +1376,10 @@ void ARidePawn::Tick(float Dt)
 		Trainer->Tick(Dt);
 		Reading = Trainer->Read();
 		ReleaseTrainer();
+	}
+	if (VRCamera)
+	{
+		UpdateVRPanels(Dt);
 	}
 	Place();
 	PlacePacer(Dt);
@@ -3099,6 +3109,11 @@ void ARidePawn::ReadKeys()
 	{
 		return;
 	}
+	if (VRCamera)
+	{
+		ReadVRKeys(*Player);
+		return;
+	}
 	const bool Up = Player->IsInputKeyDown(EKeys::Up) || Player->IsInputKeyDown(EKeys::W);
 	const bool Down = Player->IsInputKeyDown(EKeys::Down) || Player->IsInputKeyDown(EKeys::S);
 	Legs.Direction = (Up ? 1 : 0) - (Down ? 1 : 0);
@@ -3130,11 +3145,7 @@ void ARidePawn::ReadKeys()
 		}
 		Docking(*Player);
 	}
-	if (VRCamera)
-	{
-		UpdateRideVR(*Player);
-	}
-	else if (!bMenuOpen)
+	if (!bMenuOpen)
 	{
 		MouseLook(*Player);
 	}
@@ -3391,7 +3402,7 @@ void ARidePawn::Ride(float Dt)
 	{
 		GraphicsNoteTimer = FMath::Max(0.f, GraphicsNoteTimer - Dt);
 	}
-	if (!Automated() || bTuneTest)
+	if (!VRCamera && (!Automated() || bTuneTest))
 	{
 		TuneGraphics(FApp::GetDeltaTime()); // the real frame time, whatever the ride's clock
 	}
@@ -4399,7 +4410,7 @@ void ARidePawn::Place()
 	const bool bShowBike = Seen == ERideView::Chase || (Seen == ERideView::Cockpit && bParts);
 	Cockpit->SetVisibility(Seen == ERideView::Cockpit && !bParts);
 	Bike->SetVisibility(bShowBike, true);
-	const bool bShowComputer = bShowBike && Profile.bBikeComputer;
+	const bool bShowComputer = !VRCamera && bShowBike && Profile.bBikeComputer;
 	if (BikeParts.Num() > 2 && BikeParts[2])
 	{
 		BikeParts[2]->SetVisibility(bShowComputer);
@@ -7080,9 +7091,9 @@ void ARidePawn::ApplyWeather()
 	static float AutoDaySeconds = 0.f;
 	static const bool bPinAuto = FParse::Value(FCommandLine::Get(), TEXT("RideAutoDaySeconds="), AutoDaySeconds);
 	const bool bLevelCapture = Automated() && !bPinAuto;
-	const bool bQaSky = Veloverse::KeepsLevelSky(bLevelCapture, Profile.TimeOfDay, Profile.Weather);
-	const bool bAutoDay = !bLevelCapture && Profile.TimeOfDay == 0;
-	const bool bOwn = bQaSky || (Profile.Weather == 0 && Profile.TimeOfDay == 0 && !bAutoDay);
+	const bool bQaSky = Veloverse::KeepsLevelSky(bLevelCapture, RideTimeOfDay(), RideWeather());
+	const bool bAutoDay = !bLevelCapture && RideTimeOfDay() == 0;
+	const bool bOwn = bQaSky || (RideWeather() == 0 && RideTimeOfDay() == 0 && !bAutoDay);
 	if (!Track || (Track->Weather.Num() == 0 && bQaSky))
 	{
 		return;
@@ -7102,7 +7113,7 @@ void ARidePawn::ApplyWeather()
 		W.Sky = 0.95f;
 		Azimuth = 110.f;
 	}
-	const auto DayBlend = Veloverse::RideDayBlend(bAutoDay, Profile.TimeOfDay, bPinAuto ? AutoDaySeconds : Elapsed);
+	const auto DayBlend = Veloverse::RideDayBlend(bAutoDay, RideTimeOfDay(), bPinAuto ? AutoDaySeconds : Elapsed);
 	const int32 EffectiveDayPart = DayBlend.DayPart;
 	bool bHasBlendedDaylight = false;
 	FDaylight BlendedDaylight = {};
@@ -7136,14 +7147,14 @@ void ARidePawn::ApplyWeather()
 			BlendedDaylight = LerpDaylight(Evening, LateMorning, T);
 		}
 		bHasBlendedDaylight = true;
-		if (Profile.Weather != 0)
+		if (RideWeather() != 0)
 		{
-			Overrule(W, Azimuth, Profile.Weather, 0);
+			Overrule(W, Azimuth, RideWeather(), 0);
 		}
 	}
 	else if (!bOwn)
 	{
-		Overrule(W, Azimuth, Profile.Weather, Profile.TimeOfDay);
+		Overrule(W, Azimuth, RideWeather(), RideTimeOfDay());
 	}
 	// A trailer shot's own sun: -RideSunYaw= sets the light's yaw outright (the sun sits opposite,
 	// at yaw - 180), so a capture can set the sun behind a skyline or over a bay.
@@ -7175,9 +7186,9 @@ void ARidePawn::ApplyWeather()
 	}
 	DayPart = bOwn ? 0 : EffectiveDayPart;
 	// Rain and overcast keep the plain light: no mist or amber under cloud.
-	const FDaylight D = (bHasBlendedDaylight && !bOwn && Profile.Weather < 2)
+	const FDaylight D = (bHasBlendedDaylight && !bOwn && RideWeather() < 2)
 	                        ? BlendedDaylight
-	                        : DaylightFor(bOwn || Profile.Weather >= 2 ? 0 : EffectiveDayPart, W.Elevation);
+	                        : DaylightFor(bOwn || RideWeather() >= 2 ? 0 : EffectiveDayPart, W.Elevation);
 	bool bInSnowRegion = false;
 	float AuroraRegion = 0.f;
 	if (Track && !Track->Stretches.IsEmpty())
@@ -7193,7 +7204,7 @@ void ARidePawn::ApplyWeather()
 			}
 		}
 		bInSnowRegion = Veloverse::Maps::RegionFlagsFor(CurrentMap(), TCHAR_TO_UTF8(*StretchName)).bSnow;
-		if (bInSnowRegion && Veloverse::IsNight(Profile.TimeOfDay))
+		if (bInSnowRegion && Veloverse::IsNight(RideTimeOfDay()))
 		{
 			AuroraRegion = Veloverse::AuroraRegionWeight(
 			    Track->Stretches, WrapM, LenM, CurrentMap().Id, [this](const FRideStretch& Row) {
@@ -7216,13 +7227,13 @@ void ARidePawn::ApplyWeather()
 	CurrentWet = EffWet;
 	// Legacy rain shells only draw if 3D RainParticles is not active.
 	Rain->SetVisibility(!bUseRainParticles && W.Rain > 0.001f);
-	const bool bNight = !bOwn && Veloverse::IsNight(Profile.TimeOfDay);
+	const bool bNight = !bOwn && Veloverse::IsNight(RideTimeOfDay());
 	const float Cloud =
-	    Veloverse::CloudCoverFor(bOwn ? 0 : Profile.TimeOfDay, Profile.Weather, W.Lux, W.Elevation);
+	    Veloverse::CloudCoverFor(bOwn ? 0 : RideTimeOfDay(), RideWeather(), W.Lux, W.Elevation);
 	const float Thick = FMath::Pow(Cloud, 1.5f);
 	const float Noon = bNight ? 0.f : ClearNoon(W.Elevation, Cloud);
 	const FVector RiderPos = Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f);
-	CurrentClearNight = bNight ? Veloverse::ClearNightSkyFactor(Profile.TimeOfDay, Cloud) : 0.f;
+	CurrentClearNight = bNight ? Veloverse::ClearNightSkyFactor(RideTimeOfDay(), Cloud) : 0.f;
 	CurrentAurora = CurrentClearNight * AuroraRegion;
 	// Vael's high wooded pass is in deep terrain shadow. Restore diffuse light
 	// smoothly with altitude, without raising the headlight exposure on pacers.
@@ -7269,7 +7280,7 @@ void ARidePawn::ApplyWeather()
 			}
 		}
 	}
-	const Veloverse::FNightLight NightL = Veloverse::NightLightFor(Profile.Weather, CurrentAurora);
+	const Veloverse::FNightLight NightL = Veloverse::NightLightFor(RideWeather(), CurrentAurora);
 	const FDaylight EffD = bNight
 	                           ? FDaylight{NightL.TemperatureK,
 	                                       FLinearColor(NightL.SkyTint[0], NightL.SkyTint[1], NightL.SkyTint[2]),
@@ -7415,7 +7426,7 @@ void ARidePawn::ApplyWeather()
 			{
 				UE_LOG(LogTemp, Display,
 					TEXT("WEATHER daylight %d: sun %.0f K, haze %.2f, mist %.3f falloff %.3f base %.0f cm (fog at Z %.0f cm)"),
-					Profile.TimeOfDay, EffD.Temperature, EffD.Haze, MistDensity, MistLayer.HeightFalloff,
+					RideTimeOfDay(), EffD.Temperature, EffD.Haze, MistDensity, MistLayer.HeightFalloff,
 					MistLayer.BaseCm, Fog->GetComponentLocation().Z);
 			}
 		}
@@ -7455,7 +7466,7 @@ void ARidePawn::ApplyWeather()
 		const float LocalLift = (bNight || bOverrideLift) ? 0.f : Veloverse::VaelMorningLift(
 		    RiderPos.X, RiderPos.Y, CurrentMap().Id, MistAmount, Cloud, DayBlend.MorningEnvelope);
 		const float LowSunFrac = 1.f - FMath::SmoothStep(10.f, 22.f, W.Elevation);
-		const bool bLowSun = !bOwn && Profile.Weather < 2 && LowSunFrac > 0.01f;
+		const bool bLowSun = !bOwn && RideWeather() < 2 && LowSunFrac > 0.01f;
 		float NightBiasExtra = 0.f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideNightBias="), NightBiasExtra);
 		const float Lift = bNight ? (NightL.ExposureBiasOffset + NightBiasExtra + 0.65f * Pass)
@@ -7482,6 +7493,14 @@ void ARidePawn::ApplyWeather()
 	BikeScreenGain = FMath::Max(25.f, (W.Lux + 8000.f * W.Sky) * 0.055f);
 }
 
+void ARidePawn::InitExposureWatch()
+{
+	if (!ExposureWatch.IsValid())
+	{
+		ExposureWatch = FSceneViewExtensions::NewExtension<FExposureWatch>();
+	}
+}
+
 // The bike computer is unlit, so the view's auto-exposure scaled it: by the weather's light alone,
 // the screen glared when the exposure opened up in a wood's shade (up to 3.8 stops) and dimmed in
 // open sun. Its gain now undoes the exposure, so its white sits at one brightness on the display,
@@ -7492,10 +7511,7 @@ void ARidePawn::LightBikeScreen(float Dt)
 	{
 		return;
 	}
-	if (!ExposureWatch.IsValid())
-	{
-		ExposureWatch = FSceneViewExtensions::NewExtension<FExposureWatch>();
-	}
+	InitExposureWatch();
 	// The white the screen's Ink lands on before tone mapping: a clear, not glaring, panel.
 	constexpr float ScreenWhite = 0.7f;
 	const float Exposure = ExposureWatch->Get();
@@ -7560,16 +7576,13 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	{
 		return;
 	}
-	if (!ExposureWatch.IsValid())
-	{
-		ExposureWatch = FSceneViewExtensions::NewExtension<FExposureWatch>();
-	}
+	InitExposureWatch();
 	const float Exposure = ExposureWatch->Get();
 	const float SceneLum = Exposure > 1e-6f ? (1.f / Exposure) : (BikeScreenGain / 0.055f);
 	// Switch the bike headlight on only in genuine low light (evening, night, overcast/rain, or sun < 10 deg)
 	// — never in bright midday tree shade where L_World's non-physical sun has low SceneLum.
-	const bool bNight = Veloverse::IsNight(Profile.TimeOfDay);
-	const bool bLowLight = (Profile.TimeOfDay == 3) || bNight || (Profile.Weather >= 2) || (SunHigh < 10.f);
+	const bool bNight = Veloverse::IsNight(RideTimeOfDay());
+	const bool bLowLight = (RideTimeOfDay() == 3) || bNight || (RideWeather() >= 2) || (SunHigh < 10.f);
 	const bool bWantLight = !bOnBackdrop && bLowLight;
 	const float TargetAlpha = bWantLight ? 1.f : 0.f;
 	if (bWantLight != bHeadlightWanted)
@@ -7594,7 +7607,7 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	// and street lamps; daytime evening uses physical lux scaling; L_World's default non-physical
 	// sun (~6 lux) only needs ~280 cd to avoid blowing out foreground tarmac.
 	const float BaseCandelas = bNight
-	                               ? Veloverse::NightHeadlightCandelas(Profile.Weather)
+	                               ? Veloverse::NightHeadlightCandelas(RideWeather())
 	                               : ((SunLux > 1000.f) ? FMath::Clamp(SunLux * 4.5f, 120000.f, 360000.f) : 280.f);
 	const float PeakCandelas = FMath::Max(0.f, BaseCandelas * HeadlightGain);
 	Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
@@ -7752,7 +7765,7 @@ void ARidePawn::UpdateLampLights(float Dt)
 		LampLightAlpha[L] = FMath::Lerp(LampLightAlpha[L], Lamp == INDEX_NONE ? 0.f : 1.f, 1.f - FMath::Exp(-Dt / 0.4f));
 		const float A = On * Edge * LampLightAlpha[L];
 		// The daylight lamps would wash out the rider at the night exposure.
-		const float Gain = Veloverse::IsNight(Profile.TimeOfDay) ? 0.36f : 1.f;
+		const float Gain = Veloverse::IsNight(RideTimeOfDay()) ? 0.36f : 1.f;
 		LampLights[L]->SetIntensity(LampCandelas * Gain * A);
 		LampLights[L]->SetVisibility(A > 0.01f);
 	}

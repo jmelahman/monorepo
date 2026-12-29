@@ -1,4 +1,4 @@
-# Developer VR spike — Step 2
+# Seated PC VR — Step 3
 
 This is not a January release feature. It runs the PC game in the headset, not a
 standalone Quest build. Ordinary launches do not need an OpenXR runtime.
@@ -54,25 +54,39 @@ standalone Quest build. Ordinary launches do not need an OpenXR runtime.
    This is the foreground, isolated-profile equivalent of `scripts/play.sh`.
    The first launch may build the editor library. `XR_RUNTIME_JSON` applies
    to this launch only. The simulator rides at low power without a trainer.
-   For a connected trainer, replace `-RideTrainer=sim -RideWatts=90` with
-   `-RideTrainer=ble`; the spike does not add trainer pairing UI in VR.
+   For regular riding, launch with just `-RideVR`. Bluetooth is the default;
+   select Sim in the VR panel for a keyboard/gamepad ride. Pair trainer devices
+   through the existing desktop sensor workflow first; VR has no device picker.
 4. Once tracking starts, sit on the trainer, face straight over the physical
    bars and press **F8** with the desktop game window focused. This sets
    seated position and forward heading, leaving pitch and roll to your head.
    There is no automatic recenter. If tracking wasn't ready, press F8 again
-   once it is. Press **Esc** in the desktop game window to quit. Stop if the
-   frame rate or motion feels uncomfortable.
+   once it is. **Esc**, **Tab**, **M**, or gamepad **Start** opens the
+   comfort menu. Choose **Quit ride** and confirm with Enter/A to exit.
+   Stop if the frame rate or motion feels uncomfortable.
 
 ### What you see
 
-The headset shows the world and bike cockpit with OpenXR head tracking and eye
-projections, at 100 Unreal units per metre. It does not show the Slate HUD or
-menus; the desktop mirror still has the HUD. This launch goes directly into a
-ride. No Quest-controller actions, in-headset menus or physical headset
-sign-off are included. The ride still translates and turns with the road;
-the rig stays level and your head tracking stays live. If no stereo device
-starts, look for the `RideVR` warning
-in the log: the game falls back to the desktop for that launch.
+The headset shows the world, bike cockpit, and a compact bike-mounted HUD:
+speed, power, heart rate, cadence, grade and ride distance. A missing sensor
+shows `--`. The HUD refreshes at about 4 Hz and is not attached to the head.
+
+The quick menu stops the ride while open; head tracking still works. Select a row
+with Up/Down or D-pad; Left/Right changes values, and Enter/A activates actions.
+Esc/Tab/M, Start, or gamepad B closes the menu. Move through routes with
+Left/Right and press Enter/A to switch. Time of day, weather and trainer
+changes apply for this ride only. In Sim, hold Up/W or RB to increase watts,
+Down/S or LB to reduce them. Left/Right (or D-pad) picks a turn at a junction.
+
+Render scale, eye offsets, damping, horizon mode, turn vignette and HUD visibility
+take effect immediately. Select Turn vignette for a preview while paused.
+**Save VR settings** writes only `vr_settings.json` beside `profile.json`.
+**Reset to defaults** previews factory settings; select Save to keep them.
+Launch flags override the loaded values for that launch; nothing is written
+until Save is selected. The world-space *start* menu is not implemented:
+`-RideVR` still starts directly on the bike. If stereo fails to start, look for
+the `RideVR` warning; `-RideVR -nohmd` and ordinary launches do not apply VR
+settings. No Quest-controller actions or headset sign-off are included.
 
 ### Headset facing left at startup
 
@@ -115,8 +129,11 @@ clamps to ±30 cm. Face over the bars and press F8 after putting on the headset.
 The bike and head rig already shared smoothed yaw. The remaining relative
 motion came from raw pitch and tyre-grounding correction on the bike
 while the rig stayed level on the road. Step 2 damps bike pitch and tyre
-height with a 0.22-second time constant, and the bike and eyes share the
-filtered vertical anchor. Tyre contact can briefly look softer at abrupt
+height with a 0.22-second default time constant (live range 0.05–0.60 s).
+The bike and eyes share the filtered vertical anchor. The rig defaults to a
+level horizon; the optional follow mode eases in a fraction of road pitch,
+with no bank. Turn vignette defaults off; when raised, it fades in with bike
+turn rate, not head movement. Tyre contact can briefly look softer at abrupt
 grade changes. This does not filter head tracking, cancel turns or mask
 long frames; the old headset frame rate itself can make the bike look jerky.
 
@@ -135,8 +152,8 @@ uses UE's `-DisablePlugins=OpenXR` switch on ordinary launches, and translates
 `-RideVR` to `-vr -RideNoMenu` for the game unless `-nohmd` is also present.
 
 - **Render scale:** append `-RideVRScale=70` (the default). Whole percentages
-  clamp to 50–100; missing or malformed values use 70. This sets the primary
-  scene `r.ScreenPercentage` with TAA upsampling; it does **not** resize the
+  clamp to 50–100. Without a valid flag, the ride uses the saved VR scale,
+  or 70% by default. The VR menu changes the primary scene `r.ScreenPercentage` with TAA upsampling; it does **not** resize the
   OpenXR swapchain. `RideVR.cpp` leaves HMD pixel density at 1.0 and does not
   use `xr.SecondaryScreenPercentage.HMDRenderTarget`. At 70%, scaled passes
   shade about 49% as many pixels, at the cost of softer fine detail. Try 50
@@ -325,10 +342,11 @@ telemetry flagged clock variation, and the earlier branch-only self-check
 (job 926) was noisier and slower on both sides. This is not a sub-ms proof or
 a packaged-startup benchmark.
 
-## Step 3 follow-up
+## Step 3 headset follow-up
 
-Add a world-space floating menu and ride HUD legible in both eyes, with
-headset-safe input and a recenter action. Provide live controls for bike
-motion damping, horizon lock, forward/up eye offsets and render scale.
-Check physical headset comfort, input, legibility and adjustment range
-before persisting settings. Step 2 uses launch flags and desktop F8 only.
+On Quest, confirm both eyes show a legible HUD and menu, and check seated
+reach/placement across the full range of eye offsets. Try keyboard and gamepad,
+including recenter while tracking, route switching and a full quit/relaunch.
+Check directional comfort and 780M frame time with vignette off and on before
+treating this as release-ready. Keep direct-to-ride startup until a world-space
+start flow has its own headset verification.

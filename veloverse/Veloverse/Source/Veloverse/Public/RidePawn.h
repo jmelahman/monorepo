@@ -25,6 +25,7 @@
 #include "SharedRoute.h"
 #include "UObject/ObjectKey.h"
 #include "RideWorldLife.h"
+#include "VRSettings.h"
 #include "RidePawn.generated.h"
 
 class UCameraComponent;
@@ -46,6 +47,8 @@ class ULocalLightComponent;
 class USpotLightComponent;
 class URideAudio;
 class FExposureWatch;
+class STextBlock;
+class SBorder;
 
 // Where the camera rides. Eyes: the rider's, with the body's motion (a line that wanders across the
 // lane and takes the inside of bends, the lean into them, the pedalling and the pull of a surge).
@@ -468,6 +471,9 @@ public:
 	// An unattended ride, for tests and stills: any of -RideStart, -RideFrom, -RideWatts, -RideShots or
 	// -RideNoMenu skips the start screen and the menus.
 	static bool Automated();
+	static bool ActiveRideVR();
+	bool HasRideVR() const { return VRCamera != nullptr; }
+	void OpenRideVRMenu();
 
 private:
 	Veloverse::FRideTrainingCapture RideTraining;
@@ -679,11 +685,41 @@ private:
 	void Ride(float Dt);
 	// XR drives a child camera; this pawn's untracked root still carries the bike and rain.
 	UPROPERTY(Transient) TObjectPtr<UCameraComponent> VRCamera;
-	FVector2D VREyeOffset = FVector2D::ZeroVector; // cm forward, up
+	UPROPERTY(Transient) TObjectPtr<UWidgetComponent> VRHud;
+	UPROPERTY(Transient) TObjectPtr<UWidgetComponent> VRMenu;
+	Veloverse::VR::FSettings VRSettings;
+	TSharedPtr<STextBlock> VRHudText;
+	TArray<TSharedPtr<STextBlock>> VRMenuValues;
+	TArray<TSharedPtr<SBorder>> VRMenuRows;
+	TSharedPtr<STextBlock> VRMenuStatus;
+	float VRHudClock = 0.f;
+	float VRPanelGain = 0.f;
+	float VRRigPitch = 0.f;
+	float VRTurnWeight = 0.f;
+	float VRLastYaw = 0.f;
+	int32 VRSelectedRow = 0;
+	int32 VRRouteChoice = INDEX_NONE;
+	TOptional<int32> VRTime;
+	TOptional<int32> VRWeather;
+	bool bVRMenuOpen = false;
+	bool bVRWasPaused = false;
+	bool bVRConfirmQuit = false;
 	float VRBikePitch = 0.f;
 	float VRBikeLift = 0.f;
+	void InitExposureWatch();
 	void SetupRideVR();
-	void UpdateRideVR(APlayerController& Player);
+	void ReadVRKeys(APlayerController& Player);
+	void RecenterRideVR();
+	void SetupVRPanels();
+	void UpdateVRPanels(float Dt);
+	void RefreshVRMenu();
+	void CloseRideVRMenu();
+	void AdjustVRMenu(int32 Direction, bool bActivate);
+	void ApplyVRSettings(const TCHAR* Reason, bool bLive = true);
+	void PlaceVRPanels(const FVector& NeutralEye, float Yaw);
+	float VRVignetteIntensity() const;
+	int32 RideTimeOfDay() const { return VRTime.Get(Profile.TimeOfDay); }
+	int32 RideWeather() const { return VRWeather.Get(Profile.Weather); }
 	void ApplyRideVRHeadMask();
 	void PlaceRideVR(const FVector& RoadPos, const FVector& BikeAt, float Yaw, float RoadPitch,
 	                 float TyreLift, float Dt);

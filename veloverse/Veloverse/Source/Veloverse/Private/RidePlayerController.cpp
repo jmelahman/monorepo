@@ -52,7 +52,7 @@ void ARidePlayerController::OnPossess(APawn* InPawn)
 	{
 		bCheckedLastMap = true;
 		FString TourTmp;
-		const bool bAllowLastMap = (!ARidePawn::Automated() &&
+		const bool bAllowLastMap = (!ARidePawn::ActiveRideVR() && !ARidePawn::Automated() &&
 		                            (!FParse::Value(FCommandLine::Get(), TEXT("RideTour="), TourTmp) ||
 		                             FParse::Param(FCommandLine::Get(), TEXT("RideCheckLastMap"))));
 		if (bAllowLastMap && GetWorld())
@@ -90,7 +90,7 @@ void ARidePlayerController::OnPossess(APawn* InPawn)
 			}
 		}
 	}
-	if (ARidePawn::Automated())
+	if (ARidePawn::ActiveRideVR() || ARidePawn::Automated())
 	{
 		// Use Low's shorter view/foliage distances in VR, Epic for flat captures. Do not
 		// save either preset. -RideQuality=0..4 can override the preset (4 is Cinematic).
@@ -121,6 +121,12 @@ void ARidePlayerController::OnPossess(APawn* InPawn)
 				}
 				UE_LOG(LogTemp, Display, TEXT("RIDE cvar %s: %s"), *Pair, Var ? *Var->GetString() : TEXT("no such variable"));
 			}
+		}
+		if (ARidePawn::ActiveRideVR())
+		{
+			FInputModeGameOnly Mode;
+			SetShowMouseCursor(false);
+			SetInputMode(Mode);
 		}
 		return;
 	}
@@ -1587,6 +1593,14 @@ bool ARidePlayerController::InMenu() const { return Menu && Menu->IsInViewport()
 
 void ARidePlayerController::Open(ERideMenuPage Page)
 {
+	if (ARidePawn* Pawn = Rider(); Pawn && Pawn->HasRideVR())
+	{
+		if (Page == ERideMenuPage::Pause || Page == ERideMenuPage::Summary)
+		{
+			Pawn->OpenRideVRMenu();
+		}
+		return; // Never put a focus-grabbing desktop menu over a stereo ride.
+	}
 	if (!Menu)
 	{
 		Menu = CreateWidget<URideMenu>(this, URideMenu::StaticClass());

@@ -31,7 +31,10 @@ class FVeloverseVRBoot final : public IModuleInterface
 		const bool bEmulateLayers = FParse::Param(Line, TEXT("RideVRLayerEmulation"));
 		const bool bAllowDepthLayer = FParse::Param(Line, TEXT("RideVRAllowDepthLayer"));
 		const bool bAcquireOnAnyThread = FParse::Param(Line, TEXT("RideVRAcquireAnyThread"));
-		FCommandLine::Append(TEXT(" -vr -RideNoMenu"));
+		// Until an in-headset start flow is tested, go straight to the seated ride.
+		// Distinguish our bypass from a caller explicitly requesting an automated ride.
+		const bool bNoMenu = FParse::Param(Line, TEXT("RideNoMenu"));
+		FCommandLine::Append(bNoMenu ? TEXT(" -vr") : TEXT(" -vr -RideNoMenu -RideVRBootNoMenu"));
 		const auto Set = [](const TCHAR* Name, const TCHAR* Value)
 		{
 			UE::ConfigUtilities::OnSetCVarFromIniEntry(TEXT("-RideVR"), Name, Value,

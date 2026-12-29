@@ -25,11 +25,24 @@ static_assert(ClampEyeOffset(12.f) == 12.f);
 static_assert(ClampEyeOffset(-40.f) == -30.f);
 static_assert(ClampEyeOffset(40.f) == 30.f);
 
+static_assert(ParseRenderScale("bad", 85) == 85);
+static_assert(ParseRenderScale("55", 85) == 55);
+static_assert(HorizonPitch(true, 12.f) == 0.f);
+static_assert(HorizonPitch(false, 10.f) == 3.5f);
+static_assert(HorizonPitch(false, -40.f) == -8.f);
+static_assert(TurnVignette(0.f, 0.1f) == 0.f);
+static_assert(TurnVignette(100.f, 0.f) == 0.f); // teleport
+static_assert(TurnVignette(-5.f, 0.1f) == 1.f);
+
 int main()
 {
 	assert(BikePoseBlend(0.f) == 1.f); // initialise at the new route, with no previous pose
 	const float Step = BikePoseBlend(1.f / 72.f);
 	const float Half = BikePoseBlend(1.f / 144.f);
 	assert(Step > 0.f && Step < 1.f);
+	assert(BikePoseBlend(1.f / 72.f, MinBikeDamping) > Step);
+	assert(BikePoseBlend(1.f / 72.f, MaxBikeDamping) < Step);
+	assert(TurnVignette(0.3f, 0.1f) == 0.f);
+	assert(std::abs(TurnVignette(1.7f, 0.1f) - 0.5f) < 1e-6f);
 	assert(std::abs(Step - (Half + (1.f - Half) * Half)) < 1e-6f);
 }

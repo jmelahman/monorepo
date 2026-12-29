@@ -1,6 +1,6 @@
 #pragma once
 
-#include <cmath>
+#include "VRSettings.h"
 
 namespace Veloverse::VR
 {
@@ -9,13 +9,9 @@ constexpr bool Requested(bool bFlag, bool bNoHmd, bool bGame)
 	return bFlag && !bNoHmd && bGame;
 }
 
-constexpr int DefaultRenderScale = 70;
-constexpr int MinRenderScale = 50;
-constexpr int MaxRenderScale = 100;
-
 // Parse the value of -RideVRScale, not the command line. Saturate as we read so even
 // very large integers clamp without overflowing, but reject malformed values entirely.
-constexpr int ParseRenderScale(const char* Value)
+constexpr int ParseRenderScale(const char* Value, int Fallback = DefaultRenderScale)
 {
 	const bool bNegative = *Value == '-';
 	if (bNegative || *Value == '+')
@@ -24,14 +20,14 @@ constexpr int ParseRenderScale(const char* Value)
 	}
 	if (!*Value)
 	{
-		return DefaultRenderScale;
+		return Fallback;
 	}
 	int Percent = 0;
 	for (; *Value; ++Value)
 	{
 		if (*Value < '0' || *Value > '9')
 		{
-			return DefaultRenderScale;
+			return Fallback;
 		}
 		if (Percent < MaxRenderScale)
 		{
@@ -48,15 +44,24 @@ constexpr float WorldUnitsPerMetre = 100.f;
 constexpr float SeatEyeHeight = 120.f;
 constexpr float SeatEyeBack = -27.f;
 
-constexpr float ClampEyeOffset(float Cm)
+// Smooth only the bike and comfort rig, not the tracked head pose.
+inline float BikePoseBlend(float Dt, float Tau = DefaultBikeDamping)
 {
-	return Cm < -30.f ? -30.f : Cm > 30.f ? 30.f : Cm;
+	return Dt > 0.f ? -std::expm1(-Dt / Tau) : 1.f;
 }
 
-// Smooth only bike pitch and the shared tyre height correction, not the tracked head pose.
-// A zero step means a fresh pose (spawn or route reset), not a blend from the old location.
-inline float BikePoseBlend(float Dt)
+// Follow only a small part of the grade with the rig (never bank or change HMD tracking).
+constexpr float HorizonPitch(bool bLock, float SmoothedRoadPitch)
 {
-	return Dt > 0.f ? -std::expm1(-Dt / 0.22f) : 1.f;
+	const float Gentle = SmoothedRoadPitch * 0.35f;
+	return bLock ? 0.f : Gentle < -8.f ? -8.f : Gentle > 8.f ? 8.f : Gentle;
+}
+
+// Degrees/second of bike yaw, not head motion or a route teleport. Ease the weight at both ends.
+constexpr float TurnVignette(float WrappedYawDelta, float Dt)
+{
+	const float Rate = Dt > 0.f ? (WrappedYawDelta < 0.f ? -WrappedYawDelta : WrappedYawDelta) / Dt : 0.f;
+	const float T = Rate < 4.f ? 0.f : Rate > 30.f ? 1.f : (Rate - 4.f) / 26.f;
+	return T * T * (3.f - 2.f * T);
 }
 }
