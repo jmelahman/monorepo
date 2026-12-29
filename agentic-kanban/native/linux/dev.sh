@@ -129,17 +129,12 @@ is_recorded_runner() {
 }
 
 list_owned_pids() {
-	local owner_entry="$1" proc_dir pid comm=""
+	local owner_entry="$1" proc_dir pid
 	for proc_dir in /proc/[0-9]*; do
+		[ -O "$proc_dir" ] || continue
 		pid="${proc_dir#/proc/}"
 		case "$pid" in *[!0-9]*) continue ;; esac
 		[ "$pid" -ne "$$" ] && [ "$pid" -ne "${PPID:-0}" ] || continue
-		[ -r "$proc_dir/comm" ] || continue
-		IFS= read -r comm <"$proc_dir/comm" 2>/dev/null || continue
-		case "$comm" in
-		watchexec | agentic-kanban* | bash) ;;
-		*) continue ;;
-		esac
 		if is_owned_process "$pid" "$owner_entry"; then
 			printf '%s\n' "$pid"
 		fi

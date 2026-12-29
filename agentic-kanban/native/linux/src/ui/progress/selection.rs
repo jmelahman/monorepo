@@ -3,37 +3,31 @@ use crate::ui::StudioWindow;
 use gtk4::glib;
 use gtk4::prelude::*;
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// Checkboxes on the overview, stage and filmstrip all share one selection.
-/// Keep weak widget references so replacing a camera's previews doesn't keep
-/// the widgets (or callbacks) alive.
+/// Keyed by widget pointer (with weak refs) for O(1) upsert when persistent
+/// cards are rebound across version switches; dead entries are pruned on sync.
 #[derive(Default)]
 pub(crate) struct Selection {
     pub(crate) active: Cell<bool>,
     pub(crate) selected: RefCell<HashSet<BoardProgressStill>>,
     syncing: Cell<bool>,
-    checks: RefCell<Vec<(glib::WeakRef<gtk4::CheckButton>, BoardProgressStill)>>,
+    checks: RefCell<HashMap<usize, (glib::WeakRef<gtk4::CheckButton>, BoardProgressStill)>>,
     /// Preview cards that outline while their still is selected. Cards are
     /// the pointer click target in select mode; the checkbox stays the
     /// focusable indicator.
-    cards: RefCell<Vec<(glib::WeakRef<gtk4::Widget>, BoardProgressStill)>>,
+    cards: RefCell<HashMap<usize, (glib::WeakRef<gtk4::Widget>, BoardProgressStill)>>,
 }
 
 fn upsert_weak<W: IsA<gtk4::Widget>>(
-    list: &mut Vec<(glib::WeakRef<W>, BoardProgressStill)>,
+    map: &mut HashMap<usize, (glib::WeakRef<W>, BoardProgressStill)>,
     widget: &W,
     item: BoardProgressStill,
 ) {
-    if let Some((_, existing)) = list
-        .iter_mut()
-        .find(|(weak, _)| weak.upgrade().as_ref() == Some(widget))
-    {
-        *existing = item;
-        return;
-    }
-    list.push((widget.downgrade(), item));
+    let key = widget.as_ptr() as usize;
+    map.insert(key, (widget.downgrade(), item));
 }
 
 impl Selection {
@@ -63,7 +57,8 @@ impl Selection {
     /// it toggles the same still the checkbox shows.
     pub(crate) fn item_in_slot(&self, slot: &gtk4::Box) -> Option<BoardProgressStill> {
         let child = slot.first_child()?;
-        self.checks.borrow().iter().find_map(|(weak, item)| {
+        let key = child.as_ptr() as usize;
+        self.checks.borrow().get(&key).and_then(|(weak, item)| {
             weak.upgrade()
                 .filter(|check| check.upcast_ref::<gtk4::Widget>() == &child)
                 .map(|_| item.clone())
@@ -74,7 +69,7 @@ impl Selection {
         self.syncing.set(true);
         let selected = self.selected.borrow();
         let active = self.active.get();
-        self.checks.borrow_mut().retain(|(weak, item)| {
+        self.checks.borrow_mut().retain(|_, (weak, item)| {
             let Some(check) = weak.upgrade() else {
                 return false;
             };
@@ -82,7 +77,7 @@ impl Selection {
             check.set_active(selected.contains(item));
             true
         });
-        self.cards.borrow_mut().retain(|(weak, item)| {
+        self.cards.borrow_mut().retain(|_, (weak, item)| {
             let Some(card) = weak.upgrade() else {
                 return false;
             };
@@ -147,13 +142,19 @@ impl StudioWindow {
         version: &str,
     ) {
         if let Some(child) = slot.first_child() {
+            let key = child.as_ptr() as usize;
             let selection = &self.progress.selection;
-            if selection.checks.borrow().iter().any(|(weak, key)| {
-                key == item
-                    && weak
-                        .upgrade()
-                        .is_some_and(|check| check.upcast::<gtk4::Widget>() == child)
-            }) {
+            if selection
+                .checks
+                .borrow()
+                .get(&key)
+                .is_some_and(|(weak, k)| {
+                    k == item
+                        && weak
+                            .upgrade()
+                            .is_some_and(|check| check.upcast::<gtk4::Widget>() == child)
+                })
+            {
                 return;
             }
             slot.remove(&child);
@@ -249,9 +250,23 @@ mod tests {
                 selection.register_check(&check, &item);
             }
             assert_eq!(selection.cards.borrow().len(), 1);
-            assert_eq!(selection.cards.borrow()[0].1.still.index, 19);
+            assert_eq!(
+                selection
+                    .cards
+                    .borrow()
+                    .get(&(card.as_ptr() as usize))
+                    .map(|(_, s)| s.still.index),
+                Some(19)
+            );
             assert_eq!(selection.checks.borrow().len(), 1);
-            assert_eq!(selection.checks.borrow()[0].1.still.index, 19);
+            assert_eq!(
+                selection
+                    .checks
+                    .borrow()
+                    .get(&(check.as_ptr() as usize))
+                    .map(|(_, s)| s.still.index),
+                Some(19)
+            );
 
             // Dead weak refs are pruned on sync.
             let temp: gtk4::Widget = gtk4::Box::new(gtk4::Orientation::Vertical, 0).upcast();

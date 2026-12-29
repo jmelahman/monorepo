@@ -34,8 +34,8 @@ EOF
 }
 
 has_control_chars() {
-	local val="$1"
-	LC_ALL=C grep -q '[[:cntrl:]]' <<<"$val"
+	local val="$1" LC_ALL=C
+	[[ $val == *[[:cntrl:]]* ]]
 }
 
 orig_args=("$@")
@@ -179,6 +179,24 @@ read_meta() {
 	[ "$meta_owner" = "$owner_tag" ] && [ "$meta_name" = "$app_name" ]
 }
 
+verify_target_ownership() {
+	local target_bin="$1"
+	if [ "$meta_bin_mode" = "nix" ]; then
+		if [ ! -L "$target_bin" ] || [ "$(readlink "$target_bin")" != "$meta_nix_target" ]; then
+			return 1
+		fi
+	else
+		if [ -L "$target_bin" ] || [ ! -f "$target_bin" ]; then
+			return 1
+		fi
+		local actual_hash
+		actual_hash="$(file_sha256 "$target_bin")"
+		if [ -z "$meta_bin_sha256" ] || [ "$actual_hash" != "$meta_bin_sha256" ]; then
+			return 1
+		fi
+	fi
+}
+
 meta_dir="$data_home/agentic-kanban/installs"
 meta_file="$meta_dir/$app_name.meta"
 gc_root="$data_home/agentic-kanban/native-desktop-$app_name-result"
@@ -198,22 +216,9 @@ uninstall_app() {
 	fi
 
 	if [ -e "$target_bin" ] || [ -L "$target_bin" ]; then
-		if [ "$meta_bin_mode" = "nix" ]; then
-			if [ ! -L "$target_bin" ] || [ "$(readlink "$target_bin")" != "$meta_nix_target" ]; then
-				echo "Refusing to remove '$target_bin': symlink target does not match installed release." >&2
-				exit 1
-			fi
-		else
-			if [ -L "$target_bin" ] || [ ! -f "$target_bin" ]; then
-				echo "Refusing to remove '$target_bin': file type does not match installed release." >&2
-				exit 1
-			fi
-			local actual_hash
-			actual_hash="$(file_sha256 "$target_bin")"
-			if [ -z "$meta_bin_sha256" ] || [ "$actual_hash" != "$meta_bin_sha256" ]; then
-				echo "Refusing to remove '$target_bin': checksum does not match installed release." >&2
-				exit 1
-			fi
+		if ! verify_target_ownership "$target_bin"; then
+			echo "Refusing to remove '$target_bin': binary does not match installed release." >&2
+			exit 1
 		fi
 		rm -f "$target_bin"
 	fi
@@ -250,10 +255,10 @@ install_app() {
 	abs_bin_dir="$(normalize_abs_dir "$bin_dir" 1)"
 	target_bin="$abs_bin_dir/$app_name"
 
-	# Refuse to overwrite an unrelated binary or launcher without matching metadata.
+	# Refuse to overwrite an unrelated binary or launcher without matching metadata and checksum/target.
 	if [ -e "$target_bin" ] || [ -L "$target_bin" ]; then
-		if ! read_meta "$meta_file" || [ "$meta_bin_path" != "$target_bin" ]; then
-			echo "Refusing to overwrite existing '$target_bin' (not owned by $owner_tag)." >&2
+		if ! read_meta "$meta_file" || [ "$meta_bin_path" != "$target_bin" ] || ! verify_target_ownership "$target_bin"; then
+			echo "Refusing to overwrite existing '$target_bin' (not owned by $owner_tag or modified)." >&2
 			exit 1
 		fi
 	fi

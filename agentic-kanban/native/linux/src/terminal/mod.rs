@@ -22,6 +22,9 @@ pub struct PtyTerminalWidget {
     context_menu: gtk4::PopoverMenu,
     cmd_tx: RefCell<Option<mpsc::Sender<PtyCommand>>>,
     cancel_tx: RefCell<Option<oneshot::Sender<()>>>,
+    /// Latest resize that could not be queued while `cmd_tx` was full; retried
+    /// on subsequent poll ticks so resizes coalesce instead of disappearing.
+    pending_resize: RefCell<Option<(u16, u16)>>,
     connected_path: RefCell<Option<String>>,
     on_closed: RefCell<Option<Rc<dyn Fn()>>>,
     /// Bumped on every connect/disconnect so a previous connection's reader

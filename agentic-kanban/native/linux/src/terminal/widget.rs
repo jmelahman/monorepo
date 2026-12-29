@@ -15,7 +15,38 @@ use gtk4::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use tokio::runtime::Handle as TokioHandle;
+use tokio::sync::mpsc::error::TrySendError;
 use vte4::prelude::*;
+
+fn try_send_resize(
+    tx: Option<&tokio::sync::mpsc::Sender<PtyCommand>>,
+    pending: &RefCell<Option<(u16, u16)>>,
+    cols: u16,
+    rows: u16,
+) {
+    let Some(tx) = tx else {
+        *pending.borrow_mut() = None;
+        return;
+    };
+    match tx.try_send(PtyCommand::Resize { cols, rows }) {
+        Ok(()) | Err(TrySendError::Closed(_)) => {
+            *pending.borrow_mut() = None;
+        }
+        Err(TrySendError::Full(_)) => {
+            *pending.borrow_mut() = Some((cols, rows));
+        }
+    }
+}
+
+fn flush_pending_resize(
+    tx: Option<&tokio::sync::mpsc::Sender<PtyCommand>>,
+    pending: &RefCell<Option<(u16, u16)>>,
+) {
+    let Some((cols, rows)) = *pending.borrow() else {
+        return;
+    };
+    try_send_resize(tx, pending, cols, rows);
+}
 
 impl PtyTerminalWidget {
     pub fn new(tokio_handle: TokioHandle) -> Rc<Self> {
@@ -166,6 +197,7 @@ impl PtyTerminalWidget {
             context_menu,
             cmd_tx: RefCell::new(None),
             cancel_tx: RefCell::new(None),
+            pending_resize: RefCell::new(None),
             connected_path: RefCell::new(None),
             on_closed: RefCell::new(None),
             generation: Rc::new(Cell::new(0)),
@@ -212,7 +244,14 @@ impl PtyTerminalWidget {
                     return;
                 }
                 if let Some(tx) = w.cmd_tx.borrow().as_ref() {
-                    let _ = tx.try_send(PtyCommand::Input(text.to_string()));
+                    if let Err(TrySendError::Full(_)) =
+                        tx.try_send(PtyCommand::Input(text.to_string()))
+                    {
+                        eprintln!(
+                            "agentic-kanban: terminal input queue full; dropped {} byte(s)",
+                            text.len()
+                        );
+                    }
                 }
             }
         });
@@ -231,20 +270,19 @@ impl PtyTerminalWidget {
                 w.terminal.is_mapped() && w.terminal.width() > 0 && w.terminal.height() > 0;
             let step = w.resize_gate.borrow_mut().sample(mapped, (cols, rows));
             match step {
-                ResizeStep::Hold => {}
+                ResizeStep::Hold => {
+                    let tx = w.cmd_tx.borrow();
+                    flush_pending_resize(tx.as_ref(), &w.pending_resize);
+                }
                 ResizeStep::Send((cols, rows)) => {
-                    if let Some(tx) = w.cmd_tx.borrow().as_ref() {
-                        let _ = tx.try_send(PtyCommand::Resize { cols, rows });
-                    }
+                    let tx = w.cmd_tx.borrow();
+                    try_send_resize(tx.as_ref(), &w.pending_resize, cols, rows);
                 }
                 ResizeStep::Repaint { nudge } => {
                     let Some(tx) = w.cmd_tx.borrow().clone() else {
                         return glib::ControlFlow::Continue;
                     };
-                    let _ = tx.try_send(PtyCommand::Resize {
-                        cols: nudge.0,
-                        rows: nudge.1,
-                    });
+                    try_send_resize(Some(&tx), &w.pending_resize, nudge.0, nudge.1);
                     // The kernel only raises SIGWINCH when the size changes,
                     // and Node only emits 'resize' when the size it reads
                     // differs from the last one, so the real size goes out a
@@ -260,9 +298,8 @@ impl PtyTerminalWidget {
                             return;
                         }
                         let (cols, rows) = w.resize_gate.borrow().sent();
-                        if let Some(tx) = w.cmd_tx.borrow().as_ref() {
-                            let _ = tx.try_send(PtyCommand::Resize { cols, rows });
-                        };
+                        let tx = w.cmd_tx.borrow();
+                        try_send_resize(tx.as_ref(), &w.pending_resize, cols, rows);
                     });
                 }
             }
@@ -341,5 +378,32 @@ mod tests {
                 "PopoverMenu leaked after dropping PtyTerminalWidget"
             );
         });
+    }
+
+    #[test]
+    fn pending_resize_coalesces_when_channel_full_and_flushes() {
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let pending = RefCell::new(None);
+        try_send_resize(Some(&tx), &pending, 80, 24);
+        assert_eq!(*pending.borrow(), None);
+        // Channel full: newer resizes coalesce into pending_resize.
+        try_send_resize(Some(&tx), &pending, 100, 30);
+        try_send_resize(Some(&tx), &pending, 120, 40);
+        assert_eq!(*pending.borrow(), Some((120, 40)));
+
+        // Drain the first frame, then flush sends the coalesced latest resize.
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(PtyCommand::Resize { cols: 80, rows: 24 })
+        ));
+        flush_pending_resize(Some(&tx), &pending);
+        assert_eq!(*pending.borrow(), None);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(PtyCommand::Resize {
+                cols: 120,
+                rows: 40
+            })
+        ));
     }
 }

@@ -44,6 +44,7 @@ impl PtyTerminalWidget {
 
         *self.cmd_tx.borrow_mut() = Some(cmd_tx);
         *self.cancel_tx.borrow_mut() = Some(cancel_tx);
+        *self.pending_resize.borrow_mut() = None;
         *self.connected_path.borrow_mut() = Some(ws_path.to_string());
 
         let base_owned = server_base.to_string();
@@ -125,6 +126,7 @@ impl PtyTerminalWidget {
         if let Some(tx) = self.cmd_tx.borrow_mut().take() {
             let _ = tx.try_send(PtyCommand::Close);
         }
+        *self.pending_resize.borrow_mut() = None;
         *self.connected_path.borrow_mut() = None;
     }
 }
