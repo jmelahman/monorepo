@@ -95,3 +95,57 @@ WiVRn recommends that same size: distortion, streaming resolution and client
 settings can change it. At 72 fps the whole per-frame budget is 13.89 ms,
 including headroom for the runtime and streaming. A headless simulation does
 not measure the actual headset, video encoding or Wi-Fi latency.
+
+### Radeon 780M, headless Linux/Vulkan
+
+Monado 25.1.0's simulated HMD used a private IPC socket and the null compositor,
+without a display server or WiVRn. The QA build changed the null compositor's
+reported eye size and pacing from 320 × 240 at 20 Hz to 1832 × 1920 at 72 Hz.
+Distinct eye views and the first valid-pose recenter were captured in a
+3664 × 1920 undistorted mirror; the physical F8 key and headset were not tested.
+
+Job 933 ran three interleaved pairs at the same Harbour start (900 m, 250 W,
+daylight, Medium scene preset, fixed 24 Hz simulation, 120 measured frames
+after 120 warm-up frames). For VR the render overrides above applied. Both
+sides used the QA setting `r.VolumetricRenderTarget=0`. These are wall-clock
+frame and GPU times, not the fixed simulation step.
+
+| Pair | Flat 1080p frame p50 / p95 (ms) | Stereo frame p50 / p95 (ms) | Stereo GPU p50 / p95 (ms) |
+| --- | ---: | ---: | ---: |
+| 1 | 63.7 / 70.7 | 206.3 / 236.1 | 203.7 / 217.3 |
+| 2 | 64.2 / 73.5 | 207.0 / 226.3 | 201.1 / 215.9 |
+| 3 | 63.4 / 73.2 | 203.6 / 223.5 | 200.0 / 214.6 |
+
+The paired tool flagged telemetry and spread, so this is not a precise
+estimate of the stereo penalty. Nevertheless, all three stereo runs took
+about 200 ms of GPU time at the median (roughly 5 fps end-to-end). Even giving
+rendering the entire 13.89 ms budget, the same workload would need roughly
+15–16× the measured p95 GPU throughput; render-thread p95 was also 20–26 ms.
+The 780M is not a viable 72 Hz target at this quality. An upper-tier dedicated
+GPU is the class to test after further profiling and workload reductions,
+not a recommendation to buy one: these runs don't show that any particular
+card, even a high-end one, can hold 72 Hz.
+
+The first stereo still showed an eye-dependent cloud cutoff with the
+benchmark's volumetric render-target override. The cutoff was absent in
+job 935 with `r.VolumetricRenderTarget=1` (the engine default), with clouds
+still on. The attached full-size eyes use that setting. The existing
+world-space bike computer can show a duplicate image in the left eye, and
+the existing jersey/arm mesh can intrude when looking down. These are
+known limitations, not new VR panels. Job 935 did not benchmark those
+visual variants.
+
+### Flat-launch regression check
+
+Compared the normal side of job 933 against master `95b21b840` in job 934:
+same `bench_ab.sh` scene, Medium, 1920 × 1080, same flags except no
+`-RideVR` on either side. A deliberately invalid `XR_RUNTIME_JSON` produced
+no loader lookup or OpenXR error on the branch. Median-frame-time ranges
+were **61.2–66.3 ms** on master (six runs) and **63.4–64.2 ms** on the
+branch (three runs); logged engine initialization was **20.3–22.7 s** and
+**15.7–22.7 s**, respectively. The t=12 s stills differ by 0.24 on average
+per 8-bit RGB channel (95th percentile 1). No regression was resolved above
+run-to-run noise. The builds ran in separate blocks, not alternated;
+telemetry flagged clock variation, and the earlier branch-only self-check
+(job 926) was noisier and slower on both sides. This is not a sub-ms proof or
+a packaged-startup benchmark.
