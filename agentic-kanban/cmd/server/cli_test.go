@@ -37,6 +37,68 @@ func TestRunBoardList(t *testing.T) {
 	}
 }
 
+func TestBoardGetDefaultPrecedence(t *testing.T) {
+	srv, store, worker := newKanbanCLITestServer(t)
+	configured := &db.Board{Name: "Configured", Slug: "configured", RepoPath: worker.RepoPath, BaseBranch: "main"}
+	if err := store.CreateBoard(t.Context(), configured); err != nil {
+		t.Fatal(err)
+	}
+	explicit := &db.Board{Name: "Explicit", Slug: "explicit", RepoPath: worker.RepoPath, BaseBranch: "main"}
+	if err := store.CreateBoard(t.Context(), explicit); err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(t.TempDir(), "config.toml")
+	writeBoardDefault(t, config, configured.Slug)
+	t.Setenv("KANBAN_CONFIG", config)
+	t.Chdir(t.TempDir())
+
+	workerID := strconv.FormatInt(worker.ID, 10)
+	for _, tc := range []struct {
+		name, env, arg string
+		wantID         int64
+		wantError      string
+	}{
+		{name: "explicit wins", env: workerID, arg: explicit.Slug, wantID: explicit.ID},
+		{name: "worker wins", env: workerID, wantID: worker.ID},
+		{name: "configured default", wantID: configured.ID},
+		{name: "malformed worker ID", env: configured.Slug, wantError: "invalid $KANBAN_BOARD_ID"},
+		{name: "zero worker ID", env: "0", wantError: "invalid $KANBAN_BOARD_ID"},
+		{name: "negative worker ID", env: "-1", wantError: "invalid $KANBAN_BOARD_ID"},
+		{name: "explicit bypasses malformed worker ID", env: configured.Slug, arg: explicit.Slug, wantID: explicit.ID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.env != "" {
+				t.Setenv("KANBAN_BOARD_ID", tc.env)
+			}
+			cmd := boardCmd()
+			args := []string{"get", "--server", srv.URL, "--json"}
+			if tc.arg != "" {
+				args = append(args, tc.arg)
+			}
+			var out bytes.Buffer
+			cmd.SetOut(&out)
+			cmd.SetArgs(args)
+			err := cmd.ExecuteContext(t.Context())
+			if tc.wantError != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("board get error = %v, want %q", err, tc.wantError)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got db.Board
+			if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+				t.Fatalf("board get output %q: %v", out.String(), err)
+			}
+			if got.ID != tc.wantID {
+				t.Errorf("board get ID = %d, want %d", got.ID, tc.wantID)
+			}
+		})
+	}
+}
+
 func TestRunTicketCreate(t *testing.T) {
 	srv, store, board := newKanbanCLITestServer(t)
 

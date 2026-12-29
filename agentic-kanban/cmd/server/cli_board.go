@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
@@ -28,10 +29,10 @@ func boardCmd() *cobra.Command {
 		Short: "Manage kanban boards",
 		Long: `Manage kanban boards.
 
-Subcommands that take an optional board id use the board.default config key
-when it's set. Otherwise they infer it from the git repo containing the
-current directory. If several boards use that repo, the one whose project
-directory best matches the current directory wins. Subcommands
+Subcommands that take an optional board id use $KANBAN_BOARD_ID first, then
+the board.default config key. Otherwise they infer it from the git repo
+containing the current directory. If several boards use that repo, the one
+whose project directory best matches the current directory wins. Subcommands
 that change or delete a board always need an explicit id.`,
 	}
 	addServerFlag(parent, &serverURL)
@@ -89,11 +90,11 @@ Explicit flags always win; inference only fills in what you omit.`,
 	var bgJSON bool
 	get := &cobra.Command{
 		Use:   "get [id]",
-		Short: "Print a single board (defaults to board.default, else the board for the repo in the current directory)",
+		Short: "Print a single board (defaults to $KANBAN_BOARD_ID, board.default, or the current repo's board)",
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			url := resolveURL(cmd, serverURL)
-			ident, err := resolveBoardIdent(cmd.Context(), url, args)
+			ident, err := resolveBoardCommandIdent(cmd.Context(), url, args)
 			if err != nil {
 				return err
 			}
@@ -202,7 +203,7 @@ also changes something the caller may not is refused whole.`,
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			url := resolveURL(cmd, serverURL)
-			ident, err := resolveBoardIdent(cmd.Context(), url, args)
+			ident, err := resolveBoardCommandIdent(cmd.Context(), url, args)
 			if err != nil {
 				return err
 			}
@@ -216,7 +217,7 @@ also changes something the caller may not is refused whole.`,
 		Args:  cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			url := resolveURL(cmd, serverURL)
-			ident, err := resolveBoardIdent(cmd.Context(), url, args)
+			ident, err := resolveBoardCommandIdent(cmd.Context(), url, args)
 			if err != nil {
 				return err
 			}
@@ -235,6 +236,24 @@ also changes something the caller may not is refused whole.`,
 
 	parent.AddCommand(list, create, get, update, del, state, archived, archivedClear)
 	return parent
+}
+
+// Read-only board commands default to the worker's board before consulting
+// config or the current directory. A bad worker board ID must not select another board.
+func resolveBoardCommandIdent(ctx context.Context, url string, args []string) (string, error) {
+	if len(args) == 0 {
+		if value := os.Getenv("KANBAN_BOARD_ID"); value != "" {
+			id, err := parseInt64(value, "$KANBAN_BOARD_ID")
+			if err != nil {
+				return "", err
+			}
+			if id <= 0 {
+				return "", fmt.Errorf("invalid $KANBAN_BOARD_ID %q: expected a positive board ID", value)
+			}
+			return strconv.FormatInt(id, 10), nil
+		}
+	}
+	return resolveBoardIdent(ctx, url, args)
 }
 
 func runBoardList(ctx context.Context, url string, out io.Writer) error {
