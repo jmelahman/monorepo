@@ -123,11 +123,35 @@ def import_stage(src, fleet):
     lib.assets.save_directory(FOLDER, only_if_is_dirty=True, recursive=True)
 
 
+# Calibrated linear PBR parked-car palette (selected via PerInstanceRandom on HISM parked cars;
+# moving StaticMeshComponents override InstanceVary=0 and use Tint; Taxi keeps InstanceVary=0).
+PARKED_PALETTE = (
+    (0.028, 0.030, 0.035),  # charcoal
+    (0.038, 0.080, 0.145),  # slate blue
+    (0.400, 0.420, 0.440),  # silver
+    (0.320, 0.025, 0.020),  # deep crimson
+    (0.026, 0.088, 0.052),  # forest green
+    (0.620, 0.610, 0.580),  # pearl white
+    (0.260, 0.210, 0.140),  # warm bronze
+    (0.018, 0.038, 0.095),  # midnight navy
+)
+
+
 def master(slot, atlas):
     g = lib.Graph("M_Car_" + slot, FOLDER)
     g.material.set_editor_property("used_with_instanced_static_meshes", True)
     if slot == "Paint":
-        g.output(colour=g.param("Tint", (0.1, 0.18, 0.22)), metallic=0.58, rough=0.248)
+        r = g.node(unreal.MaterialExpressionPerInstanceRandom)
+        palette = g.const(PARKED_PALETTE[0])
+        for i, col in enumerate(PARKED_PALETTE[1:], 1):
+            mask = g.saturate(g.mul(g.add(r, -i / len(PARKED_PALETTE)), 1000.0))
+            palette = g.lerp(palette, g.const(col), mask)
+        colour = g.lerp(
+            g.param("Tint", (0.1, 0.18, 0.22)),
+            palette,
+            g.param("InstanceVary", 0.0),
+        )
+        g.output(colour=colour, metallic=0.58, rough=0.248)
     elif slot == "Glass":
         g.material.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
         g.material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
@@ -143,8 +167,16 @@ def master(slot, atlas):
         colour = vertex
         if slot == "Trim":
             # Unreal flips FBX V. Only the two plates have nonzero U.
+            # On moving StaticMeshComponents PerInstanceRandom is 0 -> PlateIndex wins verbatim.
+            # On parked HISMs frac(r * 8) uses the bits below the 8-band paint choice so plates
+            # vary across all 8 atlas entries independently of parked paint colour.
             uv = g.node(unreal.MaterialExpressionTextureCoordinate)
-            v = g.mul(g.param("PlateIndex", 0.0), 1 / 8)
+            r = g.node(unreal.MaterialExpressionPerInstanceRandom)
+            sub_r = g.link(
+                g.mul(r, float(len(PARKED_PALETTE))), g.node(unreal.MaterialExpressionFrac)
+            )
+            inst_plate = g.link(g.mul(sub_r, 8.0), g.node(unreal.MaterialExpressionFloor))
+            v = g.mul(g.add(g.param("PlateIndex", 0.0), inst_plate), 1 / 8)
             shift = g.op(unreal.MaterialExpressionAppendVector, g.const(0), v)
             plate = g.sample(atlas, g.add(uv, shift))
             colour = g.lerp(vertex, plate, g.saturate(g.mul(g.mask(uv, "r"), 100)))
@@ -180,6 +212,7 @@ def assign_stage(src, fleet):
                 "MI_" + stem + "_Paint",
                 masters["Paint"],
                 FOLDER,
+                scalars={"InstanceVary": 0.0 if stem == "Taxi" else 1.0},
                 vectors={"Tint": [*item["tint"], 1.0]},
             )
             materials["Trim"] = lib.instance(

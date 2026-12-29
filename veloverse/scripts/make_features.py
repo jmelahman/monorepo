@@ -5551,6 +5551,38 @@ def _city_crosswalks(tiles, g, line, width, avenues):
             )
 
 
+HARBOUR_CAR_FOLDER = "/Game/World/CityProps/HarbourCars"
+# (name, weight, wheel_name, track_m, rear_axle_m, front_axle_m, radius_m) from fleet stats.json.
+# Saloon/Hatch/Estate common (3 each); Taxi/Van rarer (1 each), matching HarbourTraffic.h.
+HARBOUR_CARS = (
+    ("Saloon", 3.0, "SaloonWheel", 0.792, -1.380, 1.380, 0.343),
+    ("Hatch", 3.0, "HatchWheel", 0.7524, -1.150, 1.150, 0.31556),
+    ("Estate", 3.0, "EstateWheel", 0.792, -1.468, 1.380, 0.343),
+    ("Taxi", 1.0, "SaloonWheel", 0.792, -1.380, 1.380, 0.343),
+    ("Van", 1.0, "VanWheel", 0.792, -1.380, 1.380, 0.343),
+)
+
+
+def parked_car_parts(spec, x, y, z, car_yaw):
+    """Return [(mesh_path, px, py, pz, yaw)] in metres/degrees for a parked HarbourCar at scale 1.
+
+    FBX import maps Blender (+X right, +Y forward, +Z up) to UE (+X right, -Y forward, +Z up),
+    so each stats.json hub (bx, by, bz) sits at local (bx, -by, bz) and left-side (-X) wheels
+    yaw 180 deg to face outwards.
+    """
+    name, _weight, wheel_name, track, rear_y, front_y, radius = spec
+    body = f"{HARBOUR_CAR_FOLDER}/{name}"
+    wheel = f"{HARBOUR_CAR_FOLDER}/{wheel_name}"
+    parts = [(body, x, y, z, car_yaw)]
+    c, s = math.cos(math.radians(car_yaw)), math.sin(math.radians(car_yaw))
+    for bx in (-track, track):
+        wyaw = car_yaw + (180.0 if bx < 0.0 else 0.0)
+        for by in (rear_y, front_y):
+            lx, ly = bx, -by
+            parts.append((wheel, x + lx * c - ly * s, y + lx * s + ly * c, z + radius, wyaw))
+    return parts
+
+
 def _pick(rng, pool):
     names, weights = zip(*pool, strict=True)
     w = np.array(weights, float)
@@ -5883,87 +5915,21 @@ def city(out, g, rng, taken, road):
     }
     for k, m in furn_meshes.items():
         out.meshes.setdefault(k, m)
-    # Multi-part Fab city props (street lamps and parked cars; all sub-meshes share origin 0,0,0).
+    # Multi-part Fab street lamps (shared origin 0,0,0) and the five HarbourCars parked models
+    # (scale 1; hub-centred wheel meshes registered once per wheel design).
     cp = "/Game/World/CityProps"
     lamp_parts = [
         f"{cp}/old_street_lamp/{p}" for p in ("Old_street_lamp", "Cage", "Glass_cover", "Bulb")
     ]
-    car_assemblies = [
-        (
-            0.78,
-            [
-                f"{cp}/sedan_modern/{p}"
-                for p in (
-                    "sedan_car_body",
-                    "sedan_car_wheel_lb",
-                    "sedan_car_wheel_lf",
-                    "sedan_car_wheel_rb",
-                    "sedan_car_wheel_rf",
-                )
-            ],
-        ),
-        (
-            0.90,
-            [
-                f"{cp}/sedan_classic/{p}"
-                for p in (
-                    "Base_Car",
-                    "Car_hood",
-                    "Car_trunk",
-                    "CDoor_BL",
-                    "CDoor_BR",
-                    "CDoor_FL",
-                    "CDoor_FR",
-                    "C_WheelFL",
-                    "C_WheelFR",
-                    "C_Wheels_B",
-                )
-            ],
-        ),
-        (
-            0.90,
-            [
-                f"{cp}/taxi_classic/{p}"
-                for p in (
-                    "Taxi_base",
-                    "Taxi_Decal",
-                    "Taxi_Hood",
-                    "Taxi_trunk",
-                    "TDoor_BL",
-                    "TDoor_BR",
-                    "TDoor_FL",
-                    "TDoor_FR",
-                    "T_WheelFL",
-                    "T_WheelFR",
-                    "T_Wheels_B",
-                )
-            ],
-        ),
-        (
-            0.90,
-            [
-                f"{cp}/police_classic/{p}"
-                for p in (
-                    "Police_base",
-                    "Police_hood",
-                    "Police_trunk",
-                    "Police_light",
-                    "PDoor_BL",
-                    "PDoor_BR",
-                    "PDoor_FL",
-                    "PDoor_FR",
-                    "P_WheelFL",
-                    "P_WheelFR",
-                    "P_Wheels_B",
-                )
-            ],
-        ),
-    ]
     for p in lamp_parts:
         out.meshes.setdefault(p, p)
-    for _, parts in car_assemblies:
-        for p in parts:
-            out.meshes.setdefault(p, p)
+    for name, _weight, wheel_name, *_hubs in HARBOUR_CARS:
+        body_path = f"{HARBOUR_CAR_FOLDER}/{name}"
+        wheel_path = f"{HARBOUR_CAR_FOLDER}/{wheel_name}"
+        out.meshes.setdefault(body_path, body_path)
+        out.meshes.setdefault(wheel_path, wheel_path)
+    car_weights = np.array([c[1] for c in HARBOUR_CARS], float)
+    car_weights /= car_weights.sum()
     n_furn = 0
     n_cars = 0
     n_lamps = 0
@@ -6134,31 +6100,27 @@ def city(out, g, rng, taken, road):
                             0.70,
                         )
                         n_furn += 1
-                # Parallel-parked cars along the avenue curbside parking lane (1.8 m off curb);
-                # sample across the avenue width to match _street_top's flat deck on sloped blocks.
+                # Parallel-parked cars along the avenue curbside parking lane (1.85 m off curb,
+                # 9.80 m from avenue centreline); sample both +-11.3 m slab kerb edges to match
+                # _slab's flat deck height across cross-slopes.
                 s_car = 16.0
                 while s_car < length - 14.0:
                     if rng.random() < 0.42:
                         cp_pt = start + along * s_car + out_dir * 1.85
+                        kerb_near = cp_pt - out_dir * 1.5
+                        kerb_far = cp_pt + out_dir * 21.1
                         zc = max(
-                            float(g.z(cp_pt[0], cp_pt[1])),
-                            float(g.z(cp_pt[0] + out_dir[0] * 6.0, cp_pt[1] + out_dir[1] * 6.0)),
-                            float(g.z(cp_pt[0] + out_dir[0] * 12.0, cp_pt[1] + out_dir[1] * 12.0)),
+                            float(g.z(kerb_near[0], kerb_near[1])),
+                            float(g.z(kerb_far[0], kerb_far[1])),
                         )
                         if zc >= 1.0 and by_street(cp_pt):
-                            # Cars' length runs along local +Y -> rotate -90 deg to match along.
-                            sc_car, parts = car_assemblies[int(rng.integers(len(car_assemblies)))]
-                            car_yaw = yaw_along - 90.0 + (180.0 if rng.random() < 0.15 else 0.0)
-                            for p in parts:
-                                out.add(
-                                    "CityFurniture",
-                                    p,
-                                    cp_pt[0],
-                                    cp_pt[1],
-                                    zc + 0.03,
-                                    car_yaw,
-                                    sc_car,
-                                )
+                            # HarbourCars' nose is local -Y -> rotate +90 deg to match along.
+                            spec = HARBOUR_CARS[int(rng.choice(len(HARBOUR_CARS), p=car_weights))]
+                            car_yaw = yaw_along + 90.0 + (180.0 if rng.random() < 0.15 else 0.0)
+                            for mesh_path, px, py, pz, pyaw in parked_car_parts(
+                                spec, cp_pt[0], cp_pt[1], zc + 0.03, car_yaw
+                            ):
+                                out.add("CityFurniture", mesh_path, px, py, pz, pyaw, 1.0)
                             n_cars += 1
                     s_car += float(rng.uniform(11.0, 17.0))
     total = sum(counts.values())

@@ -1742,8 +1742,14 @@ bool URideWorldLife::DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULev
 	// 1b. Dynamically discover parked cars & city props for harbour avenue traffic.
 	if (TrafficSim.Valid() && !ScannedTrafficSources.Contains(CompKey))
 	{
-		const bool bParkedCar = (Name == TEXT("sedan_car_body") || Name == TEXT("base_car") ||
-		                         Name == TEXT("taxi_base") || Name == TEXT("police_base"));
+		const FString MeshPath = Mesh->GetPathName();
+		const bool bHarbourParkedCar =
+		    MeshPath.Contains(TEXT("/HarbourCars/")) &&
+		    (Name == TEXT("saloon") || Name == TEXT("hatch") || Name == TEXT("estate") ||
+		     Name == TEXT("taxi") || Name == TEXT("van"));
+		const bool bParkedCar = bHarbourParkedCar || Name == TEXT("sedan_car_body") ||
+		                        Name == TEXT("base_car") || Name == TEXT("taxi_base") ||
+		                        Name == TEXT("police_base");
 		const bool bCityProp = (Name == TEXT("old_street_lamp") || Name == TEXT("bus_stop_lod0") ||
 		                        Name == TEXT("sm_bin_001") || Name == TEXT("sm_bench01") ||
 		                        Name == TEXT("sm_bench02") || Name == TEXT("sm_lamp_001") ||
@@ -3451,6 +3457,10 @@ void URideWorldLife::TickTraffic(UWorld* World, ARidePawn* Owner, float Dt, cons
 					if (Mid)
 					{
 						Mid->SetVectorParameterValue(TEXT("Tint"), Paint);
+						if (!Arch.bLegacyAxes)
+						{
+							Mid->SetScalarParameterValue(TEXT("InstanceVary"), 0.0f);
+						}
 					}
 				}
 				const float PlateIdx = static_cast<float>(Veloverse::Traffic::SelectPlateIndex(C.StyleSeed));
