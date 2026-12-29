@@ -6,6 +6,7 @@ import csv
 import gzip
 import json
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -526,6 +527,8 @@ PY
 
 
 def _make_fake_ride_with_log(tmp_path: Path, *, b_log_lines: str, fail_r2_b: bool = False) -> Path:
+    b_fixture = tmp_path / "b_log_fixture.txt"
+    b_fixture.write_text(b_log_lines + "\n", encoding="utf-8")
     fake_ride = tmp_path / "fake_ride_log.sh"
     fake_ride.write_text(
         f"""#!/usr/bin/env bash
@@ -550,7 +553,7 @@ if [ -n "${{OC_RIDE_LOG:-}}" ]; then
         if [ "{1 if fail_r2_b else 0}" = "1" ] && [[ $base == *_r2_B.csv ]]; then
             printf 'LogInit: no cattle line here\\n' >"$OC_RIDE_LOG"
         else
-            printf '%s\\n' {b_log_lines!r} >"$OC_RIDE_LOG"
+            cp -- {shlex.quote(str(b_fixture))} "$OC_RIDE_LOG"
         fi
     else
         printf 'LogInit: baseline A run\\n' >"$OC_RIDE_LOG"
@@ -586,6 +589,7 @@ def test_bench_ab_keeps_game_log_and_gzips_large_logs(tmp_path):
 
     # Small threshold compresses B logs (and leaves smaller A logs uncompressed).
     out_dir = tmp_path / "ab_gz"
+    req_pat = r"^RideCattle: site [0-9]+ shown, nearest 95 m off$"
     subprocess.run(
         [
             "bash",
@@ -602,7 +606,7 @@ def test_bench_ab_keeps_game_log_and_gzips_large_logs(tmp_path):
             "--sample-interval",
             "0.2",
             "--require",
-            "RideCattle: site [0-9]+ shown",
+            req_pat,
             "--out",
             str(out_dir),
             "--no-build",
@@ -613,7 +617,7 @@ def test_bench_ab_keeps_game_log_and_gzips_large_logs(tmp_path):
         check=True,
     )
     manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
-    assert manifest["require"] == ["RideCattle: site [0-9]+ shown"]
+    assert manifest["require"] == [req_pat]
     for run in manifest["runs"]:
         log_path = Path(run["log"])
         assert log_path.is_file()
@@ -624,10 +628,11 @@ def test_bench_ab_keeps_game_log_and_gzips_large_logs(tmp_path):
             assert log_path.name.endswith(".log.gz")
             assert not Path(str(log_path).removesuffix(".gz")).exists()
             with gzip.open(log_path, "rt", encoding="utf-8") as f:
-                assert "RideCattle: site 16165 shown, nearest 95 m off" in f.read()
+                lines = f.read().splitlines()
+                assert "RideCattle: site 16165 shown, nearest 95 m off" in lines
 
     report_txt = (out_dir / "report.txt").read_text(encoding="utf-8")
-    assert "Require (B log): /RideCattle: site [0-9]+ shown/ (status=ok)" in report_txt
+    assert f"Require (B log): /{req_pat}/ (status=ok)" in report_txt
     assert "B log=ok" in report_txt
     assert "RideCattle: site 16165 shown, nearest 95 m off" in report_txt
     assert "B INVALID" not in report_txt
@@ -648,6 +653,8 @@ def test_bench_ab_require_marks_invalid_b_run(tmp_path):
         fail_r2_b=True,
     )
     out_dir = tmp_path / "ab_invalid"
+    calf_pat = r"^RideCattle: site [0-9]+ has a calf 2\.8 m from a cow$"
+    shown_pat = r"^RideCattle: site [0-9]+ shown, nearest 95 m off$"
     subprocess.run(
         [
             "bash",
@@ -664,9 +671,9 @@ def test_bench_ab_require_marks_invalid_b_run(tmp_path):
             "--sample-interval",
             "0.2",
             "--require",
-            "RideCattle: site [0-9]+ has a calf",
+            calf_pat,
             "--require",
-            "RideCattle: site [0-9]+ shown",
+            shown_pat,
             "--out",
             str(out_dir),
             "--no-build",
@@ -680,8 +687,8 @@ def test_bench_ab_require_marks_invalid_b_run(tmp_path):
     assert "status=invalid" in report_txt
     assert "Verdict: invalid" in report_txt
     assert "pair 1:" in report_txt and "B log=ok" in report_txt
-    assert "B INVALID: no line matching /RideCattle: site [0-9]+ has a calf/" in report_txt
-    assert "no line matching /RideCattle: site [0-9]+ shown/" in report_txt
+    assert f"B INVALID: no line matching /{calf_pat}/" in report_txt
+    assert f"no line matching /{shown_pat}/" in report_txt
 
     report_json = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))
     assert report_json["require_status"] == "invalid"
@@ -828,3 +835,135 @@ def test_compare_require_reads_plain_and_gzipped_logs_and_ignore_telemetry_keeps
     assert bad["require_status"] == "invalid"
     assert bad["overall_verdict"] == "invalid"
     assert "B INVALID" in bench_compare.format_report(bad)
+
+
+def test_bench_ab_relative_out_with_spaces_and_bad_args(tmp_path):
+    fake_ride = _make_fake_ride_with_log(
+        tmp_path,
+        b_log_lines="LogInit: start\nRideCattle: site 16165 shown, nearest 95 m off",
+    )
+    env = _bench_ab_env(tmp_path, fake_ride)
+    rel_out = "rel out dir"
+    expected_out = (tmp_path / rel_out).resolve()
+
+    # Dry run resolves relative --out with spaces to an absolute path and writes nothing.
+    dry = subprocess.run(
+        [
+            "bash",
+            str(HERE / "bench_ab.sh"),
+            "rel-dry",
+            "--scenes",
+            "moor:11900",
+            "--out",
+            rel_out,
+            "--no-build",
+        ],
+        cwd=tmp_path,
+        env={**env, "OC_DRY_RUN": "1"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert f"out={expected_out}" in dry.stdout
+    assert not expected_out.exists()
+
+    # Real run writes CSV, log, manifest, and reports into the absolute path.
+    subprocess.run(
+        [
+            "bash",
+            str(HERE / "bench_ab.sh"),
+            "rel-real",
+            "--reps",
+            "1",
+            "--scenes",
+            "moor:11900",
+            "--skip",
+            "5",
+            "--sample-interval",
+            "0.2",
+            "--require",
+            r"^RideCattle: site [0-9]+ shown, nearest 95 m off$",
+            "--out",
+            rel_out,
+            "--no-build",
+        ],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    manifest = json.loads((expected_out / "manifest.json").read_text(encoding="utf-8"))
+    for run in manifest["runs"]:
+        assert Path(run["csv"]).is_file()
+        assert Path(run["log"]).is_file()
+        assert Path(run["log"]).parent == expected_out
+    assert "B log=ok" in (expected_out / "report.txt").read_text(encoding="utf-8")
+
+    # Missing --require argument exits 2 cleanly instead of unbound variable.
+    missing_arg = subprocess.run(
+        ["bash", str(HERE / "bench_ab.sh"), "missing-req", "--require"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert missing_arg.returncode == 2
+    assert "--require requires a REGEX argument" in missing_arg.stderr
+
+    # Invalid OC_BENCH_LOG_GZIP_BYTES fails upfront in both dry-run and real mode.
+    for mode_env in (
+        {**env, "OC_BENCH_LOG_GZIP_BYTES": "notanumber", "OC_DRY_RUN": "1"},
+        {**env, "OC_BENCH_LOG_GZIP_BYTES": "12.5"},
+    ):
+        bad_gz_out = tmp_path / "should_not_exist"
+        bad_gz = subprocess.run(
+            [
+                "bash",
+                str(HERE / "bench_ab.sh"),
+                "bad-gz",
+                "--out",
+                str(bad_gz_out),
+                "--no-build",
+            ],
+            env=mode_env,
+            capture_output=True,
+            text=True,
+        )
+        assert bad_gz.returncode == 2
+        assert "OC_BENCH_LOG_GZIP_BYTES" in bad_gz.stderr
+        assert not bad_gz_out.exists()
+
+
+def test_compare_require_corrupt_gzip_and_invalid_without_metrics(tmp_path):
+    passes = {"GPU/Basepass": 10.0}
+    a1 = _write_csv(tmp_path / "a1.csv", _make_frames(10, 50.0, passes))
+    b1 = _write_csv(tmp_path / "b1.csv", _make_frames(10, 50.0, passes))
+    # Valid gzip header followed by truncated stream triggers EOFError/BadGzipFile.
+    gz_path = b1.with_suffix(".log.gz")
+    raw_gz = gzip.compress(b"RideCattle: site 42 shown\n" * 50)
+    gz_path.write_bytes(raw_gz[: len(raw_gz) // 2])
+
+    corrupt = bench_compare.compare_pairs(
+        [(a1, b1)],
+        require=[r"^RideCattle: site \d+ shown$"],
+        skip=2,
+        limit_ms=1.0,
+    )
+    assert corrupt["require_status"] == "invalid"
+    assert corrupt["overall_verdict"] == "invalid"
+    assert gz_path.name in corrupt["overall_reason"]
+    assert gz_path.name in bench_compare.format_report(corrupt)
+
+    # No headline metric survives warm-up (skip >= frames) and requirement fails -> still invalid.
+    gz_path.unlink()
+    b1.with_suffix(".log").write_text("LogInit: nothing here\n", encoding="utf-8")
+    no_metrics = bench_compare.compare_pairs(
+        [(a1, b1)],
+        require=[r"^RideCattle: site \d+ shown$"],
+        skip=100,
+        limit_ms=1.0,
+    )
+    assert no_metrics["metrics"] == []
+    assert no_metrics["require_status"] == "invalid"
+    assert no_metrics["overall_verdict"] == "invalid"
+    assert "Verdict: invalid" in bench_compare.format_report(no_metrics)

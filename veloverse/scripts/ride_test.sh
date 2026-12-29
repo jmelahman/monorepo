@@ -371,11 +371,17 @@ vulkan_ok=0
 vulkan_note=
 attempt=1
 while true; do
+	ran=0
+	# shellcheck disable=SC2024 # the log is opened as the caller before marking this run active
+	if ! : >ride_test.log; then
+		echo "ride_test: failed to open $UE_DIR/ride_test.log for writing" >&2
+		exit 1
+	fi
 	started=$(mktemp)
 	ran=1
 	# shellcheck disable=SC2024 # the log is written as the caller
 	timeout "${OC_TIMEOUT:-900}" env "${config_env[@]}" "${game[@]}" \
-		>ride_test.log 2>&1 </dev/null
+		>>ride_test.log 2>&1 </dev/null
 	status=$?
 	if [ "$attempt" -eq 1 ]; then
 		echo "exit $status"

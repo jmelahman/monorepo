@@ -25,6 +25,7 @@ import json
 import re
 import statistics as st
 import sys
+import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -109,15 +110,19 @@ def check_run_log(
         pat: {"count": 0, "first_line": None} for pat in patterns
     }
     opener = gzip.open if p.suffix == ".gz" else open
-    with opener(p, "rt", encoding="utf-8", errors="replace") as f:
-        for raw_line in f:
-            line = raw_line.rstrip("\r\n")
-            for pat, rx in compiled:
-                if rx.search(line):
-                    entry = matches[pat]
-                    entry["count"] = int(entry["count"] or 0) + 1
-                    if entry["first_line"] is None:
-                        entry["first_line"] = line.strip()
+    try:
+        with opener(p, "rt", encoding="utf-8", errors="replace") as f:
+            for raw_line in f:
+                line = raw_line.rstrip("\r\n")
+                for pat, rx in compiled:
+                    if rx.search(line):
+                        entry = matches[pat]
+                        entry["count"] = int(entry["count"] or 0) + 1
+                        if entry["first_line"] is None:
+                            entry["first_line"] = line.strip()
+    except (OSError, EOFError, zlib.error) as exc:
+        detail = f"{type(exc).__name__}: {exc}" if str(exc) else type(exc).__name__
+        return "invalid", [f"B log unreadable ({p.name}: {detail})"], matches
 
     failures = [f"no line matching /{pat}/" for pat in patterns if not matches[pat]["count"]]
     if failures:
@@ -465,6 +470,16 @@ def compare_pairs(
     else:
         req_overall = "ok"
 
+    if all_invalid_reasons:
+        overall_verdict = "invalid"
+        overall_reason = "B run invalid: " + "; ".join(all_invalid_reasons)
+    elif headline:
+        overall_verdict = headline["verdict"]
+        overall_reason = headline["reason"]
+    else:
+        overall_verdict = "can't tell"
+        overall_reason = "no frame metrics"
+
     return {
         "label": label or "",
         "num_pairs": len(pairs),
@@ -477,8 +492,8 @@ def compare_pairs(
         "flagged": bool(all_flag_reasons),
         "flags": all_flag_reasons,
         "pairs": pair_notes,
-        "overall_verdict": headline["verdict"] if headline else "can't tell",
-        "overall_reason": headline["reason"] if headline else "no frame metrics",
+        "overall_verdict": overall_verdict,
+        "overall_reason": overall_reason,
         "metrics": metrics,
     }
 

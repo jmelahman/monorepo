@@ -124,6 +124,10 @@ while [ $# -gt 0 ]; do
 		shift 2
 		;;
 	--require)
+		if [ $# -lt 2 ]; then
+			echo "bench_ab: --require requires a REGEX argument" >&2
+			exit 2
+		fi
 		requires+=("$2")
 		shift 2
 		;;
@@ -160,10 +164,18 @@ done
 	exit 2
 }
 
+if ! [[ $log_gzip_bytes =~ ^-?[0-9]+$ ]]; then
+	echo "bench_ab: invalid OC_BENCH_LOG_GZIP_BYTES='$log_gzip_bytes' (expected an integer byte threshold; negative disables compression)" >&2
+	exit 2
+fi
+
 if [ "${#requires[@]}" -gt 0 ]; then
 	python3 - "${requires[@]}" <<'PY' || exit 2
 import re, sys
 for pat in sys.argv[1:]:
+    if not pat:
+        print("bench_ab: invalid --require regex '': must not be empty", file=sys.stderr)
+        sys.exit(2)
     try:
         re.compile(pat)
     except re.error as exc:
@@ -175,6 +187,7 @@ fi
 if [ -z "$out" ]; then
 	out=$(python3 "$here/scratch.py" path bench_ab "$tag")
 fi
+out=$(python3 -c 'import os, sys; print(os.path.abspath(sys.argv[1]))' "$out")
 
 read -ra scene_list <<<"${scenes//,/ }"
 a_extra=()

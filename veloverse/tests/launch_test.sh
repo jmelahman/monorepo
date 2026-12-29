@@ -480,8 +480,10 @@ run 134 env STUB_COUNT="$count" STUB_STATUS=134 \
 [ "$(cat "$count")" = 1 ] || fail "unrelated assert retried ($(cat "$count"))"
 says "the game exited 134"
 
-# OC_RIDE_LOG copies this run's full ride_test.log on success and failure, never a stale one.
-rm -f "$tmp/copied_ok.log" "$tmp/copied_fail.log" "$tmp/copied_stale.log"
+# OC_RIDE_LOG copies this run's full ride_test.log on success, failure, timeout, and EXIT-trap-only
+# exits, never a stale log when Unreal did not start or redirection failed.
+rm -f "$tmp/copied_ok.log" "$tmp/copied_fail.log" "$tmp/copied_timeout.log" \
+	"$tmp/copied_trap.log" "$tmp/copied_stale.log" "$tmp/copied_redir_fail.log"
 run 0 env OC_RIDE_LOG="$tmp/copied_ok.log" bash "$scripts/ride_test.sh" 220 999 0 -csvCaptureFrames=10
 if ! grep -q "Writing CSV to file" "$tmp/copied_ok.log" || ! cmp -s "$ue/ride_test.log" "$tmp/copied_ok.log"; then
 	fail "OC_RIDE_LOG did not copy ride_test.log on success"
@@ -491,9 +493,35 @@ run 134 env OC_RIDE_LOG="$tmp/copied_fail.log" STUB_STATUS=134 \
 	bash "$scripts/ride_test.sh" 220 10 0
 grep -q "Crash line for OC_RIDE_LOG" "$tmp/copied_fail.log" ||
 	fail "OC_RIDE_LOG did not copy ride_test.log on failure"
+run 124 env OC_TIMEOUT=1 OC_RIDE_LOG="$tmp/copied_timeout.log" STUB_HANG=1 \
+	STUB_ASSERT_LOG="Line before timeout for OC_RIDE_LOG" \
+	bash "$scripts/ride_test.sh" 220 10 0
+grep -q "Line before timeout for OC_RIDE_LOG" "$tmp/copied_timeout.log" ||
+	fail "OC_RIDE_LOG did not copy ride_test.log on timeout"
+# Unwritable OC_RIDE_CSV destination hits `cp ... || exit 1` before the explicit save_log call,
+# exercising the EXIT-trap-only copy path.
+mkdir -p "$tmp/readonly_csv_dir"
+chmod 555 "$tmp/readonly_csv_dir"
+run 1 env OC_RIDE_CSV="$tmp/readonly_csv_dir/out.csv" OC_RIDE_LOG="$tmp/copied_trap.log" \
+	STUB_ASSERT_LOG="Line for EXIT trap OC_RIDE_LOG" \
+	bash "$scripts/ride_test.sh" 220 999 0 -csvCaptureFrames=10
+chmod 755 "$tmp/readonly_csv_dir"
+grep -q "Line for EXIT trap OC_RIDE_LOG" "$tmp/copied_trap.log" ||
+	fail "OC_RIDE_LOG did not copy ride_test.log via EXIT trap"
 run 1 env UE_LocalDataCachePath="$tmp/no-ddc" OC_RIDE_LOG="$tmp/copied_stale.log" \
 	bash "$scripts/ride_test.sh" 220 10 0
 [ ! -e "$tmp/copied_stale.log" ] || fail "OC_RIDE_LOG copied a stale log when Unreal did not start"
+# Read-only pre-existing ride_test.log: redirection fails before ran=1, so stale content is never copied.
+printf 'STALE SENTINEL\n' >"$ue/ride_test.log"
+chmod 444 "$ue/ride_test.log"
+if [ ! -w "$ue/ride_test.log" ]; then
+	run 1 env OC_RIDE_LOG="$tmp/copied_redir_fail.log" \
+		bash "$scripts/ride_test.sh" 220 10 0
+	says "failed to open $ue/ride_test.log for writing"
+	[ ! -e "$tmp/copied_redir_fail.log" ] || fail "OC_RIDE_LOG copied stale ride_test.log when redirection failed"
+fi
+chmod 644 "$ue/ride_test.log"
+rm -f "$ue/ride_test.log"
 
 # ue_run.sh refuses scripts that use StaticMeshEditorSubsystem unless OC_EDITOR=1 is set,
 # before starting Unreal. Comments and docstrings alone do not trip it.
