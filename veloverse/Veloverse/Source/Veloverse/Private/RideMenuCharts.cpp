@@ -1884,7 +1884,7 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 		{
 			P.Rect(L+27,Ry+10,FormW-54,1,InkA(.14f));
 			P.Text(L+27,Ry+43,TEXT("Kept as-is"),Section,Ink);
-			P.Wrap(L+27,Ry+73,FormW-54,23,TEXT("The chart type, data and any extra settings in the file."),Body,Soft);
+			P.Wrap(L+27,Ry+73,FormW-54,23,TEXT("The chart type, data and any extra settings in the file."),Body,Soft,3);
 			P.Text(L+27,Ry+153,TEXT("Graph file"),Section,Ink);
 			P.Text(L+27,Ry+182,P.Fit(S.Draft.NewFile() ? TEXT("Saved to Charts as a new file.") :
 			       ToText(S.Draft.Original->Name),Body,FormW-54),Body,Soft);
@@ -1935,7 +1935,7 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 		if (Found && File.Error.Line)
 			P.Text(L+27,327,FString::Printf(TEXT("Line %d, column %d"),static_cast<int>(File.Error.Line),
 			       static_cast<int>(File.Error.Column)),Label,C.Accent);
-		if (Found) P.Wrap(L+27,366,W-54,24,ToText(File.Error.Reason),Body,Ink);
+		if (Found) P.Wrap(L+27,366,W-54,24,ToText(File.Error.Reason),Body,Ink,2);
 		const auto Source = Found ? Excerpt(File) : FString();
 		if (!Source.IsEmpty())
 		{
@@ -1965,7 +1965,7 @@ bool URideMenu::PaintChartEditor(FPaintContext& C) const
 		const auto Detail = Removing && S.DeleteFile ? P.Fit(ToText(S.DeleteFile->Title),Body,645)+TEXT("\nMove this file to Charts / Deleted?") :
 		                    Conflict ? FString(TEXT("Reload discards your draft and opens the current file. Save a copy keeps both.")) :
 		                    FString(TEXT("Your changes haven’t been saved."));
-		P.Wrap(X+27,Y+91,646,25,Detail,Body,Soft);
+		P.Wrap(X+27,Y+91,646,25,Detail,Body,Soft,3);
 		Button(Conflict ? TEXT("graph_reload") : TEXT("graph_keep"),X+289,Y+178,184,
 		       Removing ? TEXT("Keep graph") : Conflict ? TEXT("Reload") : TEXT("Keep editing"),EButton::Outline,
 		       [M,&S,Conflict]{ if (Conflict) S.Queue(EAction::Reload,S.Draft.Id()); else M->BackChartEditor(); },!Busy);

@@ -7,6 +7,7 @@
 #include "CoreMinimal.h"
 #include "DigitLayout.h"
 #include "FileFont.h"
+#include "TextWrap.h"
 #include "Brushes/SlateColorBrush.h"
 #include "Brushes/SlateRoundedBoxBrush.h"
 #include "Fonts/FontMeasure.h"
@@ -291,35 +292,32 @@ struct FPainter
 	int32 Wrap(float X, float Y, float MaxWidth, float LineHeight, const FString& Text, const FSlateFontInfo& F,
 	           const FLinearColor& Colour, int32 MaxLines = 99) const
 	{
-		TArray<FString> Words;
-		Text.ParseIntoArray(Words, TEXT(" "));
-		FString Line;
-		int32 Lines = 0;
-		for (int32 I = 0; I < Words.Num(); ++I)
+		// MakeText batches glyphs at the paint geometry's layout scale, not at 1.0.
+		// Font() already includes S, so only apply the widget's layout scale to the font.
+		const float DrawScale = G.GetAccumulatedLayoutTransform().GetScale();
+		const float PixelsPerUnit = S * DrawScale;
+		const float Ascent = (Measure->GetMaxCharacterHeight(F, DrawScale) + Measure->GetBaseline(F, DrawScale)) /
+		                     PixelsPerUnit;
+		using View = std::basic_string_view<TCHAR>;
+		auto Metrics = [&](View Line)
 		{
-			const FString Next = Line.IsEmpty() ? Words[I] : Line + TEXT(" ") + Words[I];
-			if (!Line.IsEmpty() && Width(Next, F) > MaxWidth)
-			{
-				if (Lines == MaxLines - 1)
-				{
-					this->Text(X, Y + Lines * LineHeight, Fit(Next, F, MaxWidth), F, Colour);
-					return Lines + 1;
-				}
-				this->Text(X, Y + Lines * LineHeight, Line, F, Colour);
-				++Lines;
-				Line = Words[I];
-			}
-			else
-			{
-				Line = Next;
-			}
-		}
-		if (!Line.IsEmpty())
-		{
-			this->Text(X, Y + Lines * LineHeight, Line, F, Colour);
-			++Lines;
-		}
-		return Lines;
+			return Measure->Measure(FStringView(Line.data(), static_cast<int32>(Line.size())), F, DrawScale);
+		};
+		return Veloverse::WrapText(
+		    View(*Text, Text.Len()), MaxWidth * PixelsPerUnit, MaxLines,
+		    [&](View Line) { return Metrics(Line).X; },
+		    [&](int32 Index, View Line)
+		    {
+			    if (Line.empty())
+			    {
+				    return;
+			    }
+			    const FVector2D Size = Metrics(Line);
+			    FSlateDrawElement::MakeText(
+			        Out, ++Layer, At(X, Y + Index * LineHeight - Ascent, Size.X / PixelsPerUnit, Size.Y / PixelsPerUnit),
+			        FString::ConstructFromPtrSize(Line.data(), static_cast<int32>(Line.size())), F,
+			        ESlateDrawEffect::None, Colour);
+		    });
 	}
 
 	void Lines(TArray<FVector2f> Points, const FLinearColor& Colour, float Thickness) const

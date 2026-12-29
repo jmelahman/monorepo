@@ -3850,7 +3850,7 @@ void URideMenu::PaintWorkouts(FPaintContext& C) const
 			C.Panel(DetailX, BodyTop, DetailW, BodyH);
 			const float Dx = DetailX + 32.f, Dw = DetailW - 64.f;
 			P.Text(Dx, BodyTop + 46.f, UTF8_TO_TCHAR(Pl.Title.c_str()), P.Serif(32.f), Ink);
-			P.Wrap(Dx, BodyTop + 78.f, Dw, 22.f, UTF8_TO_TCHAR(Pl.Subtitle.c_str()), P.Font("Medium", 15.f), Soft);
+			P.Wrap(Dx, BodyTop + 78.f, Dw, 22.f, UTF8_TO_TCHAR(Pl.Subtitle.c_str()), P.Font("Medium", 15.f), Soft, 2);
 			// Progress bar.
 			const float BarY = BodyTop + 124.f;
 			P.Round(Dx, BarY, Dw, 10.f, 5.f, InkA(0.08f));
