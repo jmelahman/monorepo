@@ -4415,7 +4415,7 @@ void ARidePawn::Place()
 	if (RiderBody)
 	{
 		// Over the bars the camera is in the rider's back: the body only throws its shadow there.
-		RiderBody->SetVisibility(Seen == ERideView::Chase);
+		RiderBody->SetVisibility(!VRCamera && Seen == ERideView::Chase);
 		RiderBody->SetCastHiddenShadow(Seen == ERideView::Cockpit && bParts);
 	}
 	if (RiderArms)
@@ -4496,6 +4496,7 @@ void ARidePawn::Place()
 	// The view over the bars turns with the frame, eased: what is left of the rounding in the
 	// heading, about 0.03 degrees, is nothing on the bike but a pixel of shake across the whole view.
 	const float FrameTurn = FRotator::NormalizeAxis(FrameYaw - SmoothFrameYaw);
+	const float VRPoseDt = bFrameYawSet ? Dt : 0.f; // snap after spawn/route changes
 	SmoothFrameYaw = bFrameYawSet && Dt > 0.f
 	    ? FRotator::NormalizeAxis(SmoothFrameYaw + FrameTurn * (1.f - FMath::Exp(-Dt / 0.08f)))
 	    : FrameYaw;
@@ -4506,12 +4507,13 @@ void ARidePawn::Place()
 	// shadow never detaches on dirt or tarmac.
 	const float SurfaceDropCm = 2.0f + 2.0f * DirtCenterBlend;
 	BikeAt.Z = RoadPos.Z - SurfaceDropCm;
-	BikeAt.Z += GroundTyres(BikeAt, FrameYaw, Tip, Dt);
+	const float TyreLift = GroundTyres(BikeAt, FrameYaw, Tip, Dt);
 	if (VRCamera)
 	{
-		PlaceRideVR(RoadPos, BikeAt, SmoothFrameYaw, Tip);
+		PlaceRideVR(RoadPos, BikeAt, SmoothFrameYaw, Tip, TyreLift, VRPoseDt);
 		return;
 	}
+	BikeAt.Z += TyreLift;
 	if (Seen != ERideView::Chase)
 	{
 		const FQuat BikeQuat = FRotator(Tip + BikeJudder, FrameYaw, BikeRoll).Quaternion();
@@ -5090,6 +5092,7 @@ void ARidePawn::UseLook(bool bLiveRepoint)
 	{
 		RiderBody->SetSkeletalMesh(Mesh);
 		RiderArms->SetSkeletalMesh(Mesh);
+		ApplyRideVRHeadMask();
 		RiderPedal = Plays[1];
 		bArmsCockpit = CockpitTake != nullptr;
 		if (bArmsCockpit && !bArmsTiltGiven)
@@ -5373,6 +5376,7 @@ void ARidePawn::MakeRider()
 	{
 		RiderArms->HideBoneByName(Bone, EPhysBodyOp::PBO_None); // and all below it
 	}
+	ApplyRideVRHeadMask();
 	UE_LOG(LogTemp, Display, TEXT("RIDE rider: %d bones, %d takes, Pedal %.3f s, arms %s, tilt %.0f"),
 	       Mesh->GetRefSkeleton().GetNum(), Takes.Num(), Loop->GetPlayLength(),
 	       bArmsCockpit ? TEXT("Cockpit") : TEXT("Pedal"), ArmsTilt);

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cmath>
+
 namespace Veloverse::VR
 {
 constexpr bool Requested(bool bFlag, bool bNoHmd, bool bGame)
@@ -45,4 +47,16 @@ constexpr int ParseRenderScale(const char* Value)
 constexpr float WorldUnitsPerMetre = 100.f;
 constexpr float SeatEyeHeight = 120.f;
 constexpr float SeatEyeBack = -27.f;
+
+constexpr float ClampEyeOffset(float Cm)
+{
+	return Cm < -30.f ? -30.f : Cm > 30.f ? 30.f : Cm;
+}
+
+// Smooth only bike pitch and the shared tyre height correction, not the tracked head pose.
+// A zero step means a fresh pose (spawn or route reset), not a blend from the old location.
+inline float BikePoseBlend(float Dt)
+{
+	return Dt > 0.f ? -std::expm1(-Dt / 0.22f) : 1.f;
+}
 }

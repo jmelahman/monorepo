@@ -29,6 +29,8 @@ class FVeloverseVRBoot final : public IModuleInterface
 		FParse::Value(Line, TEXT("-RideVRScale="), ScaleArg, false);
 		const int32 Scale = Veloverse::VR::ParseRenderScale(TCHAR_TO_UTF8(*ScaleArg));
 		const bool bEmulateLayers = FParse::Param(Line, TEXT("RideVRLayerEmulation"));
+		const bool bAllowDepthLayer = FParse::Param(Line, TEXT("RideVRAllowDepthLayer"));
+		const bool bAcquireOnAnyThread = FParse::Param(Line, TEXT("RideVRAcquireAnyThread"));
 		FCommandLine::Append(TEXT(" -vr -RideNoMenu"));
 		const auto Set = [](const TCHAR* Name, const TCHAR* Value)
 		{
@@ -56,6 +58,17 @@ class FVeloverseVRBoot final : public IModuleInterface
 		Set(TEXT("t.MaxFPS"), TEXT("0"));
 		// Scale the scene, not the OpenXR swapchain. RideVR.cpp keeps HMD pixel density at 1.
 		Set(TEXT("r.ScreenPercentage"), *FString::FromInt(Scale));
+		// Disable optional XR depth submission, not the scene's depth buffer. The flag
+		// restores UE's default so runtimes offering depth composition can be A/B tested.
+		if (!bAllowDepthLayer)
+		{
+			Set(TEXT("xr.OpenXRAllowDepthLayer"), TEXT("0"));
+		}
+		if (bAcquireOnAnyThread)
+		{
+			// Diagnostic only: UE defaults to mode 2 (acquire on the RHI thread).
+			Set(TEXT("xr.OpenXRAcquireMode"), TEXT("1"));
+		}
 		if (bEmulateLayers)
 		{
 			// Diagnostic: bypass native overlay swapchains, not the main projection swapchain.
@@ -64,6 +77,9 @@ class FVeloverseVRBoot final : public IModuleInterface
 		}
 		UE_LOG(LogRideVRBoot, Display, TEXT("RideVR: scene render scale %d%%; force layer emulation %s"),
 		       Scale, bEmulateLayers ? TEXT("on") : TEXT("off"));
+		UE_LOG(LogRideVRBoot, Display, TEXT("RideVR: OpenXR depth submission %s; acquire mode %s"),
+		       bAllowDepthLayer ? TEXT("engine default") : TEXT("disabled"),
+		       bAcquireOnAnyThread ? TEXT("1 (any thread)") : TEXT("engine default"));
 	}
 };
 

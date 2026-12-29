@@ -679,9 +679,14 @@ private:
 	void Ride(float Dt);
 	// XR drives a child camera; this pawn's untracked root still carries the bike and rain.
 	UPROPERTY(Transient) TObjectPtr<UCameraComponent> VRCamera;
+	FVector2D VREyeOffset = FVector2D::ZeroVector; // cm forward, up
+	float VRBikePitch = 0.f;
+	float VRBikeLift = 0.f;
 	void SetupRideVR();
 	void UpdateRideVR(APlayerController& Player);
-	void PlaceRideVR(const FVector& RoadPos, const FVector& BikeAt, float Yaw, float RoadPitch);
+	void ApplyRideVRHeadMask();
+	void PlaceRideVR(const FVector& RoadPos, const FVector& BikeAt, float Yaw, float RoadPitch,
+	                 float TyreLift, float Dt);
 	void Place();
 	void PlaceRain(float Dt);
 	bool Sheltered(float Dt);

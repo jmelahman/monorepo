@@ -68,16 +68,16 @@ standalone Quest build. Ordinary launches do not need an OpenXR runtime.
 The headset shows the world and bike cockpit with OpenXR head tracking and eye
 projections, at 100 Unreal units per metre. It does not show the Slate HUD or
 menus; the desktop mirror still has the HUD. This launch goes directly into a
-ride. No Quest-controller actions, in-headset menus, new bike display, comfort
-or physical headset sign-off are included. The nominal neutral eye is 120 cm
-above the road under the bike and is not an individual bike fit. The ride still
-translates and turns with the road; only the rig pitch/roll and cosmetic head
-motion are removed. If no stereo device starts, look for the `RideVR` warning
+ride. No Quest-controller actions, in-headset menus or physical headset
+sign-off are included. The ride still translates and turns with the road;
+the rig stays level and your head tracking stays live. If no stereo device
+starts, look for the `RideVR` warning
 in the log: the game falls back to the desktop for that launch.
 
 ### Headset facing left at startup
 
-The user reported looking left rather than over the bars. Both December 29
+The user reported looking left rather than over the bars, then confirmed
+that relaunching put the bars straight ahead. Both December 29
 Steam runs logged an automatic recenter on frame 1. The first tracked pose
 is not necessarily the seated pose: if you were looking right at launch,
 the old recenter treated that as forward and looking straight afterward
@@ -93,7 +93,32 @@ not world space; the parent already applies bike heading. There is no
 fixed yaw correction. On Quest, verify by launching while looking aside,
 then sitting straight and pressing F8: bars should be ahead, and turning
 left/right should still move the view freely. This diagnosis explains how
-an offset can arise; it is not yet a physical retest of the reported run.
+an intermittent offset can arise without a bike-axis bug; the new behavior
+still needs a physical retest.
+
+### Helmet, seat fit and bike motion
+
+The VR cockpit uses a copy of the full rider mesh. Step 2 masks its head
+and neck bones and hides helmet, strap, lens and hair material slots at every
+LOD, including after a rider-mesh swap. The cockpit torso, arms and existing
+leg pose stay; the separate chase body does not render in VR. Flatscreen
+and other riders' meshes are unchanged.
+
+The standard bike's neutral eye is 27 cm behind the bottom bracket and
+nominally 120 cm above the road before tyre correction. For comparison,
+the flat cockpit's reference eye is 27 cm back and 112 cm up, looking 8°
+down; VR does not force that down angle or assume an individual fit.
+Append `-RideVREyeOffset=10,5` to move the VR eyes 10 cm forward and 5 cm
+up. The default is `0,0`; negative values move back/down, and each axis
+clamps to ±30 cm. Face over the bars and press F8 after putting on the headset.
+
+The bike and head rig already shared smoothed yaw. The remaining relative
+motion came from raw pitch and tyre-grounding correction on the bike
+while the rig stayed level on the road. Step 2 damps bike pitch and tyre
+height with a 0.22-second time constant, and the bike and eyes share the
+filtered vertical anchor. Tyre contact can briefly look softer at abrupt
+grade changes. This does not filter head tracking, cancel turns or mask
+long frames; the old headset frame rate itself can make the bike look jerky.
 
 ## Startup and rendering
 
@@ -122,7 +147,9 @@ uses UE's `-DisablePlugins=OpenXR` switch on ordinary launches, and translates
   distances and thinner foliage. The boot overrides keep a single 512 px
   raster shadow cascade, further thin landscape grass, and disable
   Lumen/SSR, ambient occlusion, volumetric fog/clouds, DOF and motion blur.
-  TAA replaces TSR. Expect simpler lighting, sky and vegetation. A one-off
+  The project stays deferred and uses low-cost TAA instead of TSR; it does
+  not switch to forward/MSAA with Nanite vegetation. Expect simpler
+  lighting, sky and vegetation. A one-off
   `-RideQuality=0..4` changes the scalability preset, not the forced VR
   CVars. No flat settings or player preferences are changed or saved.
 - **Instanced stereo:** leave `DefaultEngine.ini` unchanged. Linux targets
@@ -152,7 +179,13 @@ does not identify the rejected layer or prove which side is at fault.
   Veloverse's VR pawn sets the camera, tracking origin and mirror mode; it
   doesn't acquire, release or submit images. The log says WiVRn did not
   expose `XR_KHR_composition_layer_depth`, so disabling depth submission is
-  not a fix for this run.
+  not an explanation or confirmed fix for this run.
+- **Depth experiment:** the VR boot path sets `xr.OpenXRAllowDepthLayer=0`
+  before HMD initialization. This removes optional OpenXR composition depth
+  where a runtime would otherwise submit it, not stereo color or Unreal's
+  depth buffer. Append `-RideVRAllowDepthLayer` to restore UE's default for
+  a controlled A/B on a runtime that exposes the extension. It should make
+  no difference on the logged WiVRn configuration.
 - **Visibility mask:** UE abandons the mask when it can't build all the
   runtime meshes. `vr.HiddenAreaMask=0` gates **drawing** the mask, not UE's
   runtime query/build or layer submission. Leave it alone.
@@ -168,7 +201,10 @@ does not identify the rejected layer or prove which side is at fault.
   `xr.OpenXRForceStereoLayerEmulation=1` before UE caches it, bypassing native
   overlay swapchains without replacing the main projection swapchain. It
   can change overlay composition and is opt-in, not a confirmed fix.
-  If the error persists, capture UE `-LogCmds="LogHMD VeryVerbose"` and
+  If the error persists, repeat that startup/resize test with
+  `-RideVRAcquireAnyThread` (sets `xr.OpenXRAcquireMode=1`, any thread) vs.
+  no flag (UE defaults to mode 2, RHI thread only). Change one setting at a
+  time. Capture UE `-LogCmds="LogHMD VeryVerbose"` and
   the WiVRn server log together around the resize. A reproducible layer
   rejection with image acquire/wait/release and layer details is needed
   for an engine/runtime fix.
@@ -206,6 +242,28 @@ Repeat the same route and WiVRn settings at 100%, 70% and 50% on the same
 build, then compare steady-state GPU/frame times and headset clarity with
 the old build. No post-change Quest performance or layer-error fix is
 claimed without that test.
+
+### Radeon 780M, headless Linux/Vulkan (Step 2)
+
+Job 1003 ran the Step 2 scene budget at 100%, 70%, 70%, then 100%, before
+the cockpit masking/damping change. Same Harbour start (900 m, 250 W,
+daylight) and private Monado simulator described below; fixed 24 Hz
+simulation with 90 warm-up and 90 measured frames per run. The times
+are measured wall-clock frame times and GPU times, not the simulation
+step or WiVRn frame delivery.
+
+| Render scale and run | Median frame (ms) | Median GPU (ms) | Median draw (ms) |
+| --- | ---: | ---: | ---: |
+| 100%, first | 68.6 | 65.3 | 16.0 |
+| 70%, first | 42.3 | 40.9 | 15.1 |
+| 70%, second | 43.6 | 44.5 | 15.6 |
+| 100%, second | 69.0 | 66.0 | 16.5 |
+
+The lower scale cut median frame time by about 37% in this test. That is
+only about 23–24 fps and still well short of 72 Hz. The fixed-mirror
+simulator did not reproduce the WiVRn layer error. Job 1003 also checked
+default and `-RideVR -nohmd` launches with an invalid OpenXR manifest:
+neither mounted or probed OpenXR or applied the VR boot CVars.
 
 ### Radeon 780M, headless Linux/Vulkan (Step 1)
 
@@ -261,3 +319,11 @@ run-to-run noise. The builds ran in separate blocks, not alternated;
 telemetry flagged clock variation, and the earlier branch-only self-check
 (job 926) was noisier and slower on both sides. This is not a sub-ms proof or
 a packaged-startup benchmark.
+
+## Step 3 follow-up
+
+Add a world-space floating menu and ride HUD legible in both eyes, with
+headset-safe input and a recenter action. Provide live controls for bike
+motion damping, horizon lock, forward/up eye offsets and render scale.
+Check physical headset comfort, input, legibility and adjustment range
+before persisting settings. Step 2 uses launch flags and desktop F8 only.
