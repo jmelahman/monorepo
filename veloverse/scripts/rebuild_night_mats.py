@@ -1,5 +1,5 @@
 """Builds /Game/Coast/Materials/M_NightStars and /Game/Coast/Materials/M_NightAurora, and refreshes
-/Game/World/Features/M_FeatureWarmGlass (so lit windows respond to MPC_Grass "Lamps" at night)
+/Game/World/Features/M_FeatureWarmGlass (so lit windows respond to MPC_Night "Night" at night)
 without rebuilding L_World.
 
 Run via: bash scripts/ue_run.sh rebuild_night_mats.py <scratch>/<ticket>/qa/night_mats.log
@@ -8,9 +8,9 @@ Run via: bash scripts/ue_run.sh rebuild_night_mats.py <scratch>/<ticket>/qa/nigh
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 import climb_world
-import make_coast
+import ue_lib
 import unreal
 
 MATS = "/Game/Coast/Materials"
@@ -102,7 +102,7 @@ def _custom(g, code, inputs, out_type=unreal.CustomMaterialOutputType.CMOT_FLOAT
 
 
 def night_stars_material():
-    g = make_coast.Graph("M_NightStars", MATS)
+    g = ue_lib.Graph("M_NightStars", MATS, in_place=True)
     vc = g.node(unreal.MaterialExpressionVertexColor)
     col = _custom(
         g,
@@ -119,11 +119,15 @@ def night_stars_material():
     glow = g.mul(col, inverse)
     g.output(None, None, None, None, None, glow)
     g.material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
-    return g.finish(blend_mode=unreal.BlendMode.BLEND_ADDITIVE, two_sided=True)
+    return g.finish(
+        blend_mode=unreal.BlendMode.BLEND_ADDITIVE,
+        two_sided=True,
+        use_translucency_vertex_fog=False,
+    )
 
 
 def night_aurora_material():
-    g = make_coast.Graph("M_NightAurora", MATS)
+    g = ue_lib.Graph("M_NightAurora", MATS, in_place=True)
     vc = g.node(unreal.MaterialExpressionVertexColor)
     col = _custom(
         g,
@@ -139,13 +143,33 @@ def night_aurora_material():
     glow = g.mul(col, inverse)
     g.output(None, None, None, None, None, glow)
     g.material.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
-    return g.finish(blend_mode=unreal.BlendMode.BLEND_ADDITIVE, two_sided=True)
+    return g.finish(
+        blend_mode=unreal.BlendMode.BLEND_ADDITIVE,
+        two_sided=True,
+        use_translucency_vertex_fog=False,
+    )
 
 
 def main():
+    assets = unreal.EditorAssetLibrary
+    if not assets.does_asset_exist(f"{MATS}/MPC_Night"):
+        mpc = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
+            "MPC_Night",
+            MATS,
+            unreal.MaterialParameterCollection,
+            unreal.MaterialParameterCollectionFactoryNew(),
+        )
+        param = unreal.CollectionScalarParameter()
+        param.set_editor_property("parameter_name", "Night")
+        param.set_editor_property("default_value", 0.0)
+        mpc.set_editor_property("scalar_parameters", [param])
+        if not assets.save_loaded_asset(mpc, only_if_is_dirty=False):
+            raise RuntimeError("Could not save MPC_Night")
     night_stars_material()
     night_aurora_material()
-    if unreal.EditorAssetLibrary.does_asset_exist(f"{WORLD_FEATURES}/M_FeatureWarmGlass"):
+    if os.environ.get("OC_SKY_ONLY") == "1":
+        unreal.log("NIGHT_MATS sky only")
+    elif unreal.EditorAssetLibrary.does_asset_exist(f"{WORLD_FEATURES}/M_FeatureWarmGlass"):
         climb_world._feature_shop_glass(WORLD_FEATURES)
         unreal.log("NIGHT_MATS updated M_FeatureWarmGlass")
     else:

@@ -89,8 +89,15 @@ def has_texture_set(source):
 class Graph:
     """A material being built, with shorthand for the expressions the builders use."""
 
-    def __init__(self, name, folder=FOLDER):
-        self.material = fresh(name, folder, unreal.Material, unreal.MaterialFactoryNew())
+    def __init__(self, name, folder=FOLDER, *, in_place=False):
+        path = f"{folder}/{name}"
+        if in_place and assets.does_asset_exist(path):
+            self.material = unreal.load_asset(path)
+            if not isinstance(self.material, unreal.Material):
+                raise RuntimeError(f"Not a material: {path}")
+            edit.delete_all_material_expressions(self.material)
+        else:
+            self.material = fresh(name, folder, unreal.Material, unreal.MaterialFactoryNew())
         self.name = name
         self.y = 0
 

@@ -2081,7 +2081,7 @@ def _features():
 def _feature_graph(name, folder):
     """A new material for the features, which are drawn as Nanite instances. The editor adds a
     missing usage flag by itself, so only a build that makes the material anew shows the gap."""
-    g = lib.Graph(name, folder)
+    g = lib.Graph(name, folder, in_place=name == "M_FeatureWarmGlass")
     g.material.set_editor_property("used_with_instanced_static_meshes", True)
     g.material.set_editor_property("used_with_nanite", True)
     return g
@@ -2126,15 +2126,20 @@ def _feature_shop_glass(folder):
     colour = g.lerp(room, g.mask(g.param("Blind colour", (0.055, 0.052, 0.048)), "rgb"), blind)
     colour = g.lerp(colour, g.const((0.025, 0.025, 0.028)), mull)
     glow = g.mul(g.mul(g.const((1.0, 0.72, 0.45)), g.param("Room glow", 0.08)), lit)
-    # At dusk/night (MPC_Grass "Lamps" -> 1), boost lit bays via EyeAdaptationInverse so city
-    # windows glow warmly amber while keeping the exact subtle 0.08 daytime glow when Lamps == 0.
-    lamps = _lamps(g)
-    if lamps is not None:
+    # Lamps also come on in daytime storms and at dawn/dusk. Gate only the extra
+    # window emission on explicit Night, leaving the original graph at all other times.
+    night_path = "/Game/Coast/Materials/MPC_Night"
+    if unreal.EditorAssetLibrary.does_asset_exist(night_path):
+        night = g.node(
+            unreal.MaterialExpressionCollectionParameter,
+            collection=unreal.load_asset(night_path),
+            parameter_name="Night",
+        )
         night_glow = g.mul(
             g.mul(g.const((1.0, 0.70, 0.36)), g.param("Night room glow", 1.85)),
             g.mul(lit, g.node(unreal.MaterialExpressionEyeAdaptationInverse)),
         )
-        glow = g.add(glow, g.mul(night_glow, lamps))
+        glow = g.add(glow, g.mul(night_glow, night))
     glow = g.mul(glow, g.add(g.mul(g.op(unreal.MaterialExpressionMax, blind, mull), -1.0), 1.0))
     rough = g.lerp(g.lerp(g.const(0.04), g.const(0.28), blind), g.const(0.4), mull)
     g.output(colour, rough=rough, specular=g.param("Glass specular", 0.85), emissive=glow)

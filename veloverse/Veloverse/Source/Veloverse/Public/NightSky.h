@@ -153,26 +153,39 @@ inline float NightHeadlightCandelas(int Weather)
 	return 11000.f;
 }
 
-inline bool HasAuroraRegion(std::string_view MapId)
+// Use the same stretches as snowfall. A world-space rectangle includes the northern Moor
+// and misses the western fjord. Fade on the Frostholm side of each actual region change,
+// including across the start line, without dipping on an all-snow loop.
+template <class Stretches, class IsSnow>
+float AuroraRegionWeight(const Stretches& Rows, double DistanceM, double LengthM,
+                         std::string_view MapId, IsSnow Snow)
 {
-	return MapId == "harbour_isle";
-}
-
-// Smooth [0, 1] regional weight for Frostholm northern lights from world XY (cm).
-// Exact 0 across Harbor, Coast, Greenwood, The Moor (Y >= -2400 m) and Vael (X <= -1200 m),
-// ramping smoothly across the East Bridge / bay and the High Pass saddle to exact 1 over
-// Frostholm (X >= +400 m, Y <= -3800 m; Frostholm massif centred at (+4200, -5500) m).
-inline float AuroraRegionWeight(double WorldXCm, double WorldYCm, std::string_view MapId)
-{
-	if (!HasAuroraRegion(MapId))
+	if (MapId != "harbour_isle" || LengthM <= 0.)
 	{
 		return 0.f;
 	}
-	const float XM = static_cast<float>(WorldXCm * 0.01);
-	const float YM = static_cast<float>(WorldYCm * 0.01);
-	const float North = 1.f - NightSmoothStep(-3800.f, -2400.f, YM);
-	const float East = NightSmoothStep(-1200.f, 400.f, XM);
-	return North * East;
+	double EdgeM = 500.;
+	bool PreviousSnow = false;
+	for (const auto& Row : Rows)
+	{
+		PreviousSnow = Snow(Row);
+	}
+	bool HereSnow = PreviousSnow;
+	for (const auto& Row : Rows)
+	{
+		const bool ThisSnow = Snow(Row);
+		if (Row.Metres <= DistanceM)
+		{
+			HereSnow = ThisSnow;
+		}
+		if (ThisSnow != PreviousSnow)
+		{
+			const double Delta = std::abs(DistanceM - Row.Metres);
+			EdgeM = std::min(EdgeM, std::min(Delta, LengthM - Delta));
+		}
+		PreviousSnow = ThisSnow;
+	}
+	return !HereSnow ? 0.f : NightSmoothStep(0.f, 500.f, static_cast<float>(EdgeM));
 }
 
 // Smooth [0, 1] clear-sky visibility multiplier from cloud cover [0, 1].
@@ -183,13 +196,6 @@ inline float ClearNightSkyFactor(int TimeOfDay, float CloudCover)
 		return 0.f;
 	}
 	return 1.f - NightSmoothStep(0.15f, 0.55f, CloudCover);
-}
-
-// Smooth [0, 1] visibility for the Frostholm northern lights.
-inline float AuroraVisibility(double WorldXCm, double WorldYCm, std::string_view MapId, int TimeOfDay,
-                              float CloudCover)
-{
-	return ClearNightSkyFactor(TimeOfDay, CloudCover) * AuroraRegionWeight(WorldXCm, WorldYCm, MapId);
 }
 
 // Deterministic PRNG (splitmix-style) for reproducible star placement across runs and tests.

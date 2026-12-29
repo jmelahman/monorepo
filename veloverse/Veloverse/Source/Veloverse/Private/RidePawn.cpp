@@ -7152,6 +7152,7 @@ void ARidePawn::ApplyWeather()
 	                        ? BlendedDaylight
 	                        : DaylightFor(bOwn || Profile.Weather >= 2 ? 0 : EffectiveDayPart, W.Elevation);
 	bool bInSnowRegion = false;
+	float AuroraRegion = 0.f;
 	if (Track && !Track->Stretches.IsEmpty())
 	{
 		const double LenM = FMath::Max(Track->Length() / 100.0, 1.0);
@@ -7165,6 +7166,13 @@ void ARidePawn::ApplyWeather()
 			}
 		}
 		bInSnowRegion = Veloverse::Maps::RegionFlagsFor(CurrentMap(), TCHAR_TO_UTF8(*StretchName)).bSnow;
+		if (bInSnowRegion && Veloverse::IsNight(Profile.TimeOfDay))
+		{
+			AuroraRegion = Veloverse::AuroraRegionWeight(
+			    Track->Stretches, WrapM, LenM, CurrentMap().Id, [this](const FRideStretch& Row) {
+				    return Veloverse::Maps::RegionFlagsFor(CurrentMap(), TCHAR_TO_UTF8(*Row.Name)).bSnow;
+			    });
+		}
 	}
 	CurrentSnow = (W.Rain > 0.001f && bInSnowRegion) ? 1.f : 0.f;
 	const float EffWet = CurrentSnow > 0.5f ? W.Wet * 0.25f : W.Wet;
@@ -7188,15 +7196,20 @@ void ARidePawn::ApplyWeather()
 	const float Noon = bNight ? 0.f : ClearNoon(W.Elevation, Cloud);
 	const FVector RiderPos =
 	    Track ? Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f) : GetActorLocation();
-	static float AuroraOverride = -1.f;
-	static const bool bAuroraOverride = FParse::Value(FCommandLine::Get(), TEXT("RideAurora="), AuroraOverride);
 	CurrentClearNight = bNight ? Veloverse::ClearNightSkyFactor(Profile.TimeOfDay, Cloud) : 0.f;
-	CurrentAurora = bNight
-	                    ? (bAuroraOverride && AuroraOverride >= 0.f
-	                           ? FMath::Clamp(AuroraOverride, 0.f, 1.f)
-	                           : Veloverse::AuroraVisibility(RiderPos.X, RiderPos.Y, CurrentMap().Id,
-	                                                         Profile.TimeOfDay, Cloud))
-	                    : 0.f;
+	CurrentAurora = CurrentClearNight * AuroraRegion;
+	if (bNight != bNightWindows)
+	{
+		bNightWindows = bNight;
+		if (auto* Collection = LoadObject<UMaterialParameterCollection>(
+		        nullptr, TEXT("/Game/Coast/Materials/MPC_Night.MPC_Night")))
+		{
+			if (auto* Values = GetWorld()->GetParameterCollectionInstance(Collection))
+			{
+				Values->SetScalarParameterValue(TEXT("Night"), bNight ? 1.f : 0.f);
+			}
+		}
+	}
 	const Veloverse::FNightLight NightL = Veloverse::NightLightFor(Profile.Weather, CurrentAurora);
 	const FDaylight EffD = bNight
 	                           ? FDaylight{NightL.TemperatureK,

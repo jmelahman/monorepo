@@ -69,40 +69,29 @@ int main()
 	Check(RainHl > ClearHl && RainHl <= 30000.f, "rain night headlight brighter but capped");
 
 	// Frostholm northern lights regional fade (exact 0 elsewhere, smooth ramp, exact 1 in Frostholm).
-	Near(AuroraRegionWeight(20000.0, 260000.0, "harbour_isle"), 0.f, 1e-4f, "harbour has no aurora");
-	Near(AuroraRegionWeight(-560000.0, 140000.0, "harbour_isle"), 0.f, 1e-4f, "greenwood has no aurora");
-	Near(AuroraRegionWeight(580000.0, 100000.0, "harbour_isle"), 0.f, 1e-4f, "moor has no aurora");
-	Near(AuroraRegionWeight(-440000.0, -560000.0, "harbour_isle"), 0.f, 1e-4f, "vael has no aurora");
-	Near(AuroraRegionWeight(420000.0, -550000.0, "harbour_isle"), 1.f, 1e-4f, "frostholm full aurora");
-	Near(AuroraRegionWeight(420000.0, -550000.0, "central_park"), 0.f, 1e-4f,
-	     "other maps have no aurora");
-
-	const float MidEastBridge = AuroraRegionWeight(420000.0, -310000.0, "harbour_isle");
-	Check(MidEastBridge > 0.1f && MidEastBridge < 0.9f, "smooth fade entering Frostholm from south");
-	const float MidHighPass = AuroraRegionWeight(-40000.0, -550000.0, "harbour_isle");
-	Check(MidHighPass > 0.1f && MidHighPass < 0.9f, "smooth fade crossing high pass from Vael");
-
-	// Monotonicity along the High Pass from Vael into Frostholm.
-	float Prev = 0.f;
-	for (int X = -1400; X <= 600; X += 100)
+	struct Stretch { double Metres; bool Snow; };
+	const std::vector<Stretch> Tour = {{0, false}, {40550, true}, {53950, false}};
+	const auto Snow = [](Stretch Row) { return Row.Snow; };
+	const auto Weight = [&](double M) { return AuroraRegionWeight(Tour, M, 74000, "harbour_isle", Snow); };
+	Near(Weight(40500), 0.f, 1e-4f, "Vael");
+	Near(Weight(40800), 0.5f, 1e-4f, "entry fade");
+	Near(Weight(42400), 1.f, 1e-4f, "western fjord");
+	Near(Weight(53700), 0.5f, 1e-4f, "exit fade");
+	Near(Weight(55500), 0.f, 1e-4f, "northern Moor");
+	Near(AuroraRegionWeight(Tour, 42400, 74000, "central_park", Snow), 0.f, 1e-4f, "other map");
+	const std::vector<Stretch> Loop = {{0, true}, {2000, false}, {5000, true}};
+	Near(AuroraRegionWeight(Loop, 0, 6000, "harbour_isle", Snow), 1.f, 1e-4f, "snow across start");
+	Near(ClearNightSkyFactor(TimeOfDayNight, 0.f), 1.f, 1e-4f, "clear");
+	for (int Day = 0; Day < TimeOfDayNight; ++Day)
 	{
-		const float W = AuroraRegionWeight(X * 100.0, -550000.0, "harbour_isle");
-		Check(W >= Prev - 1e-6f, "aurora fade monotonic east across High Pass");
-		Prev = W;
+		Near(ClearNightSkyFactor(Day, 0.f), 0.f, 1e-4f, "day");
+	}
+	for (int Weather : {2, 3})
+	{
+		Near(ClearNightSkyFactor(TimeOfDayNight, NightLightFor(Weather).Cloud), 0.f, 1e-4f, "cloud");
 	}
 
-	// Time & cloud gating.
-	Near(AuroraVisibility(420000.0, -550000.0, "harbour_isle", TimeOfDayMidday, 0.f), 0.f, 1e-4f,
-	     "no aurora at midday");
-	Near(AuroraVisibility(420000.0, -550000.0, "harbour_isle", TimeOfDayEvening, 0.f), 0.f, 1e-4f,
-	     "no aurora at evening");
-	Near(AuroraVisibility(420000.0, -550000.0, "harbour_isle", TimeOfDayNight, 0.f), 1.f, 1e-4f,
-	     "full aurora on clear Frostholm night");
-	Near(AuroraVisibility(420000.0, -550000.0, "harbour_isle", TimeOfDayNight, 0.80f), 0.f, 1e-4f,
-	     "aurora hidden under overcast");
-	Near(AuroraVisibility(420000.0, -550000.0, "harbour_isle", TimeOfDayNight, 1.0f), 0.f, 1e-4f,
-	     "aurora hidden under rain");
-	const float PartialCloud = AuroraVisibility(420000.0, -550000.0, "harbour_isle", TimeOfDayNight, 0.35f);
+	const float PartialCloud = ClearNightSkyFactor(TimeOfDayNight, 0.35f);
 	Check(PartialCloud > 0.1f && PartialCloud < 0.9f, "aurora dims smoothly under partial cloud");
 
 	// Star dome generator: deterministic, normalized, horizon-culled, varied brightness.

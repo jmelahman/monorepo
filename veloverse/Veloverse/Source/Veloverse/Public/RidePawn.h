@@ -637,6 +637,7 @@ private:
 	float NightSkyClock = 0.f;
 	float StarsAlphaSet = -1.f;
 	float AuroraAlphaSet = -1.f;
+	bool bNightWindows = false;
 	bool bNightStarsBuilt = false;
 	bool bAuroraBuilt = false;
 	bool bNightStarsWarned = false;
