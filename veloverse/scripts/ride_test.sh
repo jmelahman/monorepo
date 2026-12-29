@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Rides the shipped level unattended and offscreen at a held power, taking screenshots with the HUD, and
 # reports how far and fast it got. Usage: scripts/ride_test.sh [WATTS] [SHOTS] [START_METRES] [ARGS...]
+# Captures first-person by default; pass -RideView=2 for chase view.
 # e.g. scripts/ride_test.sh 220 10,40,80 0 -RideTrainer=sim. Extra arguments go to the game. Shots land in OC_OUT (default shared scratch/<ticket>/ride_test).
 # A flag that does nothing without another one (-RideMoments without -RideSway, say) is refused.
 # The size is the caller's OC_RES, else local.env's, else 1920x1080; the caller's OC_CVARS and
@@ -170,7 +171,7 @@ for arg in "${game_args[@]}"; do
 done
 eff_res="${eff_w}x${eff_h}"
 if [ -n "${OC_TOUR:-}" ]; then
-	eff_quality=2 eff_upscaling=1
+	eff_quality=1 eff_upscaling=2
 	if [ -n "$profile" ] && [ -r "$profile" ]; then
 		p_q=$(sed -n 's/.*"graphics_quality"[[:space:]]*:[[:space:]]*\(-\{0,1\}[0-9][0-9]*\).*/\1/p' "$profile" | head -1)
 		p_u=$(sed -n 's/.*"upscaling"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$profile" | head -1)

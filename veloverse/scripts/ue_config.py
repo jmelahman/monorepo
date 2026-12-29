@@ -38,9 +38,12 @@ CLEAN_PROFILE = {
     "bike_computer": True,
     "graphs": False,
     "fps": False,
-    "tune_graphics": False,
     "difficulty": 50,
 }
+
+# The game applies these after GameUserSettings.ini; seed a stable preset for demo homes.
+CLEAN_DEVICE = {"graphics_quality": 1, "upscaling": 2, "tune_graphics": False}
+DEVICE_KEYS = (*CLEAN_DEVICE, "grass_reach", "grass", "hud_scale", "fps")
 
 
 def write_profile(config_dir, *, profile_file=None, profile_data=None, rides_dir=None):
@@ -52,13 +55,18 @@ def write_profile(config_dir, *, profile_file=None, profile_data=None, rides_dir
         src = Path(profile_file)
         raw = src.read_bytes()
         # Reject invalid JSON before launching Unreal.
-        json.loads(raw.decode("utf-8"))
+        profile = json.loads(raw.decode("utf-8"))
         target.write_bytes(raw)
-    elif profile_data is not None:
-        target.write_text(json.dumps(profile_data) + "\n", encoding="utf-8")
     else:
-        target.write_text(json.dumps(CLEAN_PROFILE, indent="\t") + "\n", encoding="utf-8")
+        profile = CLEAN_PROFILE if profile_data is None else profile_data
+        target.write_text(json.dumps(profile, indent="\t") + "\n", encoding="utf-8")
     target.chmod(0o600)
+
+    # Preserve explicit legacy profile overrides (e.g. the trailer's Epic preset).
+    device = CLEAN_DEVICE | {key: profile[key] for key in DEVICE_KEYS if key in profile}
+    settings = veloverse / "device.json"
+    settings.write_text(json.dumps(device) + "\n", encoding="utf-8")
+    settings.chmod(0o600)
 
     if rides_dir is not None:
         src_rides = Path(rides_dir)
@@ -289,7 +297,7 @@ def main(argv=None):
     parser.add_argument(
         "--isolate",
         action="store_true",
-        help="always create a private home with a clean Veloverse/profile.json",
+        help="always create a private home with clean Veloverse profile and device settings",
     )
     parser.add_argument(
         "--profile",

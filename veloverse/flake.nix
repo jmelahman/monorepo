@@ -131,6 +131,9 @@
           pkgs.uv
           pkgs.git
           pkgs.util-linux
+          pkgs.file
+          pkgs.shfmt
+          pkgs.shellcheck
           python
           siteShot
         ];

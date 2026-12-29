@@ -9,7 +9,7 @@ OC_STILLS / OC_OUT still override an explicit output path, so existing review co
 hand-picked still folders keep working. Committed review stills stay in veloverse/out/.
 
 Environment:
-    OC_SCRATCH_ROOT             shared root (default /workspace/ue/scratch)
+    OC_SCRATCH_ROOT             shared root (/workspace/ue/scratch or host cache/scratch)
     OC_SCRATCH_TICKET           ticket key (default: current git branch's last path part)
     OC_SCRATCH_MAX_GB           cap for the whole shared root (default 5)
     OC_SCRATCH_MAX_BYTES        cap in bytes, overrides OC_SCRATCH_MAX_GB
@@ -35,7 +35,9 @@ import subprocess
 import sys
 import time
 
-DEFAULT_ROOT = "/workspace/ue/scratch"
+from cache_dir import ue_dir
+
+WORKSPACE_UE = "/workspace/ue"
 DEFAULT_MAX_GB = 5.0
 DEFAULT_MAX_AGE_DAYS = 7.0
 # Captures can wait over an hour for Unreal, so younger files may still be another ticket's inputs.
@@ -98,7 +100,11 @@ def current_ticket(environ=None, cwd=None):
 def scratch_root(environ=None):
     """The shared scratch root: OC_SCRATCH_ROOT, or the default outside any worktree."""
     env = _env(environ)
-    root = env.get("OC_SCRATCH_ROOT") or DEFAULT_ROOT
+    root = env.get("OC_SCRATCH_ROOT")
+    if not root:
+        # vv binds the host's Unreal cache here; on the host use its real path.
+        base = WORKSPACE_UE if os.path.isdir(WORKSPACE_UE) else ue_dir(env.get("HOME"))
+        root = os.path.join(base, "scratch")
     return os.path.abspath(os.path.expanduser(root))
 
 

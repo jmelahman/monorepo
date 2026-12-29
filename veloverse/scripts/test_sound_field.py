@@ -62,6 +62,7 @@ def test_oc_regenerates_stale_sound_field_end_to_end(tmp_path, monkeypatch):
     _write_tiny_world(src)
 
     monkeypatch.setenv("OC_UE_DIR", str(tmp_path))
+    monkeypatch.setenv("OC_SCRATCH_ROOT", str(tmp_path / "scratch"))
     monkeypatch.setenv("OC_LEVEL", "/Game/World/L_World")
     monkeypatch.delenv("OC_SRC", raising=False)
     monkeypatch.setenv("OC_SOUND_FIELD", str(out))

@@ -54,6 +54,7 @@ A script that calls `oc_climb.Ground().build()` itself must first import the roa
 - Before queuing a ride job, dry-run its command: `nix run --offline .#vv -- env OC_DRY_RUN=1 bash scripts/ride_test.sh ...` starts no Unreal, prints the command and fails on what the run would refuse.
 - For HUD-off stills at several places use `scripts/capture_spots.sh NAME:METRES ... [-- GAME_ARGS]` (also takes `OC_DRY_RUN=1`), not a script of your own. `scripts/still_stats.py STILL_OR_DIR [--crop NAME=L,T,R,B]` (in `nix develop`) prints crushed %, clipped % and mean.
 - **Known capture crash:** on exit 139 with the `VulkanQuery` `SyncPoint` assert, `ride_test.sh` (and therefore `capture_spots.sh`, per place) passes if every asked-for PNG frame is present and complete (PNG signature + `IEND`), and otherwise retries that one capture once. Any other crash fails at once with no retry, and stdout and `ride_test.log` always record what happened.
+- **Editor teardown:** `ue_run.sh` accepts Signal 11 only when it follows a clean editor exit and SDL teardown; earlier crashes still fail. Isolated demo homes seed Medium/Balanced device settings unless explicitly overridden by the supplied capture profile.
 - **Worker Epic config:** `ue_run.sh` (and `build_editor.sh`/`ride_test.sh`) calls `ue_config.py`. If `~/.config/Epic` is read-only, Unreal and its children get a private `HOME` under `${XDG_CACHE_HOME:-$HOME/.cache}/veloverse/unreal`, seeded from Epic's config without symlinks, Zen data or the DDC, and removed on normal exit. Config changes are not copied back; an already-running editor keeps its launch environment.
 - **Surfaces and assets:** the world's surfaces and grass rows are `biomes.PRESETS["world"]`. `L_World`'s ground material and instance live in `/Game/World` (`M_WorldGround`, `MI_WorldGround`); `L_Hero`'s live in `/Game/Climb`. Grass types live in `/Game/Climb/Grass`.
 
@@ -114,7 +115,7 @@ scripts/oc.py render-test snow                                # production light
 
 ## Scratch cleanup
 
-Default layout is `${OC_SCRATCH_ROOT:-/workspace/ue/scratch}/<ticket>/<area>/...` (`OC_SCRATCH_TICKET` overrides the ticket key; default is the current branch's last path part).
+Default layout is `${OC_SCRATCH_ROOT:-/workspace/ue/scratch}/<ticket>/<area>/...`. Without the vv mount, the root defaults to `$(bash scripts/cache_dir.sh)/scratch` (`OC_SCRATCH_TICKET` overrides the ticket key; default is the current branch's last path part).
 
 - Render commands prune the shared root first; `scripts/oc.py scratch-prune` runs it by hand.
 - Files older than `OC_SCRATCH_MAX_AGE_DAYS` (default 7) go first, then the oldest untracked files until the root fits `OC_SCRATCH_MAX_GB` (default 5; `OC_SCRATCH_MAX_BYTES` overrides).

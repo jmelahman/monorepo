@@ -115,12 +115,28 @@ run_once() {
 	done
 	wait "$editor"
 }
+# A crash reporter can write its own LogExit. Only accept Signal 11 when the editor
+# itself shut down cleanly and teardown was underway before the first crash marker.
+sdl_exit_crash() {
+	LC_ALL=C awk '
+		/reason: CrashReportClientApp RequestExit/ { reports++ }
+		/LogExit: Exiting\.[[:space:]]*$/ { exits++ }
+		/Tearing down SDL/ && exits > reports { teardown = 1 }
+		/Signal 11([^[:digit:]]|$)/ { clean = teardown && exits > reports; exit }
+		/Signal [0-9]+|Fatal error:|Critical error:|double free or corruption/ { exit }
+		END { exit !clean }
+	' "$1"
+}
 attempt=1
 retried=0
 first_status=0
 while true; do
 	run_once "$2"
 	status=$?
+	if [ "$status" -ne 0 ] && sdl_exit_crash "$2"; then
+		echo "ue_run: Signal 11 during SDL teardown after clean exit (status $status); treating as success" >&2
+		status=0
+	fi
 	if [ "$status" -ne 0 ] && python3 "$here/vulkan_recovery.py" is-device-lost "$2"; then
 		if [ "${OC_RETRY_DEVICE_LOST:-0}" = 1 ] && [ "$attempt" -eq 1 ]; then
 			retried=1

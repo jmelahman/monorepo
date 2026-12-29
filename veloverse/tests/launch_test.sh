@@ -526,6 +526,18 @@ if [ -n "${STUB_DEVICE_LOST_MODE:-}" ]; then
 		echo "Signal 11 caught in unrelated renderer code"
 		exit 139
 		;;
+	sdl-clean)
+		printf '[test] LogExit: Exiting.\nLogInit: Tearing down SDL.\nSignal 11 caught.\n'
+		exit 139
+		;;
+	sdl-before-exit)
+		printf 'Signal 11 caught.\nLogExit: Exiting.\nLogInit: Tearing down SDL.\n'
+		exit 139
+		;;
+	reporter-exit)
+		printf 'reason: CrashReportClientApp RequestExit\nLogExit: Exiting.\nLogInit: Tearing down SDL.\nSignal 11 caught.\n'
+		exit 139
+		;;
 	esac
 fi
 echo "LogExit: Exiting."
@@ -560,6 +572,14 @@ rm -f "$count"
 run 139 env OC_RETRY_DEVICE_LOST=1 STUB_COUNT="$count" STUB_DEVICE_LOST_MODE=other \
 	bash "$scripts/ue_run.sh" "$tmp/comment_only.py" "$tmp/dl_other.log"
 [ "$(cat "$count")" = 1 ] || fail "ue_run retried an unrelated crash ($(cat "$count"))"
+
+run 0 env STUB_DEVICE_LOST_MODE=sdl-clean \
+	bash "$scripts/ue_run.sh" "$tmp/comment_only.py" "$tmp/sdl.log"
+says "Signal 11 during SDL teardown after clean exit"
+for mode in sdl-before-exit reporter-exit; do
+	run 139 env STUB_DEVICE_LOST_MODE="$mode" \
+		bash "$scripts/ue_run.sh" "$tmp/comment_only.py" "$tmp/sdl.log"
+done
 
 chmod a-w "$HOME/.config/Epic" "$HOME/.config"
 if [ ! -w "$HOME/.config/Epic" ]; then

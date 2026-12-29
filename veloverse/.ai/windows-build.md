@@ -187,7 +187,8 @@ the definition is unchanged, and it diffs `dumpxml --inactive` to show that), mo
 runs `Veloverse\Binaries\Win64\Veloverse.exe` as SYSTEM: a ride under `-nullrhi`, then the start
 screen under software rendering (`-warp -RenderOffscreen`). Logs, screenshots and `run.txt` (the
 exit code) land in the ticket's scratch folder (`VM_OUT`). Nothing is copied into the guest.
-`-UserDir` moves `Saved` off the read-only share.
+`-UserDir` moves `Saved` off the read-only share. The null run must exit 0; a WARP timeout
+is acceptable only if that run wrote `menu_0_start.png`.
 
 On 26 Dec, with the 81b78ba58 package:
 

@@ -91,16 +91,20 @@ def test_job_status():
 
 def test_only_needs_the_dress_stage():
     # A full build with --only would start a fresh level and dress only part of it.
-    for argv in (
-        ["build-level", "--only", "trees"],
-        ["build-level", "--stage", "ground", "--only", "x"],
+    with (
+        tempfile.TemporaryDirectory() as scratch_root,
+        patch.dict(os.environ, {"OC_SCRATCH_ROOT": scratch_root}),
     ):
-        try:
-            oc.main(argv)
-        except SystemExit as e:
-            assert e.code == 2
-        else:
-            raise AssertionError(argv)
+        for argv in (
+            ["build-level", "--only", "trees"],
+            ["build-level", "--stage", "ground", "--only", "x"],
+        ):
+            try:
+                oc.main(argv)
+            except SystemExit as e:
+                assert e.code == 2
+            else:
+                raise AssertionError(argv)
 
 
 def test_stale_maps():
@@ -177,6 +181,22 @@ def test_ground_backup_restores_a_deleted_ground():
     pathlib.Path(files[1]).write_text("new")  # saved again
     assert oc.restore_ground(files, str(backup)) == ["M_WorldGround.uasset"]
     assert [pathlib.Path(f).read_text() for f in files] == ["old", "new"]
+
+
+def test_scratch_root_falls_back_to_the_host_cache():
+    with tempfile.TemporaryDirectory() as tmp:
+        base = pathlib.Path(tmp)
+        workspace = base / "workspace" / "ue"
+        home = base / "home"
+        env = {"HOME": str(home)}
+        with patch.object(oc.scratch, "WORKSPACE_UE", str(workspace)):
+            assert oc.scratch_root(env) == str(home / ".cache" / "veloverse" / "scratch")
+            legacy = home / ".cache" / "opencycle"
+            legacy.mkdir(parents=True)
+            assert oc.scratch_root(env) == str(legacy / "scratch")
+            workspace.mkdir(parents=True)
+            assert oc.scratch_root(env) == str(workspace / "scratch")
+            assert oc.scratch_root({**env, "OC_SCRATCH_ROOT": tmp}) == tmp
 
 
 def test_scratch_paths_are_keyed_by_ticket_and_respect_overrides():
@@ -679,6 +699,14 @@ def test_ue_config_isolate_uses_clean_profile_and_ignores_user_settings():
         )
         got = json.loads((scratch / ".config" / "Veloverse" / "profile.json").read_text())
         assert got == ue_config.CLEAN_PROFILE
+        assert json.loads((scratch / ".config" / "Veloverse" / "device.json").read_text()) == {
+            "graphics_quality": 1,
+            "upscaling": 2,
+            "tune_graphics": False,
+            "hud_scale": 100,
+            "fps": False,
+        }
+        assert not (user_veloverse / "device.json").exists()
         assert got["fps"] is False
         assert got["imperial"] is False
         assert got["set_up"] is True
@@ -719,7 +747,9 @@ def test_ue_config_profile_file_and_rides_dir_and_validation():
         (home / ".config" / "Epic").mkdir(parents=True)
         cache = root / "cache"
         custom_profile = root / "custom.json"
-        custom_profile.write_text('{"xp": 42, "set_up": true, "fps": false}\n')
+        custom_profile.write_text(
+            '{"xp": 42, "set_up": true, "fps": false, "graphics_quality": 3}\n'
+        )
         rides = root / "rides"
         rides.mkdir()
         (rides / "r1.json").write_text('{"route": "Harbor"}\n')
@@ -745,6 +775,13 @@ def test_ue_config_profile_file_and_rides_dir_and_validation():
         assert (cli_home / ".config" / "Veloverse" / "profile.json").read_text() == (
             custom_profile.read_text()
         )
+        device = json.loads((cli_home / ".config" / "Veloverse" / "device.json").read_text())
+        assert device == {
+            "graphics_quality": 3,
+            "upscaling": 2,
+            "tune_graphics": False,
+            "fps": False,
+        }
         rides_dst = cli_home / ".config" / "Veloverse" / "Rides"
         assert sorted(p.name for p in rides_dst.iterdir()) == ["r1.json"]
 
@@ -2165,7 +2202,7 @@ def test_oc_derives_src_from_level_and_refuses_mismatches_before_any_job_starts(
             json.dumps({"size": 16, "spacing": 700.0, "asset_root": "/Game/CentralPark"})
         )
 
-        base_env = {"OC_UE_DIR": str(root)}
+        base_env = {"OC_UE_DIR": str(root), "OC_SCRATCH_ROOT": str(root / "scratch")}
         # Unset OC_LEVEL defaults to L_World and derives world_gen/ride_hub.
         assert oc.resolve_build_target(base_env) == ("/Game/World/L_World", str(hub))
         assert oc.resolve_build_target({**base_env, "OC_LEVEL": "/Game/World/L_World"}) == (
@@ -2227,6 +2264,7 @@ def test_oc_world_commands_dry_run_regeneration_and_stale_refusal():
         hub, field = _make_world_fixture(root, with_sound_field=True, stamp=False)
         env = {
             "OC_UE_DIR": str(root),
+            "OC_SCRATCH_ROOT": str(root / "scratch"),
             "OC_LEVEL": "/Game/World/L_World",
             "OC_SRC": str(hub),
             "OC_SOUND_FIELD": str(field),

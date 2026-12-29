@@ -15,6 +15,7 @@
 #   ride  software rendering, offscreen: a ride with screenshots (-RideShots); not in the default,
 #         as WARP is too slow for it to finish in the limit
 #
+# Null must exit 0; a WARP menu tour may time out if it wrote menu_0_start.png.
 # The guest has no GPU: this says nothing about looks or speed, nor about opening a window.
 #
 # Usage: scripts/windows/vm_smoke.sh [DEPOT]    (default: <cache>/steam/depots/windows)
@@ -50,6 +51,7 @@ vm_started=0
 guest_touched=0
 
 # Ends a game or mount this script left in the guest.
+# shellcheck disable=SC2329 # called from the EXIT trap via cleanup
 guest_stop() {
 	guest_ps 120 <<EOF
 \$ErrorActionPreference = 'SilentlyContinue'
@@ -163,10 +165,13 @@ EOF
 # run NAME TIMEOUT_S ARGS: the game, started from its own folder as Steam does. ARGS is its
 # command line. Logs and screenshots land in <out>/NAME.
 run() {
-	local name=$1 limit=$2 args=$3 dir="$out/$1" file
-	mkdir -p -- "$dir"
+	local name=$1 limit=$2 args=$3 dir="$out/$1" file guest_rc=0 result
+	mkdir -p -- "$dir" || return 1
+	rm -f -- "$dir/game.log" || return 1
+	# VM_OUT can be reused; never count a screenshot left by a previous run.
+	[ "$name" != warp ] || rm -f -- "$dir/menu_0_start.png" || return 1
 	say "run $name (limit ${limit}s): $args"
-	guest_ps $((limit + 180)) >"$dir/run.txt" 2>&1 <<EOF || say "the guest script for $name failed"
+	guest_ps $((limit + 180)) >"$dir/run.txt" 2>&1 <<EOF || guest_rc=$?
 \$ProgressPreference = 'SilentlyContinue'
 \$ErrorActionPreference = 'Continue'
 # run $name
@@ -204,20 +209,47 @@ EOF
 	done < <(sed -n 's/^FILE //p' "$dir/run.txt")
 	if [ -f "$dir/game.log" ]; then
 		say "$name: $(wc -l <"$dir/game.log") log lines; the telling ones:"
-		grep -a -E 'LoadMap|Bringing World|RIDE (route|shot|tour|audio: loaded)|Mounted|Fatal|Critical error|Error:|Selected|Chosen D3D12|Found D3D12 adapter|LogExit' "$dir/game.log" |
+		grep -a -Ei 'LoadMap|Bringing World|RIDE (route|shot|tour|audio: loaded)|Mounted|Fatal|Critical error|Error:|read.*(error|fail)|error.*read|Selected|Chosen D3D12|Found D3D12 adapter|LogExit' "$dir/game.log" |
 			cut -c31-300 | head -n 70 || true
 		tail -n 8 "$dir/game.log" | cut -c31-300
 	else
 		say "$name: no log"
 	fi
+	# The guest script's status is not the game's status. A timeout or a missing RESULT
+	# (e.g. when the guest agent fails) must not be mistaken for a successful null run.
+	result=$(sed -n '/^RESULT /{s/\r$//;p;}' "$dir/run.txt")
+	if [ "$guest_rc" -ne 0 ]; then
+		say "ERROR: $name: guest script failed (exit $guest_rc); see $dir/run.txt"
+		return 1
+	fi
+	case $name in
+	null | warp)
+		if [[ $result == "RESULT exit code 0 (0x00000000) after "* ]]; then
+			return 0
+		fi
+		if [[ $name == warp && $result == "RESULT still running at the ${limit}s limit;"* &&
+			-s "$dir/menu_0_start.png" ]]; then
+			say "warp: timed out after writing menu_0_start.png; accepted"
+			return 0
+		fi
+		say "ERROR: $name: ${result:-no game exit status}; see $dir/run.txt and game.log"
+		if [ -f "$dir/game.log" ]; then
+			grep -aiE 'Fatal|Critical error|Signal 11|crash|LastError==|read.*(error|fail)|error.*read' "$dir/game.log" |
+				tail -n 20 || true
+		fi
+		return 1
+		;;
+	esac
 }
 
 warp='-warp -dx12 -RenderOffscreen -windowed -ForceRes -resx=1280 -resy=720 -RideQuality=0'
+status=0
 for r in $runs; do
 	case $r in
-	null) run null "$null_s" "-nullrhi -RideWatts=220 -RideStart=0 -RideShots=5,30 -RideShotDir=$guest\\null" ;;
-	warp) run warp "$warp_s" "$warp -RideTour=$guest\\warp -RideTourSettle=20" ;;
+	null) run null "$null_s" "-nullrhi -RideWatts=220 -RideStart=0 -RideShots=5,30 -RideShotDir=$guest\\null" || status=1 ;;
+	warp) run warp "$warp_s" "$warp -RideTour=$guest\\warp -RideTourSettle=20" || status=1 ;;
 	ride) run ride "$ride_s" "$warp -RideWatts=220 -RideStart=0 -RideShots=3,10 -RideShotDir=$guest\\ride" ;;
 	*) say "no such run: $r" ;;
 	esac
 done
+exit "$status"

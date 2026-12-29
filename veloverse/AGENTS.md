@@ -16,7 +16,7 @@ Goal and cross-ticket rules for `veloverse/`. Detail lives in [.ai/engine-notes.
 
 One level, `/Game/World/L_World`: **Harbour Isle** (coast and harbour town, inspired by Chicago's 606/Lakefront Trail turning into Big Sur Highway 1 cliffs, guardrails and turnouts) with four islands on bridges — **Greenwood** (forest), **Vael** (mountain), **The Moor** (heath) and **Frostholm** (snow). `GRAPH_ROUTES` in [scripts/make_chain.py](scripts/make_chain.py) lists the rides; any set of islands forms a loop with no road ridden twice. See [.ai/world-plan.md](.ai/world-plan.md). `.ai/archive/` is history only; don't work from it.
 
-**Roadmap (`plans/roadmap.md`, gitignored):** read it before reporting status or picking work; if it disagrees with git log or the queue, fix it first. Keep it current in the same sitting: re-date the title, rewrite stale entries instead of appending dated notes, move finished items to "Done" in one line, keep the next item at the top, and record open questions.
+**Roadmap (`plans/roadmap.md`, gitignored):** Workers on a board ticket skip the roadmap; the ticket note is the record. Otherwise, read it before reporting status or picking work; if it disagrees with git log or the queue, fix it first. Keep it current in the same sitting: re-date the title, rewrite stale entries instead of appending dated notes, move finished items to "Done" in one line, keep the next item at the top, and record open questions.
 
 ## User direction
 
@@ -42,10 +42,13 @@ One level, `/Game/World/L_World`: **Harbour Isle** (coast and harbour town, insp
 
 ## Scratch output
 
+**Ride captures:** `scripts/ride_test.sh` (also used by `capture_spots.sh`) captures first-person by default; pass `-RideView=2` for chase view.
+
 Put stills, ride/coast frames, trailer clips, probes and QA logs in shared scratch outside worktrees:
 
     ${OC_SCRATCH_ROOT:-/workspace/ue/scratch}/<ticket>/<area>/...
 
+- On the host without `/workspace/ue`, the default root is `$(bash scripts/cache_dir.sh)/scratch`.
 - `OC_SCRATCH_TICKET` overrides the ticket key (default: last path segment of the current git branch). Explicit `OC_STILLS`, `OC_OUT` and `--out` still override.
 - Only committed review stills belong in `veloverse/out/` (`asset-pass/`, `bike-variants/`, `qa/test_levels/`). Don't put trials or probes in `veloverse/out/qa/`.
 - To keep files past 24 hours, run `touch <scratch>/<ticket>/.keep`. See [Scratch cleanup](.ai/engine-notes.md#scratch-cleanup) for caps and prune rules.
@@ -74,7 +77,8 @@ Some originated on the old laptop; keep those protecting data and re-test size l
   - `nix develop -c ruff check`
   - `nix develop -c ruff format --check` (line length 100 in [ruff.toml](ruff.toml))
   - `nix develop -c pytest -q scripts/test_oc.py`
-  - `bash tests/run.sh` (engine-free C++ and shell tests)
+  - `./tests/run.sh` runs both engine-free groups; select `cpp` (~2 min) or `scripts` / `shell` (~3 min).
+  - Run long suites or `scripts/syntax_check.sh --all` in the background with a log and exit marker: `(timeout 8m ./tests/run.sh; echo "exit=$?") >"$LOG" 2>&1 &`.
   - A new test that needs numpy starts with `np = pytest.importorskip("numpy")`: the commit hook runs without numpy.
 - **Cloud:** none (Runpod and R2 dropped 5 Dec); everything builds on this machine.
 - **Credentials:** fal key is in `~/.config/opencycle/fal.key`. Never pass the GitHub/ghcr token through the agent, don't look for other credentials, and never send the user's email anywhere.
