@@ -3,7 +3,7 @@ use super::input::{
 };
 use super::PtyTerminalWidget;
 use crate::osc52::Osc52Scanner;
-use crate::pty_ws::{run_pty_websocket, PtyCommand, PtyOutput};
+use crate::pty_ws::{run_pty_websocket, PtyCommand, PtyOutput, PTY_OUT_CHANNEL_CAPACITY};
 use gtk4::glib;
 use gtk4::prelude::*;
 use std::time::Duration;
@@ -37,7 +37,7 @@ impl PtyTerminalWidget {
         self.resize_gate.borrow_mut().reset((init_cols, init_rows));
 
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
-        let (out_tx, mut out_rx) = mpsc::unbounded_channel();
+        let (out_tx, mut out_rx) = mpsc::channel(PTY_OUT_CHANNEL_CAPACITY);
 
         *self.cmd_tx.borrow_mut() = Some(cmd_tx);
         *self.connected_path.borrow_mut() = Some(ws_path.to_string());

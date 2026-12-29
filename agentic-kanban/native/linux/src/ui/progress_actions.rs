@@ -6,7 +6,7 @@ use crate::ui::progress::{
     DEFAULT_THUMB_ZOOM, THUMB_ZOOM_STEPS,
 };
 use crate::ui::progress_compare::{self, CompareMode, ComparePair, DiffStyle};
-use crate::ui::{ImageCacheEntry, StudioWindow, TopView, IMAGE_MISSING};
+use crate::ui::{StudioWindow, TopView};
 use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use std::collections::{HashMap, HashSet};
@@ -24,7 +24,8 @@ pub struct PairCache {
     failed: HashSet<PairKey>,
 }
 
-const PAIR_CACHE_SIZE: usize = 6;
+const PAIR_CACHE_SIZE: usize = 3;
+const PAIR_FAILED_MAX_ENTRIES: usize = 64;
 
 impl PairCache {
     fn get(&mut self, key: &PairKey) -> Option<Rc<ComparePair>> {
@@ -127,19 +128,7 @@ impl StudioWindow {
         }
         drop(st);
         let cache = self.image_cache.borrow();
-        drop_missing_stills(out, |path| {
-            cache.iter().any(|(cached_path, entry)| {
-                let base = cached_path.split('?').next().unwrap_or(cached_path);
-                base == path
-                    && matches!(
-                        entry,
-                        ImageCacheEntry::Failed {
-                            message: IMAGE_MISSING,
-                            ..
-                        }
-                    )
-            })
-        })
+        drop_missing_stills(out, |path| cache.is_missing(path))
     }
 
     /// Opens one camera large, at its latest version.
@@ -254,6 +243,9 @@ impl StudioWindow {
                 match res.ok().and_then(ComparePair::from_pixels) {
                     Some(pair) => cache.insert(key, Rc::new(pair)),
                     None => {
+                        if cache.failed.len() >= PAIR_FAILED_MAX_ENTRIES {
+                            cache.failed.clear();
+                        }
                         cache.failed.insert(key);
                     }
                 }
@@ -874,12 +866,9 @@ impl StudioWindow {
     fn forget_attachments_from(&self, board_id: i64, slug: &str, index: usize) {
         let prefix = attachment_path(board_id, slug, 0);
         let prefix = prefix.trim_end_matches('0');
-        self.image_cache.borrow_mut().retain(|path, _| {
-            let base = path.split('?').next().unwrap_or(path);
-            base.strip_prefix(prefix)
-                .and_then(|n| n.parse::<usize>().ok())
-                .is_none_or(|n| n < index)
-        });
+        self.image_cache
+            .borrow_mut()
+            .forget_attachments_from(prefix, index);
         self.progress.compare_cache.borrow_mut().clear();
         *self.last_rendered_progress_thumbs.borrow_mut() = None;
     }

@@ -21,7 +21,7 @@ const MONTHLY_RGB: (f64, f64, f64) = (239.0 / 255.0, 68.0 / 255.0, 68.0 / 255.0)
 /// Near-full (>80%) track tint (#5a1d1d), a dim red behind the fill.
 const WARNING_TRACK_RGB: (f64, f64, f64) = (90.0 / 255.0, 29.0 / 255.0, 29.0 / 255.0);
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct RingVisual {
     fraction: f64,
     dimmed: bool,
@@ -139,11 +139,13 @@ fn sync_ring_logo(item: &RingItem) {
 
 fn update_ring_item(item: &RingItem, ring: &HarnessRing) {
     let warning = ring.fraction > 0.8 && !ring.dimmed && !ring.stale;
-    item.container
-        .set_opacity(if ring.stale { 0.5 } else { 1.0 });
+    let opacity = if ring.stale { 0.5 } else { 1.0 };
+    if (item.container.opacity() - opacity).abs() > f64::EPSILON {
+        item.container.set_opacity(opacity);
+    }
     sync_ring_logo(item);
     let fill = item.drawing.color();
-    item.visual.set(RingVisual {
+    let next = RingVisual {
         fraction: ring.fraction.clamp(0.0, 1.0),
         dimmed: ring.dimmed,
         warning,
@@ -153,9 +155,14 @@ fn update_ring_item(item: &RingItem, ring: &HarnessRing) {
             f64::from(fill.green()),
             f64::from(fill.blue()),
         ),
-    });
-    item.container.set_tooltip_text(Some(&ring.tooltip));
-    item.drawing.queue_draw();
+    };
+    if item.container.tooltip_text().as_deref() != Some(ring.tooltip.as_str()) {
+        item.container.set_tooltip_text(Some(&ring.tooltip));
+    }
+    if item.visual.get() != next {
+        item.visual.set(next);
+        item.drawing.queue_draw();
+    }
 }
 
 fn draw_ring(ctx: &cairo::Context, width: i32, height: i32, visual: RingVisual) {

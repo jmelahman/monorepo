@@ -6,6 +6,7 @@ mod dialogs;
 mod director;
 mod director_prefs;
 mod form_modal;
+mod image_cache;
 mod insights;
 mod layout;
 mod modals;
@@ -48,7 +49,7 @@ use report_load::{Generation, Load};
 use research::{HandoffDraft, ResearchWidgets};
 use sidebar::*;
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use ticket::TicketWidgets;
 use tokio::runtime::Handle as TokioHandle;
@@ -111,6 +112,12 @@ pub(super) struct AppState {
     pub queue_summary: Option<QueueSummary>,
     pub usage: Option<UsageResponse>,
     usage_in_flight: bool,
+    director_in_flight: bool,
+    director_dirty: bool,
+    progress_in_flight: bool,
+    progress_dirty: bool,
+    boards_in_flight: HashSet<i64>,
+    boards_dirty: HashSet<i64>,
     pub inbox: Vec<InboxItem>,
     pub selected_project_filter: Option<i64>,
     pub selected_label_filter: Option<String>,
@@ -258,7 +265,7 @@ pub struct StudioWindow {
     research_staff_probe: Cell<StaffProbe>,
     research_handoff_draft: RefCell<HandoffDraft>,
     updating_research_staff: Cell<bool>,
-    image_cache: RefCell<HashMap<String, ImageCacheEntry>>,
+    image_cache: RefCell<image_cache::ImageCache>,
     image_in_flight: RefCell<HashMap<String, Vec<PendingImageTarget>>>,
 }
 

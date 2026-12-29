@@ -1,7 +1,7 @@
 use super::director::StaffProbe;
+use super::image_cache::ImageLookup;
 use super::{
-    report_time, ImageCacheEntry, PendingImageTarget, StudioWindow, TopView, IMAGE_MISSING,
-    IMAGE_RETRY_COOLDOWN, INSIGHTS_PREPARING_RETRY,
+    report_time, PendingImageTarget, StudioWindow, TopView, IMAGE_MISSING, INSIGHTS_PREPARING_RETRY,
 };
 use crate::api::{api_version_banner, run_sse_stream, ApiClient, QueueSummary, SseNotification};
 use crate::config::{normalize_server_url, SUGGESTED_LOCAL_URL};
@@ -89,6 +89,12 @@ impl StudioWindow {
             st.research_batch.advance();
             st.usage = None;
             st.usage_in_flight = false;
+            st.director_in_flight = false;
+            st.director_dirty = false;
+            st.progress_in_flight = false;
+            st.progress_dirty = false;
+            st.boards_in_flight.clear();
+            st.boards_dirty.clear();
         }
         self.image_cache.borrow_mut().clear();
         self.image_in_flight.borrow_mut().clear();
@@ -268,8 +274,14 @@ impl StudioWindow {
     }
 
     pub(super) fn refresh_single_board(self: &Rc<Self>, board_id: i64) {
-        let Some(api) = self.state.borrow().api.clone() else {
-            return;
+        let (api, connection) = {
+            let mut st = self.state.borrow_mut();
+            let Some(api) = st.api.clone() else { return };
+            if !st.boards_in_flight.insert(board_id) {
+                st.boards_dirty.insert(board_id);
+                return;
+            }
+            (api, st.connection.clone())
         };
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
@@ -279,6 +291,14 @@ impl StudioWindow {
                 .spawn(async move { api.board_state(board_id).await })
                 .await;
             let Some(s) = weak.upgrade() else { return };
+            let rerun = {
+                let mut st = s.state.borrow_mut();
+                if !st.connection.matches(&connection) {
+                    return;
+                }
+                st.boards_in_flight.remove(&board_id);
+                st.boards_dirty.remove(&board_id)
+            };
             match res {
                 Ok(Ok(bs)) => {
                     s.state.borrow_mut().board_states.insert(board_id, bs);
@@ -296,6 +316,9 @@ impl StudioWindow {
                 Err(err) => {
                     s.report_load_failure(&report_api, "/api/boards/{id}/state", &err.to_string());
                 }
+            }
+            if rerun {
+                s.refresh_single_board(board_id);
             }
         });
     }
@@ -340,15 +363,20 @@ impl StudioWindow {
     }
 
     pub(super) fn refresh_director_and_inbox(self: &Rc<Self>) {
-        let (api, dir_id, primary_queue_id, queue_board_ids) = {
-            let st = self.state.borrow();
+        let (api, connection, dir_id, primary_queue_id, queue_board_ids) = {
+            let mut st = self.state.borrow_mut();
             let Some(api) = st.api.clone() else { return };
-            let Some(dir) = st.director_board.as_ref() else {
+            let Some(dir_id) = st.director_board.as_ref().map(|d| d.id) else {
                 return;
             };
-            let primary_qid = st.selected_project_filter.unwrap_or(dir.id);
+            if st.director_in_flight {
+                st.director_dirty = true;
+                return;
+            }
+            st.director_in_flight = true;
+            let primary_qid = st.selected_project_filter.unwrap_or(dir_id);
             let qids = Self::queue_board_ids(&st);
-            (api, dir.id, primary_qid, qids)
+            (api, st.connection.clone(), dir_id, primary_qid, qids)
         };
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
@@ -381,6 +409,16 @@ impl StudioWindow {
                 })
                 .await;
             let Some(s) = weak.upgrade() else { return };
+            let rerun = {
+                let mut st = s.state.borrow_mut();
+                if !st.connection.matches(&connection) {
+                    return;
+                }
+                st.director_in_flight = false;
+                let dirty = st.director_dirty;
+                st.director_dirty = false;
+                dirty
+            };
             match res {
                 Ok((status_res, pause_res, inbox, queues, failures)) => {
                     for (route, reason) in failures {
@@ -421,20 +459,30 @@ impl StudioWindow {
                     );
                 }
             }
+            if rerun {
+                s.refresh_director_and_inbox();
+            }
         });
     }
 
     pub(super) fn refresh_progress(self: &Rc<Self>) {
-        let (api, board_ids) = {
-            let st = self.state.borrow();
+        let (api, connection, board_ids) = {
+            let mut st = self.state.borrow_mut();
             let Some(api) = st.api.clone() else { return };
             let projects = st.project_boards();
             let ids: Vec<i64> = projects.iter().map(|b| b.id).collect();
-            (api, ids)
+            if ids.is_empty() {
+                st.progress_by_board.clear();
+                return;
+            }
+            if st.progress_in_flight {
+                st.progress_dirty = true;
+                return;
+            }
+            st.progress_in_flight = true;
+            (api, st.connection.clone(), ids)
         };
-        if board_ids.is_empty() {
-            return;
-        }
+        let valid_ids = board_ids.clone();
         let tokio = self.tokio.clone();
         let weak = Rc::downgrade(self);
         let report_api = api.clone();
@@ -455,17 +503,32 @@ impl StudioWindow {
                 })
                 .await;
             let Some(s) = weak.upgrade() else { return };
+            let rerun = {
+                let mut st = s.state.borrow_mut();
+                if !st.connection.matches(&connection) {
+                    return;
+                }
+                st.progress_in_flight = false;
+                let dirty = st.progress_dirty;
+                st.progress_dirty = false;
+                dirty
+            };
             if let Ok((progress, failures)) = res {
                 for (route, reason) in failures {
                     s.report_load_failure(&report_api, route, &reason);
                 }
                 {
                     let mut st = s.state.borrow_mut();
+                    st.progress_by_board
+                        .retain(|bid, _| valid_ids.contains(bid));
                     for (bid, stills) in progress {
                         st.progress_by_board.insert(bid, stills);
                     }
                 }
                 s.render_progress_page();
+            }
+            if rerun {
+                s.refresh_progress();
             }
         });
     }
@@ -577,6 +640,13 @@ impl StudioWindow {
             {
                 let mut st = s.state.borrow_mut();
                 for (bid, result, time) in lists {
+                    if let Ok(ref items) = result {
+                        let live_slugs: std::collections::HashSet<&str> =
+                            items.iter().map(|r| r.slug.as_str()).collect();
+                        st.research_reports.retain(|(rbid, slug), _| {
+                            *rbid != bid || live_slugs.contains(slug.as_str())
+                        });
+                    }
                     if let Some(load) = st.research_by_board.get_mut(&bid) {
                         load.finish(&batch, result, || time);
                     }
@@ -661,9 +731,9 @@ impl StudioWindow {
             picture.set_widget_name(path);
         }
 
-        if let Some(entry) = self.image_cache.borrow().get(path).cloned() {
+        if let Some(entry) = self.image_cache.borrow_mut().get(path, Instant::now()) {
             match entry {
-                ImageCacheEntry::Loaded(tex) => {
+                ImageLookup::Loaded(tex) => {
                     picture.set_paintable(Some(&tex));
                     if let Some(lbl) = empty_label {
                         if lbl.is_visible() {
@@ -672,9 +742,7 @@ impl StudioWindow {
                     }
                     return;
                 }
-                ImageCacheEntry::Failed { message, failed_at }
-                    if failed_at.elapsed() < IMAGE_RETRY_COOLDOWN =>
-                {
+                ImageLookup::Failed { message } => {
                     if picture.paintable().is_some() {
                         picture.set_paintable(Option::<&gdk::Paintable>::None);
                     }
@@ -688,7 +756,6 @@ impl StudioWindow {
                     }
                     return;
                 }
-                ImageCacheEntry::Failed { .. } => {}
             }
         }
 
@@ -749,37 +816,43 @@ impl StudioWindow {
                 .remove(&req_path)
                 .unwrap_or_default();
 
+            let now = Instant::now();
             let entry = match res {
                 Ok(Ok(bytes)) => {
                     let gbytes = glib::Bytes::from_owned(bytes);
                     match gdk::Texture::from_bytes(&gbytes) {
-                        Ok(tex) => ImageCacheEntry::Loaded(tex),
-                        Err(_) => ImageCacheEntry::Failed {
+                        Ok(tex) => ImageLookup::Loaded(tex),
+                        Err(_) => ImageLookup::Failed {
                             message: "Unable to decode image",
-                            failed_at: Instant::now(),
                         },
                     }
                 }
-                Ok(Err(e)) if e.starts_with("HTTP 404") => ImageCacheEntry::Failed {
+                Ok(Err(e)) if e.starts_with("HTTP 404") => ImageLookup::Failed {
                     message: IMAGE_MISSING,
-                    failed_at: Instant::now(),
                 },
-                _ => ImageCacheEntry::Failed {
+                _ => ImageLookup::Failed {
                     message: "Image unavailable",
-                    failed_at: Instant::now(),
                 },
             };
             let missing = matches!(
                 entry,
-                ImageCacheEntry::Failed {
+                ImageLookup::Failed {
                     message: IMAGE_MISSING,
-                    ..
                 }
             );
 
-            s.image_cache
-                .borrow_mut()
-                .insert(req_path.clone(), entry.clone());
+            match &entry {
+                ImageLookup::Loaded(tex) => {
+                    s.image_cache
+                        .borrow_mut()
+                        .insert_texture(req_path.clone(), tex.clone());
+                }
+                ImageLookup::Failed { message } => {
+                    s.image_cache
+                        .borrow_mut()
+                        .insert_failed(req_path.clone(), message, now);
+                }
+            }
 
             for target in waiters {
                 let Some(pic) = target.picture.upgrade() else {
@@ -790,13 +863,13 @@ impl StudioWindow {
                 }
                 let lbl = target.empty_label.and_then(|w| w.upgrade());
                 match &entry {
-                    ImageCacheEntry::Loaded(tex) => {
+                    ImageLookup::Loaded(tex) => {
                         pic.set_paintable(Some(tex));
                         if let Some(lbl) = lbl {
                             lbl.set_visible(false);
                         }
                     }
-                    ImageCacheEntry::Failed { message, .. } => {
+                    ImageLookup::Failed { message } => {
                         if pic.paintable().is_some() {
                             pic.set_paintable(Option::<&gdk::Paintable>::None);
                         }

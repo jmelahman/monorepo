@@ -195,8 +195,11 @@ impl StudioWindow {
             let send = {
                 let weak = Rc::downgrade(self);
                 let staff_name = name.clone();
-                let entry = pane.entry.clone();
+                let entry_weak = pane.entry.downgrade();
                 move || {
+                    let Some(entry) = entry_weak.upgrade() else {
+                        return;
+                    };
                     let text = entry.text().trim().to_string();
                     if text.is_empty() {
                         return;
@@ -627,8 +630,11 @@ impl StudioWindow {
             let submit = {
                 let weak = Rc::downgrade(self);
                 let item = item.clone();
-                let e = entry.clone();
+                let entry_weak = entry.downgrade();
                 move || {
+                    let Some(e) = entry_weak.upgrade() else {
+                        return;
+                    };
                     let text = e.text().trim().to_string();
                     if text.is_empty() {
                         return;

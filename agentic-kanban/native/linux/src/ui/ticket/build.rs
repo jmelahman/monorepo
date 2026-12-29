@@ -4,7 +4,6 @@ use crate::ui::widgets::{underline_tabs, CLOSE_ICON, EXPAND_ICON};
 use gtk4::gdk;
 use gtk4::prelude::*;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 use tokio::runtime::Handle as TokioHandle;
 
@@ -231,8 +230,6 @@ pub fn build_ticket_pane(tokio: TokioHandle) -> TicketWidgets {
         info_box,
         question_box,
         show_still_a: Cell::new(false),
-        stills: RefCell::new(HashMap::new()),
-        stills_loading: RefCell::new(Vec::new()),
         spawn_agent_for: Cell::new(None),
     }
 }

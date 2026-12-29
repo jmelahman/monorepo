@@ -2,11 +2,11 @@ use crate::ticket_view::session_is_live;
 use crate::ui::{
     SelectedTicket, StudioWindow, TicketDiffState, TicketTab, TicketTasksData, TopView,
 };
-use gtk4::{gdk, glib};
+use gtk4::glib;
 use std::rc::Rc;
 
 use super::default_ticket_tab;
-use super::model::{StillKey, WorkerKey, WorkerRequest};
+use super::model::{WorkerKey, WorkerRequest};
 
 impl StudioWindow {
     pub(crate) fn open_ticket_by_slug(self: &Rc<Self>, board_id: i64, slug: &str, tab: TicketTab) {
@@ -292,37 +292,6 @@ impl StudioWindow {
                     ticket_id,
                 });
             if selected {
-                s.render_ticket_info();
-            }
-        });
-    }
-
-    pub(super) fn load_still(&self, key: StillKey) {
-        if self.ticket.stills_loading.borrow().contains(&key) {
-            return;
-        }
-        let Some(api) = self.state.borrow().api.clone() else {
-            return;
-        };
-        let Some(this) = self.self_weak.upgrade() else {
-            return;
-        };
-        self.ticket.stills_loading.borrow_mut().push(key.clone());
-        let weak = Rc::downgrade(&this);
-        let tokio = self.tokio.clone();
-        glib::MainContext::default().spawn_local(async move {
-            let (board_id, slug, n) = key.clone();
-            let res = tokio
-                .spawn(async move { api.attachment_bytes(board_id, &slug, n).await })
-                .await;
-            let Some(s) = weak.upgrade() else { return };
-            s.ticket.stills_loading.borrow_mut().retain(|k| k != &key);
-            let Ok(Ok(bytes)) = res else { return };
-            let Ok(tex) = gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)) else {
-                return;
-            };
-            s.ticket.stills.borrow_mut().insert(key, tex);
-            if s.state.borrow().ticket_tab == TicketTab::Info {
                 s.render_ticket_info();
             }
         });

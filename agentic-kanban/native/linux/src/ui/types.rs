@@ -1,21 +1,10 @@
 use super::progress;
 use crate::api::{Job, PRDetail, ResearchReport, SessionDiff, TaskRun};
-use gtk4::gdk;
 use gtk4::glib;
-use std::time::Instant;
 
 /// The placeholder for an attachment whose file the server no longer has
 /// (HTTP 404). Progress leaves such stills out instead of showing it.
 pub(crate) const IMAGE_MISSING: &str = "File missing";
-
-#[derive(Clone)]
-pub(crate) enum ImageCacheEntry {
-    Loaded(gdk::Texture),
-    Failed {
-        message: &'static str,
-        failed_at: Instant,
-    },
-}
 
 pub(crate) struct PendingImageTarget {
     pub(super) picture: glib::WeakRef<gtk4::Picture>,
@@ -95,9 +84,6 @@ pub(crate) struct TicketInfoKey {
     pub stills: crate::ticket_view::StillPair,
     /// The still on show (A or B per the toggle).
     pub shown: Option<crate::ticket_view::Still>,
-    /// Whether the shown still's texture is cached, so a finished load
-    /// re-renders.
-    pub still_loaded: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

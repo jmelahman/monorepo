@@ -41,11 +41,16 @@ impl PtyTerminalWidget {
         // Ctrl+C when text is selected for clipboard copy/paste, while letting
         // plain Ctrl+C without a selection (SIGINT) and Shift (for Shift+drag
         // selection over mouse-reporting TUIs) pass through to VTE.
+        // Use weak refs in closures owned by `terminal` to avoid GObject
+        // reference cycles that would leak dropped terminals and scrollback.
         let key_ctrl = gtk4::EventControllerKey::new();
         key_ctrl.set_propagation_phase(gtk4::PropagationPhase::Capture);
         {
-            let term = terminal.clone();
+            let term_weak = terminal.downgrade();
             key_ctrl.connect_key_pressed(move |_ctrl, key, _keycode, state| {
+                let Some(term) = term_weak.upgrade() else {
+                    return glib::Propagation::Proceed;
+                };
                 match classify_terminal_key(key, state, term.has_selection()) {
                     TerminalKeyAction::Copy => {
                         copy_selection_to_clipboard(&term);
@@ -66,10 +71,12 @@ impl PtyTerminalWidget {
         let copy_action = gio::SimpleAction::new("copy", None);
         copy_action.set_enabled(false);
         {
-            let term = terminal.clone();
+            let term_weak = terminal.downgrade();
             copy_action.connect_activate(move |_, _| {
-                copy_selection_to_clipboard(&term);
-                term.grab_focus();
+                if let Some(term) = term_weak.upgrade() {
+                    copy_selection_to_clipboard(&term);
+                    term.grab_focus();
+                }
             });
         }
         action_group.add_action(&copy_action);
@@ -86,10 +93,12 @@ impl PtyTerminalWidget {
 
         let paste_action = gio::SimpleAction::new("paste", None);
         {
-            let term = terminal.clone();
+            let term_weak = terminal.downgrade();
             paste_action.connect_activate(move |_, _| {
-                term.paste_clipboard();
-                term.grab_focus();
+                if let Some(term) = term_weak.upgrade() {
+                    term.paste_clipboard();
+                    term.grab_focus();
+                }
             });
         }
         action_group.add_action(&paste_action);
@@ -104,11 +113,13 @@ impl PtyTerminalWidget {
         context_menu.set_has_arrow(false);
         context_menu.set_halign(gtk4::Align::Start);
         {
-            let term = terminal.clone();
+            let term_weak = terminal.downgrade();
             context_menu.connect_closed(move |_| {
-                let t = term.clone();
+                let term_weak = term_weak.clone();
                 glib::idle_add_local_once(move || {
-                    t.grab_focus();
+                    if let Some(t) = term_weak.upgrade() {
+                        t.grab_focus();
+                    }
                 });
             });
         }
@@ -121,10 +132,17 @@ impl PtyTerminalWidget {
             .propagation_phase(gtk4::PropagationPhase::Capture)
             .build();
         {
-            let term = terminal.clone();
-            let popover = context_menu.clone();
-            let copy_act = copy_action.clone();
+            let term_weak = terminal.downgrade();
+            let popover_weak = context_menu.downgrade();
+            let copy_act_weak = copy_action.downgrade();
             right_click.connect_pressed(move |gesture, _n_press, x, y| {
+                let (Some(term), Some(popover), Some(copy_act)) = (
+                    term_weak.upgrade(),
+                    popover_weak.upgrade(),
+                    copy_act_weak.upgrade(),
+                ) else {
+                    return;
+                };
                 copy_act.set_enabled(term.has_selection());
                 popover.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
                 gesture.set_state(gtk4::EventSequenceState::Claimed);
@@ -281,5 +299,46 @@ impl PtyTerminalWidget {
     pub fn apply_style(&self, style: &ResolvedTerminal) {
         apply_style(&self.terminal, style);
         set_container_background(style.background);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropped_terminal_widget_releases_vte_terminal() {
+        if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+            let require_display = std::env::var_os("KANBAN_REQUIRE_DISPLAY")
+                .is_some_and(|v| !v.is_empty() && v != "0");
+            assert!(
+                !require_display,
+                "GTK terminal drop test requires a display (KANBAN_REQUIRE_DISPLAY is set)"
+            );
+            eprintln!(
+                "GTK terminal drop test requires a display (run ./native/linux/scripts/test.sh)"
+            );
+            return;
+        }
+        gtk4::test_synced(|| {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap_or_else(|e| panic!("tokio runtime: {e}"));
+            let widget = PtyTerminalWidget::new(rt.handle().clone());
+            let term_weak = widget.terminal.downgrade();
+            let menu_weak = widget.context_menu.downgrade();
+            drop(widget);
+            let context = glib::MainContext::default();
+            while context.iteration(false) {}
+            assert!(
+                term_weak.upgrade().is_none(),
+                "vte4::Terminal leaked after dropping PtyTerminalWidget"
+            );
+            assert!(
+                menu_weak.upgrade().is_none(),
+                "PopoverMenu leaked after dropping PtyTerminalWidget"
+            );
+        });
     }
 }

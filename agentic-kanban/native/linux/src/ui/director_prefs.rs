@@ -846,8 +846,14 @@ fn set_limit(
         return;
     }
     let v = get(limits).max(1) as f64;
-    scale.set_range(1.0, max.max(v));
-    scale.set_value(v);
+    let upper = max.max(v);
+    let adj = scale.adjustment();
+    if (adj.lower() - 1.0).abs() > f64::EPSILON || (adj.upper() - upper).abs() > f64::EPSILON {
+        scale.set_range(1.0, upper);
+    }
+    if (scale.value() - v).abs() > f64::EPSILON {
+        scale.set_value(v);
+    }
 }
 
 #[cfg(test)]

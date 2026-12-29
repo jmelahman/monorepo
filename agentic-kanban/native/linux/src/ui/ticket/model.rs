@@ -2,14 +2,10 @@ use crate::api::{Session, WorkerModels};
 use crate::terminal::PtyTerminalWidget;
 use crate::ui::report_load::Generation;
 use crate::ui::SelectedTicket;
-use gtk4::gdk;
+use gtk4::glib as _;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
-
-/// A loaded still, keyed by board, ticket slug and attachment index.
-pub(super) type StillKey = (i64, String, usize);
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct WorkerKey {
@@ -68,8 +64,6 @@ pub struct TicketWidgets {
     pub question_box: gtk4::Box,
     /// Which still the Info tab shows: A (the earlier) or B (the latest).
     pub(super) show_still_a: Cell<bool>,
-    pub(super) stills: RefCell<HashMap<StillKey, gdk::Texture>>,
-    pub(super) stills_loading: RefCell<Vec<StillKey>>,
     /// The session whose agent the user asked to start with Start Session:
     /// only its agent socket may launch an agent (no `?attach=existing`).
     pub(super) spawn_agent_for: Cell<Option<i64>>,

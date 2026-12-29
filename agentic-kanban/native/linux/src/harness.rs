@@ -5,6 +5,8 @@
 use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 const CLAUDE_SVG: &str = include_str!("../resources/icons/claude.svg");
 const AGY_SVG: &str = include_str!("../resources/icons/agy.svg");
@@ -14,6 +16,37 @@ const CODEX_SVG: &str = include_str!("../resources/icons/codex.svg");
 /// Every icon is authored with this neutral stroke/fill; tinting replaces it
 /// with the harness's resolved CSS color.
 const ICON_STROKE: &str = "#d4d4d8";
+const MAX_CACHED_ICON_TEXTURES: usize = 32;
+
+thread_local! {
+    static ICON_TEXTURE_CACHE: RefCell<HashMap<(&'static str, String), gdk::Texture>> =
+        RefCell::new(HashMap::new());
+}
+
+fn cached_svg_texture(id: &str, hex_override: Option<String>) -> Option<gdk::Texture> {
+    let class = harness_css_class(id)?;
+    let svg = harness_svg(id)?;
+    let hex = hex_override.unwrap_or_else(|| ICON_STROKE.to_string());
+    let key = (class, hex);
+    if let Some(tex) = ICON_TEXTURE_CACHE.with(|cache| cache.borrow().get(&key).cloned()) {
+        return Some(tex);
+    }
+    let rendered = if key.1 == ICON_STROKE {
+        std::borrow::Cow::Borrowed(svg)
+    } else {
+        std::borrow::Cow::Owned(svg.replace(ICON_STROKE, &key.1))
+    };
+    let bytes = glib::Bytes::from(rendered.as_bytes());
+    let texture = gdk::Texture::from_bytes(&bytes).ok()?;
+    ICON_TEXTURE_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if cache.len() >= MAX_CACHED_ICON_TEXTURES {
+            cache.clear();
+        }
+        cache.insert(key, texture.clone());
+    });
+    Some(texture)
+}
 
 fn normalized(id: &str) -> String {
     id.trim().to_ascii_lowercase()
@@ -60,11 +93,8 @@ pub fn harness_icon(id: &str, size: i32) -> gtk4::Image {
     if let Some(class) = harness_css_class(id) {
         icon.add_css_class(class);
     }
-    if let Some(svg) = harness_svg(id) {
-        let bytes = glib::Bytes::from(svg.as_bytes());
-        if let Ok(texture) = gdk::Texture::from_bytes(&bytes) {
-            icon.set_paintable(Some(&texture));
-        }
+    if let Some(texture) = cached_svg_texture(id, None) {
+        icon.set_paintable(Some(&texture));
     }
     icon
 }
@@ -72,10 +102,7 @@ pub fn harness_icon(id: &str, size: i32) -> gtk4::Image {
 /// Recolors the icon's SVG with the widget's resolved CSS foreground color,
 /// so the logo uses the same harness color token as its label or ring.
 pub fn tint_harness_icon(icon: &gtk4::Image, id: &str) {
-    let Some(svg) = harness_svg(id) else { return };
-    let tinted = svg.replace(ICON_STROKE, &rgba_hex(icon.color()));
-    let bytes = glib::Bytes::from(tinted.as_bytes());
-    if let Ok(texture) = gdk::Texture::from_bytes(&bytes) {
+    if let Some(texture) = cached_svg_texture(id, Some(rgba_hex(icon.color()))) {
         icon.set_paintable(Some(&texture));
     }
 }
@@ -89,7 +116,9 @@ pub fn harness_badge(id: &str, text: &str, icon_size: i32, base_classes: &[&str]
         .spacing(4)
         .valign(gtk4::Align::Center)
         .build();
-    let icon = harness_icon(id, icon_size);
+    let icon = gtk4::Image::new();
+    icon.set_pixel_size(icon_size);
+    icon.set_valign(gtk4::Align::Center);
     let label = gtk4::Label::builder().label(text).build();
     for class in base_classes {
         label.add_css_class(class);

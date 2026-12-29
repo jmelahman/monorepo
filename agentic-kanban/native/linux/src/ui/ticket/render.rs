@@ -1,4 +1,4 @@
-use crate::api::{UsageRow, WorkerModels, USAGE_COLUMNS};
+use crate::api::{attachment_path, UsageRow, WorkerModels, USAGE_COLUMNS};
 use crate::protocol::project_label;
 use crate::ticket_view::{
     agent_attachable, agent_line, agent_state, build_task_rows, header_tag, latest_notes,
@@ -16,7 +16,7 @@ use gtk4::prelude::*;
 use std::rc::Rc;
 
 use super::build::{build_diff_file_code, empty_tab_card, section_heading};
-use super::model::{now_unix_secs, StillKey, WorkerKey};
+use super::model::{now_unix_secs, WorkerKey};
 
 impl StudioWindow {
     pub(super) fn set_ticket_tab_active(&self, tab: TicketTab) {
@@ -288,10 +288,6 @@ impl StudioWindow {
         } else {
             stills.b.clone().or(stills.a.clone())
         };
-        let still_loaded = shown.as_ref().is_some_and(|still| {
-            let key: StillKey = (sel.board_id, ticket.slug.clone(), still.index);
-            self.ticket.stills.borrow().contains_key(&key)
-        });
         let reporter = ft
             .map(|f| f.reporter.trim().to_string())
             .filter(|r| !r.is_empty())
@@ -335,7 +331,6 @@ impl StudioWindow {
             notes,
             stills,
             shown,
-            still_loaded,
         })
     }
 
@@ -634,9 +629,12 @@ impl StudioWindow {
         let submit = {
             let weak = self.self_weak.clone();
             let slug = slug.to_string();
-            let entry = entry.clone();
+            let entry_weak = entry.downgrade();
             let labels = labels.to_vec();
             move || {
+                let Some(entry) = entry_weak.upgrade() else {
+                    return;
+                };
                 let value = entry.text().trim().to_string();
                 if value.is_empty() || labels.iter().any(|l| l.eq_ignore_ascii_case(&value)) {
                     return;
@@ -688,9 +686,9 @@ impl StudioWindow {
         section
     }
 
-    /// The shown still at 16:9, loaded from the attachments route and cached.
+    /// The shown still at 16:9, loaded through the shared bounded image cache.
     fn still_frame(&self, board_id: i64, slug: &str, still: &Still) -> gtk4::Widget {
-        let key: StillKey = (board_id, slug.to_string(), still.index);
+        let path = attachment_path(board_id, slug, still.index);
         let overlay = gtk4::Overlay::builder()
             .css_classes(["ticket-still"])
             .build();
@@ -700,9 +698,8 @@ impl StudioWindow {
             .hexpand(true)
             .vexpand(true)
             .build();
-        match self.ticket.stills.borrow().get(&key) {
-            Some(tex) => picture.set_paintable(Some(tex)),
-            None => self.load_still(key),
+        if let Some(this) = self.self_weak.upgrade() {
+            this.load_image_into_picture(&path, &picture, None);
         }
         overlay.set_child(Some(&picture));
         let caption = gtk4::Label::builder()

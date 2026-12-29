@@ -406,31 +406,6 @@ impl ApiClient {
         Self::parse_json(resp).await
     }
 
-    /// Fetches attachment `n`'s image bytes:
-    /// `GET /api/boards/{id}/files/{slug}/attachments/{n}`.
-    pub async fn attachment_bytes(
-        &self,
-        board_id: i64,
-        slug: &str,
-        n: usize,
-    ) -> Result<Vec<u8>, String> {
-        let path = format!("/api/boards/{board_id}/files/{slug}/attachments/{n}");
-        let resp = self
-            .http
-            .get(self.url(&path))
-            .send()
-            .await
-            .map_err(|e| format!("GET {path}: {e}"))?;
-        let status = resp.status();
-        if !status.is_success() {
-            return Err(format!("HTTP {status}"));
-        }
-        resp.bytes()
-            .await
-            .map(|b| b.to_vec())
-            .map_err(|e| format!("read attachment: {e}"))
-    }
-
     /// Removes a ticket's attachment `n` and the server's stored copy of its
     /// file: `DELETE /api/boards/{id}/files/{slug}/attachments/{n}`.
     pub async fn delete_attachment(

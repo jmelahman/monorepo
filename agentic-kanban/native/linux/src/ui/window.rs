@@ -26,7 +26,7 @@ use crate::config::AppConfig;
 use gtk4::glib;
 use gtk4::prelude::*;
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
 use tokio::runtime::Handle as TokioHandle;
@@ -387,6 +387,12 @@ impl StudioWindow {
                 queue_summary: None,
                 usage: None,
                 usage_in_flight: false,
+                director_in_flight: false,
+                director_dirty: false,
+                progress_in_flight: false,
+                progress_dirty: false,
+                boards_in_flight: HashSet::new(),
+                boards_dirty: HashSet::new(),
                 inbox: Vec::new(),
                 selected_project_filter: None,
                 selected_label_filter: None,
@@ -480,7 +486,7 @@ impl StudioWindow {
             research_staff_probe: Cell::new(StaffProbe::Unchecked),
             research_handoff_draft: RefCell::new(HandoffDraft::default()),
             updating_research_staff: Cell::new(false),
-            image_cache: RefCell::new(HashMap::new()),
+            image_cache: RefCell::new(super::image_cache::ImageCache::default()),
             image_in_flight: RefCell::new(HashMap::new()),
         });
 

@@ -35,15 +35,15 @@ impl Selection {
     }
 
     pub(crate) fn register_check(&self, check: &gtk4::CheckButton, item: &BoardProgressStill) {
-        self.checks
-            .borrow_mut()
-            .push((check.downgrade(), item.clone()));
+        let mut checks = self.checks.borrow_mut();
+        checks.retain(|(weak, _)| weak.upgrade().is_some());
+        checks.push((check.downgrade(), item.clone()));
     }
 
     pub(crate) fn register_card(&self, card: &gtk4::Widget, item: &BoardProgressStill) {
-        self.cards
-            .borrow_mut()
-            .push((card.downgrade(), item.clone()));
+        let mut cards = self.cards.borrow_mut();
+        cards.retain(|(weak, _)| weak.upgrade().is_some());
+        cards.push((card.downgrade(), item.clone()));
     }
 
     /// The still whose checkbox fills `slot`, so a click on the card around
