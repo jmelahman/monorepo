@@ -42,11 +42,34 @@ must exist, or remove the missing depot's line from the app script.
 
 Still missing:
 
-- Packages of v1.1.0 for both platforms. The script has run only on the Linux package of 23
-  December, which predates the Steam switch. No Windows package was available, so the Windows
-  folder is untested.
-- A launch through Steam on either platform. Nothing has been uploaded.
+- A launch through Steam on either platform (BuildID `27766054` is uploaded but **not** set live on the default branch).
+- `WINDOWS-TRAINER-TEST`, real Windows GPU launch, and real VR headset verification (`-RideVR` was only smoke-tested with no headset attached).
+- Windows 1 MiB IoStore block alignment check (`pakchunk1-Windows.utoc` has 0 gaps > 2,048 bytes despite `build.ps1:157` passing `"-AdditionalIoStoreOptions=-blocksize=1048576"`; friction `#520`).
 - The unknowns listed at the end of `STORE-FACTS.md`.
+
+### Uploaded build: BuildID `27766054` (2026-12-29)
+
+Uploaded via `steamcmd` (no branch set live; select a branch in Steamworks before testing/releasing).
+Includes VR Step 1 (`-RideVR`, `bStartInVR=False`), HarbourCars (`#1388`), clean rain (`#1398`),
+Strava wrap (`#1422`), and night mode + aurora (`#1400`).
+
+| Depot | Platform | Commit | Size | ManifestID | Delta uploaded |
+| --- | --- | --- | --- | --- | --- |
+| `5971811` | Windows x64 | `16aa7b123` (`80bae6a6f` + MSVC C2487/C4459 fix) | `4.8G` (141 files, 5,140,883,830 B) | `8951769031807834572` | 27 added (2.49 MB), 12 changed (603.43 MB), 636 chunks |
+| `5971812` | Linux x86-64 | `80bae6a6f` | `7.2G` (131 files, 7,705,622,003 B) | `1643573431467274142` | 28 added (9.85 MB), 17 changed (674.28 MB), 673 chunks |
+
+Debug symbols are stored outside the depots at `~/.cache/veloverse/steam/symbols/27766054/`
+(`Veloverse.debug` 179M, `Veloverse.sym` 128M, `Veloverse.pdb` 399M).
+
+Verification results:
+
+- **Engine-free tests (`tests/run.sh`):** passed (`cpp`: 182s, `scripts`: 243s, exit 0); `text_wrap_test.cpp` re-verified after `16aa7b123`.
+- **Linux (`80bae6a6f`, job 986):** `package_job.sh` passed — contents (11 audio files, 16 picker bodies/folders, 313 rider assets), menu tour (21 stills; sounds, music, cues loaded), 4 rider/bike smoke rides, and 6 world rides (`harbour_a/b`, `coast_a/b`, `vael_a/b`). `NOTICES.txt` ends with both Unreal Engine notice lines; `libopenxr_loader.so` and `VeloverseVRBoot` included with `bStartInVR=False`; `LogIoStore` confirms `1048576` (1 MiB) block alignment; no update check in packaged logs.
+- **Linux `-RideVR` no-headset smoke (job 987):** passed (exit 0); logged `RideVR: no active stereo device; staying on the desktop` and wrote `ride_00.png` without crashing.
+- **Windows (`16aa7b123`, job 990):** `vm_package.sh` passed (165 files, 5,602,373,307 B, all hashes verified). `NOTICES.txt` ends with both Unreal Engine notice lines; `openxr_loader.dll` included; no update check in smoke logs. Direct `.utoc` check shows `pakchunk1-Windows.utoc` is 2 KiB-aligned rather than 1 MiB-aligned (friction `#520`; `vm_package.sh` does not keep `build.log` on success).
+- **Windows VM smoke (job 991):** `null` ride passed (exit 0 after 66s; loaded `L_World`, `8/8` beds, `8/8` bird one-shots, `menu_music=yes`, `cues=3/3`, `sound_field=yes`, wrote `ride_00.png`/`ride_01.png`). `warp` D3D12 software-render menu launch timed out at the 300s limit (RenderThread stall on `Microsoft Basic Render Driver`, matching all three prior `smoke_20261227_*` runs; no crash or assertion).
+
+Pending items: `WINDOWS-TRAINER-TEST`, real Windows GPU launch, real VR headset test, and Windows 1 MiB IoStore alignment check.
 
 ## Store screenshots
 
