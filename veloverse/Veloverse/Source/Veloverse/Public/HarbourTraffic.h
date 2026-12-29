@@ -36,10 +36,24 @@ inline constexpr double AvenueSlabLiftM = 0.03; // make_features.py _city_street
 inline constexpr double ParkedOffsetM = 9.80;
 
 // Reproduces make_features.py's flat city avenue slab top across cross-slopes:
-// top = max(ground_z(pos - 11.3*n), ground_z(pos + 11.3*n)) + 0.03 (also guarding centre crown).
-inline double AvenueSlabTopZ(double LeftGroundZ, double CenterGroundZ, double RightGroundZ)
+// top = max(ground_z(pos - 11.3*n), ground_z(pos + 11.3*n)) + 0.03.
+// Falls back to CenterGroundZ only when neither kerb sample hit.
+inline double AvenueSlabTopZ(bool bHitLeft, double LeftGroundZ, bool bHitCenter, double CenterGroundZ,
+                             bool bHitRight, double RightGroundZ)
 {
-	return std::max({LeftGroundZ, CenterGroundZ, RightGroundZ}) + AvenueSlabLiftM;
+	if (bHitLeft && bHitRight)
+	{
+		return std::max(LeftGroundZ, RightGroundZ) + AvenueSlabLiftM;
+	}
+	if (bHitLeft)
+	{
+		return LeftGroundZ + AvenueSlabLiftM;
+	}
+	if (bHitRight)
+	{
+		return RightGroundZ + AvenueSlabLiftM;
+	}
+	return (bHitCenter ? CenterGroundZ : 0.0) + AvenueSlabLiftM;
 }
 inline constexpr double LaneOffsetM = 4.20;
 inline constexpr double LaneMinAbsM = 2.40;
@@ -351,6 +365,144 @@ struct FCarPose
 	double YawDeg = 0.0;
 	double PitchDeg = 0.0;
 };
+
+// Engine-free visual pool slot state and archetype-preserving assignment.
+// Keeps each virtual car bound to its own ArchetypeIdx across culls and pool saturation:
+// prefers a free slot that already holds the matching mesh rig, and otherwise reconfigures
+// a free slot to the car's archetype instead of substituting a different body.
+struct FPoolSlotState
+{
+	int CarId = -1;
+	int ArchetypeIdx = 0;
+	bool bVisible = false;
+};
+
+struct FPoolAcquisition
+{
+	int SlotIdx = -1;
+	int CarIdx = -1;
+	int ArchetypeIdx = 0;
+	bool bReconfigured = false;
+};
+
+struct FPoolStepResult
+{
+	std::vector<int> ReleasedSlots;
+	std::vector<FPoolAcquisition> Acquired;
+};
+
+inline FPoolStepResult AssignPoolSlots(std::vector<FPoolSlotState>& Slots, const std::vector<FCar>& Cars,
+                                       const std::vector<int>& ChosenIndices, int ArchetypeCount,
+                                       int ForcedArchetype = -1)
+{
+	FPoolStepResult Result;
+	const int SlotCount = static_cast<int>(Slots.size());
+	const int SafeArchCount = std::max(1, ArchetypeCount);
+	auto WantArchetype = [&](const FCar& C) -> int
+	{
+		if (ForcedArchetype >= 0 && ForcedArchetype < SafeArchCount)
+		{
+			return ForcedArchetype;
+		}
+		return C.ArchetypeIdx % SafeArchCount;
+	};
+
+	std::vector<bool> KeepSlot(static_cast<size_t>(SlotCount), false);
+	std::vector<int> Unassigned;
+	Unassigned.reserve(ChosenIndices.size());
+
+	for (int CarIdx : ChosenIndices)
+	{
+		if (CarIdx < 0 || static_cast<size_t>(CarIdx) >= Cars.size())
+		{
+			continue;
+		}
+		const FCar& C = Cars[static_cast<size_t>(CarIdx)];
+		const int WantArch = WantArchetype(C);
+		bool bFound = false;
+		for (int S = 0; S < SlotCount; ++S)
+		{
+			if (Slots[static_cast<size_t>(S)].CarId == C.Id &&
+			    Slots[static_cast<size_t>(S)].ArchetypeIdx == WantArch)
+			{
+				KeepSlot[static_cast<size_t>(S)] = true;
+				bFound = true;
+				break;
+			}
+		}
+		if (!bFound)
+		{
+			Unassigned.push_back(CarIdx);
+		}
+	}
+
+	for (int S = 0; S < SlotCount; ++S)
+	{
+		FPoolSlotState& Slot = Slots[static_cast<size_t>(S)];
+		if (!KeepSlot[static_cast<size_t>(S)] && (Slot.bVisible || Slot.CarId != -1))
+		{
+			Slot.CarId = -1;
+			Slot.bVisible = false;
+			Result.ReleasedSlots.push_back(S);
+		}
+	}
+
+	// Pass 1: bind unassigned cars to free slots that already carry their exact archetype.
+	std::vector<int> NeedReconfig;
+	NeedReconfig.reserve(Unassigned.size());
+	for (int CarIdx : Unassigned)
+	{
+		const FCar& C = Cars[static_cast<size_t>(CarIdx)];
+		const int WantArch = WantArchetype(C);
+		int Pick = -1;
+		for (int S = 0; S < SlotCount; ++S)
+		{
+			if (!KeepSlot[static_cast<size_t>(S)] && Slots[static_cast<size_t>(S)].ArchetypeIdx == WantArch)
+			{
+				Pick = S;
+				break;
+			}
+		}
+		if (Pick != -1)
+		{
+			KeepSlot[static_cast<size_t>(Pick)] = true;
+			Slots[static_cast<size_t>(Pick)].CarId = C.Id;
+			Slots[static_cast<size_t>(Pick)].bVisible = true;
+			Result.Acquired.push_back({Pick, CarIdx, WantArch, false});
+		}
+		else
+		{
+			NeedReconfig.push_back(CarIdx);
+		}
+	}
+
+	// Pass 2: reconfigure any remaining free slot to the car's true archetype (never substitute another body).
+	for (int CarIdx : NeedReconfig)
+	{
+		const FCar& C = Cars[static_cast<size_t>(CarIdx)];
+		const int WantArch = WantArchetype(C);
+		int Pick = -1;
+		for (int S = 0; S < SlotCount; ++S)
+		{
+			if (!KeepSlot[static_cast<size_t>(S)])
+			{
+				Pick = S;
+				break;
+			}
+		}
+		if (Pick != -1)
+		{
+			KeepSlot[static_cast<size_t>(Pick)] = true;
+			FPoolSlotState& Slot = Slots[static_cast<size_t>(Pick)];
+			Slot.CarId = C.Id;
+			Slot.ArchetypeIdx = WantArch;
+			Slot.bVisible = true;
+			Result.Acquired.push_back({Pick, CarIdx, WantArch, true});
+		}
+	}
+
+	return Result;
+}
 
 // Pure simulation of sparse moving cars along discovered harbour avenues.
 class FSimulation

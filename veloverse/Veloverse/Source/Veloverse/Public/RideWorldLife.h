@@ -186,6 +186,7 @@ private:
 	double RoadTickMs = 0.0;
 	TArray<FCarArchetype> CarArchetypes;
 	TArray<FCarSlot> CarPool;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMesh>> LoadedCarMeshes;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> CarHeadMid;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> CarTailMid;
 	float LastCarHeadStrength = -1.f;
@@ -213,6 +214,7 @@ private:
 	void InitTraffic(ARidePawn* Owner);
 	void BuildPools(ARidePawn* Owner, const Veloverse::Lakefront::FQualityConfig& Cfg);
 	void BuildCarPool(ARidePawn* Owner, const Veloverse::Traffic::FQualityConfig& Cfg);
+	void ConfigureCarSlot(ARidePawn* Owner, FCarSlot& Slot, int32 ArchIdx);
 	void ClearLakefront();
 	void ClearTraffic();
 	void ResolveWaterSide(UWorld* World, ARidePawn* Owner);

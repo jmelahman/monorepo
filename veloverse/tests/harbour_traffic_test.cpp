@@ -501,9 +501,122 @@ void TestWheelHubPlacementFromStats()
 	assert(std::abs(EstateHubs[0].YCm - 146.8) < 1e-6);
 	assert(std::abs(EstateHubs[1].YCm - (-138.0)) < 1e-6);
 
-	// Flat street slab top across cross-slopes: max(left, center, right) + 0.03 m.
-	assert(std::abs(AvenueSlabTopZ(19.65, 19.80, 19.95) - 19.98) < 1e-6);
-	assert(std::abs(AvenueSlabTopZ(20.40, 20.10, 19.80) - 20.43) < 1e-6);
+	// Flat street slab top across cross-slopes: max(left, right) + 0.03 m (make_features.py _slab);
+	// centre crown is ignored when kerb hits exist and used only as a fallback.
+	assert(std::abs(AvenueSlabTopZ(true, 19.65, true, 19.80, true, 19.95) - 19.98) < 1e-6);
+	assert(std::abs(AvenueSlabTopZ(true, 20.40, true, 20.10, true, 19.80) - 20.43) < 1e-6);
+	// Crowned terrain regression: centre higher than both kerbs must not lift cars above the slab.
+	assert(std::abs(AvenueSlabTopZ(true, 10.00, true, 10.45, true, 10.15) - 10.18) < 1e-6);
+	// Single-kerb hit still ignores centre; centre is fallback only when neither kerb hit.
+	assert(std::abs(AvenueSlabTopZ(true, 10.10, true, 10.45, false, -1e9) - 10.13) < 1e-6);
+	assert(std::abs(AvenueSlabTopZ(false, -1e9, true, 10.45, true, 10.20) - 10.23) < 1e-6);
+	assert(std::abs(AvenueSlabTopZ(false, -1e9, true, 10.45, false, -1e9) - 10.48) < 1e-6);
+}
+
+void TestPoolAssignmentPreservesVehicleIdentity()
+{
+	auto MakeCar = [](int Id, ECarType Type, int Seed)
+	{
+		FCar C;
+		C.Id = Id;
+		C.ArchetypeIdx = static_cast<int>(Type);
+		C.StyleSeed = Seed;
+		return C;
+	};
+
+	const std::vector<FCar> Cars = {
+		MakeCar(101, ECarType::Saloon, 11),
+		MakeCar(102, ECarType::Saloon, 22),
+		MakeCar(103, ECarType::Saloon, 33),
+		MakeCar(104, ECarType::Taxi, 44),
+		MakeCar(105, ECarType::Van, 55),
+		MakeCar(106, ECarType::Hatch, 66),
+	};
+
+	// Start with Low-tier 3-slot pool seeded [Saloon, Hatch, Estate].
+	std::vector<FPoolSlotState> Slots;
+	for (int I = 0; I < 3; ++I)
+	{
+		Slots.push_back({-1, PoolSlotArchetype(I), false});
+	}
+
+	// Step 1: choose Saloon #101, Taxi #104, Van #105.
+	// Pass 1 must keep Saloon #101 on slot 0 without reconfiguration; Taxi and Van must reconfigure slots 1 & 2
+	// rather than substituting Hatch/Estate bodies.
+	{
+		const FPoolStepResult Step = AssignPoolSlots(Slots, Cars, {3, 0, 4}, CarTypeCount);
+		assert(Step.ReleasedSlots.empty());
+		assert(Step.Acquired.size() == 3);
+		int SaloonReconfig = -1, TaxiReconfig = -1, VanReconfig = -1;
+		for (const FPoolAcquisition& A : Step.Acquired)
+		{
+			const FCar& C = Cars[static_cast<size_t>(A.CarIdx)];
+			assert(Slots[static_cast<size_t>(A.SlotIdx)].CarId == C.Id);
+			assert(Slots[static_cast<size_t>(A.SlotIdx)].ArchetypeIdx == C.ArchetypeIdx);
+			assert(A.ArchetypeIdx == C.ArchetypeIdx);
+			if (C.Id == 101)
+			{
+				SaloonReconfig = A.bReconfigured ? 1 : 0;
+			}
+			else if (C.Id == 104)
+			{
+				TaxiReconfig = A.bReconfigured ? 1 : 0;
+			}
+			else if (C.Id == 105)
+			{
+				VanReconfig = A.bReconfigured ? 1 : 0;
+			}
+		}
+		assert(SaloonReconfig == 0);
+		assert(TaxiReconfig == 1);
+		assert(VanReconfig == 1);
+	}
+
+	// Step 2: cull Taxi #104 and Van #105; bring in two more Saloons (#102, #103) so all 3 slots become Saloons.
+	{
+		const FPoolStepResult Step = AssignPoolSlots(Slots, Cars, {0, 1, 2}, CarTypeCount);
+		assert(Step.ReleasedSlots.size() == 2);
+		assert(Step.Acquired.size() == 2);
+		for (const FPoolSlotState& S : Slots)
+		{
+			assert(S.bVisible);
+			assert(S.ArchetypeIdx == static_cast<int>(ECarType::Saloon));
+		}
+	}
+
+	// Step 3: Taxi #104 and Hatch #106 re-enter while Saloon #101 stays visible (only Saloon slots were free).
+	// Neither may inherit a Saloon body: their slots must reconfigure to Taxi and Hatch, preserving identity.
+	{
+		const FPoolStepResult Step = AssignPoolSlots(Slots, Cars, {0, 3, 5}, CarTypeCount);
+		assert(Step.ReleasedSlots.size() == 2);
+		assert(Step.Acquired.size() == 2);
+		bool SawTaxi = false;
+		bool SawHatch = false;
+		for (const FPoolSlotState& S : Slots)
+		{
+			assert(S.bVisible);
+			if (S.CarId == 101)
+			{
+				assert(S.ArchetypeIdx == static_cast<int>(ECarType::Saloon));
+			}
+			else if (S.CarId == 104)
+			{
+				assert(S.ArchetypeIdx == static_cast<int>(ECarType::Taxi));
+				assert(!CarUsesCustomPaint(S.ArchetypeIdx));
+				SawTaxi = true;
+			}
+			else if (S.CarId == 106)
+			{
+				assert(S.ArchetypeIdx == static_cast<int>(ECarType::Hatch));
+				SawHatch = true;
+			}
+			else
+			{
+				assert(false);
+			}
+		}
+		assert(SawTaxi && SawHatch);
+	}
 }
 } // namespace
 
@@ -520,6 +633,7 @@ int main()
 	TestFiveCarTypesAndWeights();
 	TestPaintAndPlateVariationAndPersistence();
 	TestWheelHubPlacementFromStats();
+	TestPoolAssignmentPreservesVehicleIdentity();
 	std::cout << "harbour_traffic_test: all passed\n";
 	return 0;
 }
