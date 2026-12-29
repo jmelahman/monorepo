@@ -112,7 +112,7 @@ inline FRideDayBlend RideDayBlend(bool Auto, int Preset, float Seconds)
 	const float Phase = std::fmod(std::max(0.f, Seconds) / (65.f * 60.f), 1.f);
 	if (Phase < 0.30f)
 	{
-		constexpr float EndMorning = 0.35f;
+		static constexpr float EndMorning = 0.35f;
 		const float T = MistSmoothStep(0.f, 0.30f, Phase);
 		return {T < EndMorning ? 1 : 2, 1.f - MistSmoothStep(0.f, EndMorning, T), T, 1};
 	}
@@ -121,7 +121,7 @@ inline FRideDayBlend RideDayBlend(bool Auto, int Preset, float Seconds)
 		const float T = MistSmoothStep(0.30f, 0.84f, Phase);
 		return {T > 0.65f ? 3 : 2, 0.f, T, 2};
 	}
-	constexpr float StartMorning = 0.45f;
+	static constexpr float StartMorning = 0.45f;
 	const float T = MistSmoothStep(0.84f, 1.f, Phase);
 	return {T < StartMorning ? 3 : 1, MistSmoothStep(StartMorning, 1.f, T), T, 3};
 }

@@ -1,3 +1,4 @@
+#include "NightSky.h"
 #include "ValleyMist.h"
 
 #include <cmath>
@@ -160,10 +161,10 @@ int main()
 		return VaelMorningLift(X, Y, "harbour_isle", Mist, Cloud, RideDayBlend(false, Preset, 0.f).MorningEnvelope);
 	};
 	Check(Near(Lift(VaelClimbX, VaelClimbY), 0.45f), "approved Vael lift");
-	for (int Preset : {0, 2, 3})
+	for (int Preset : {0, 2, 3, TimeOfDayNight})
 	{
 		Check(Lift(VaelClimbX, VaelClimbY, SeaMistDensity, 0.f, Preset) == 0.f,
-		      "level sky, fixed midday and evening exclude lift even with mist");
+		      "level sky, fixed midday, evening and night exclude lift even with mist");
 	}
 	// LateMorning blends 35% toward Midday. Its remaining mist crosses both
 	// day-part boundaries, but the local exposure must not.

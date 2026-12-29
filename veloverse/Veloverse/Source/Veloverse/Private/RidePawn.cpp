@@ -7072,8 +7072,12 @@ void ARidePawn::ApplyWeather()
 	// The automated stills keep the level's light, which is what they review, unless their profile
 	// names a time of day or a weather: then they ride the rider's sky, so QA can see the evening
 	// or the rain a rider picks.
-	const bool bQaSky = Veloverse::KeepsLevelSky(Automated(), Profile.TimeOfDay, Profile.Weather);
-	const bool bAutoDay = !Automated() && Profile.TimeOfDay == 0;
+	// Pin the live Auto cycle for stills without advancing the ride or particle clock.
+	static float AutoDaySeconds = 0.f;
+	static const bool bPinAuto = FParse::Value(FCommandLine::Get(), TEXT("RideAutoDaySeconds="), AutoDaySeconds);
+	const bool bLevelCapture = Automated() && !bPinAuto;
+	const bool bQaSky = Veloverse::KeepsLevelSky(bLevelCapture, Profile.TimeOfDay, Profile.Weather);
+	const bool bAutoDay = !bLevelCapture && Profile.TimeOfDay == 0;
 	const bool bOwn = bQaSky || (Profile.Weather == 0 && Profile.TimeOfDay == 0 && !bAutoDay);
 	if (!Track || (Track->Weather.Num() == 0 && bQaSky))
 	{
@@ -7094,7 +7098,7 @@ void ARidePawn::ApplyWeather()
 		W.Sky = 0.95f;
 		Azimuth = 110.f;
 	}
-	const auto DayBlend = Veloverse::RideDayBlend(bAutoDay, Profile.TimeOfDay, Elapsed);
+	const auto DayBlend = Veloverse::RideDayBlend(bAutoDay, Profile.TimeOfDay, bPinAuto ? AutoDaySeconds : Elapsed);
 	const int32 EffectiveDayPart = DayBlend.DayPart;
 	bool bHasBlendedDaylight = false;
 	FDaylight BlendedDaylight = {};
@@ -7372,7 +7376,8 @@ void ARidePawn::ApplyWeather()
 	static const bool bFrost = !FParse::Param(FCommandLine::Get(), TEXT("RideNoFrostMist"));
 	// The moon also has positive elevation; only daylight can drive mist and snow.
 	const float MistAmount = bNight ? 0.f : D.Mist * FMath::SmoothStep(0.f, 5.f, W.Elevation);
-	const float Frost = !bNight && bFrost && ValleyMistOpt != 0 ? Veloverse::FrostholmWeight(RiderPos.X, RiderPos.Y, CurrentMap().Id) : 0.f;
+	const float Frost = !bNight && bFrost && ValleyMistOpt != 0
+	    ? Veloverse::FrostholmWeight(RiderPos.X, RiderPos.Y, CurrentMap().Id) : 0.f;
 	const float Flurry = Frost > 0.f && W.Rain == 0.f
 	    ? Veloverse::PassFlurry(Frost, Veloverse::MorningMistFraction(MistAmount, Cloud), RiderPos.Z * 0.01f, Elapsed)
 	    : 0.f;
