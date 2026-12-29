@@ -1,4 +1,4 @@
-"""prepare_audio.py's menu loop on a made-up take: no Unreal."""
+"""prepare_audio.py's loops on made-up takes: no Unreal."""
 
 import pytest
 
@@ -27,3 +27,14 @@ def test_the_fade_loop_folds_its_ringing_tail_into_the_start():
     want[:SR] += gain(4.0 + np.arange(SR) / SR)
     np.testing.assert_allclose(got, want, atol=1e-9)
     assert got[0] > 1.7
+
+
+def test_rain_drop_at_the_join_ducks_both_channels_across_the_wrap():
+    loop = np.full((4096, 2), 0.01, dtype=np.float32)
+    loop[0, 0] = 1.0
+    limited = prepare_audio.limit_rain_drops(loop)
+    assert limited[0, 0] == pytest.approx(np.sqrt(np.mean(loop**2)) * 10 ** (17 / 20))
+    assert limited[0, 1] == pytest.approx(0.01 * limited[0, 0])
+    assert 0 < limited[-1, 1] < 0.01
+    np.testing.assert_array_equal(limited[-1], limited[1])
+    np.testing.assert_array_equal(limited[2048], loop[2048])

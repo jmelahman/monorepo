@@ -12,11 +12,13 @@ Veloverse/Content/Audio are gitignored.
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
+import tempfile
 import wave
 
 import numpy as np
-from scipy import signal
+from scipy import ndimage, signal
 from scipy.io import wavfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -290,8 +292,42 @@ def write_bed(name: str, layers: list, dur: float, rms: float, start: float = 3.
     write_wav(name, mix)
 
 
+def limit_rain_drops(loop: np.ndarray) -> np.ndarray:
+    """Tame drops above +17 dB RMS with one gain for both channels, even across the seam."""
+    peak = np.abs(loop).max(axis=1)
+    threshold = np.sqrt((loop * loop).mean()) * 10 ** (17 / 20)
+    # Centred 6 ms windows at 44.1 kHz: anticipate the drop, then smooth the gain.
+    envelope = ndimage.maximum_filter1d(peak, 265, mode="wrap")
+    gain = np.minimum(1, threshold / np.maximum(envelope, 1e-9))
+    gain = ndimage.uniform_filter1d(gain, 265, mode="wrap")
+    return loop * gain[:, None]
+
+
+def write_rain() -> None:
+    name = "584268__samsterbirdies__rain-on-grass-and-leaves.flac"
+    source = os.path.join(SRC, "ambience/weather/rain_on_leaves", name)
+    if not os.path.isfile(source):
+        source = os.path.expanduser(f"~/Downloads/{name}")
+    with tempfile.TemporaryDirectory() as folder:
+        wav = os.path.join(folder, "rain.wav")
+        subprocess.run(
+            ["ffmpeg", "-v", "error", "-i", source, "-c:a", "pcm_s24le", wav], check=True
+        )
+        take = load_wav_f32(wav)
+    loop = make_seamless_loop(
+        take, 60.0, start_sec=48.0, xfade_sec=2.5, hp_hz=60.0, lp_hz=12000.0, target_rms=0.05
+    )
+    loop = limit_rain_drops(loop)
+    # This cut measures -29.3 LUFS after limiting; match the previous bed at -20.2 LUFS.
+    loop *= 10 ** (9.1 / 20)
+    write_wav("bed_rain.wav", loop)
+
+
 def main() -> None:
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv[1:] else None
+    if only == "bed_rain.wav":
+        write_rain()
+        return
     suno_only = "--suno-only" in sys.argv[1:]
     built_beds = False
     if suno_only:
@@ -366,19 +402,6 @@ def main() -> None:
             ],
             12.0,
             0.13,
-        ),
-        (
-            "bed_rain.wav",
-            [
-                (
-                    "ambience/weather/rain_on_leaves/719747__madamdata__rain-on-leaves-in-admiralty-park-em273-omni-with-bike-helmet-baffle.wav",
-                    1.0,
-                    60.0,
-                    12000.0,
-                ),
-            ],
-            12.0,
-            0.14,
         ),
         (
             # A short recording: from its first sample, to make the longest loop it can.
@@ -502,6 +525,7 @@ def main() -> None:
         sys.exit(f"no bed or one-shot called {only}")
 
     if built_beds:
+        write_rain()
         for bed in sources:
             write_bed(*bed)
 
