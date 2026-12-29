@@ -7,6 +7,8 @@
 #include "HAL/FileManager.h"
 #include "HAL/IConsoleManager.h"
 #include "HAL/PlatformProcess.h"
+#include "HAL/PlatformTime.h"
+#include "Kismet/KismetSystemLibrary.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Progress.h"
@@ -18,6 +20,7 @@
 #include "RidePawn.h"
 #include "RidePlayerController.h"
 #include "RideTrack.h"
+#include "ScreenResolutions.h"
 #include "SharedRoute.h"
 #include "Trainer.h"
 #include "Units.h"
@@ -2017,6 +2020,105 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 			       Apply();
 			       Edit([](FRideProfile& Pr) { Pr.bTuneGraphics = false; });
 		       });
+		// Query OS-supported fullscreen resolutions (cached briefly so painting doesn't poll the driver every frame).
+		static TArray<FIntPoint> CachedSupportedRes;
+		static double NextResQueryTime = -1.0;
+		const double NowSec = FPlatformTime::Seconds();
+		if (NextResQueryTime < 0.0 || NowSec >= NextResQueryTime)
+		{
+			CachedSupportedRes.Reset();
+			UKismetSystemLibrary::GetSupportedFullscreenResolutions(CachedSupportedRes);
+			NextResQueryTime = NowSec + 5.0;
+		}
+		std::vector<Veloverse::ScreenResolutions::FRes> SupportedRes;
+		SupportedRes.reserve(CachedSupportedRes.Num());
+		for (const FIntPoint& R : CachedSupportedRes)
+		{
+			SupportedRes.push_back({R.X, R.Y});
+		}
+		const FIntPoint CurrentRes = V->GetScreenResolution();
+		const FIntPoint DesktopRes = V->GetDesktopResolution();
+		const auto ResList = Veloverse::ScreenResolutions::BuildList(
+		    SupportedRes, {CurrentRes.X, CurrentRes.Y}, {DesktopRes.X, DesktopRes.Y});
+		TArray<FString> ResLabels;
+		ResLabels.Reserve(static_cast<int32>(ResList.size()));
+		for (const auto& R : ResList)
+		{
+			ResLabels.Add(FString::Printf(TEXT("%d\u00D7%d"), R.X, R.Y));
+		}
+		const int32 ResCount = ResLabels.Num();
+		const int32 ResAt = Veloverse::ScreenResolutions::FindIndex(ResList, {CurrentRes.X, CurrentRes.Y});
+		const FString ResHint =
+		    V->GetFullscreenMode() == EWindowMode::WindowedFullscreen
+		        ? TEXT("Applies in Fullscreen and Windowed (Borderless uses desktop)")
+		        : TEXT("Output screen or window resolution");
+		auto ApplyRes = [Edit, ResList](int32 I)
+		{
+			const int32 Clamped = FMath::Clamp(I, 0, static_cast<int32>(ResList.size()) - 1);
+			const auto Chosen = ResList[Clamped];
+			Video()->SetScreenResolution(FIntPoint(Chosen.X, Chosen.Y));
+			Apply();
+			Edit([](FRideProfile& Pr) { Pr.bTuneGraphics = false; });
+		};
+		if (C.SegmentedWidth(ResLabels, 15.f, 96.f) <= InnerW * 0.58f)
+		{
+			Choice(TEXT("res"), TEXT("Resolution"), ResHint, ResLabels, ResAt, ApplyRes);
+		}
+		else
+		{
+			// Many monitor modes won't fit in a segmented strip: use a compact chevron stepper.
+			const float StepperW = 280.f, StepperH = 52.f, BtnW = 48.f;
+			const float Cy = Row(TEXT("Resolution"), ResHint, StepperW);
+			const float StepperX = Right - StepperW, StepperY = Cy - 26.f;
+			const bool bCanPrev = ResAt > 0;
+			const bool bCanNext = ResAt + 1 < ResCount;
+			P.Round(StepperX, StepperY, StepperW, StepperH, 12.f, InkA(0.03f));
+			P.Border(StepperX, StepperY, StepperW, StepperH, 12.f, InkA(0.12f));
+			if (bCanPrev)
+			{
+				const float Lp = C.Lift(TEXT("res_prev"));
+				if (Lp > 0.001f)
+				{
+					P.Round(StepperX + 5.f, StepperY + 5.f, BtnW - 5.f, StepperH - 10.f, 8.f, InkA(0.1f * Lp));
+				}
+			}
+			if (bCanNext)
+			{
+				const float Ln = C.Lift(TEXT("res_next"));
+				if (Ln > 0.001f)
+				{
+					P.Round(StepperX + StepperW - BtnW, StepperY + 5.f, BtnW - 5.f, StepperH - 10.f, 8.f,
+					        InkA(0.1f * Ln));
+				}
+			}
+			P.Icon(Icons::ChevronLeft, StepperX + 16.f, StepperY + 16.f, 20.f, bCanPrev ? Ink : InkA(0.3f));
+			P.Icon(Icons::Chevron, StepperX + StepperW - 36.f, StepperY + 16.f, 20.f, bCanNext ? Ink : InkA(0.3f));
+			P.Text(StepperX + StepperW * 0.5f, Mid(StepperY + StepperH * 0.5f, 15.f), ResLabels[ResAt],
+			       P.Font("Bold", 15.f), Ink, EAlign::Centre);
+			C.Ring(TEXT("res"), StepperX, StepperY, StepperW, StepperH, 12.f);
+			auto StepRes = [ApplyRes, ResAt, ResCount](int32 Delta)
+			{
+				const int32 Next = Veloverse::ScreenResolutions::StepIndex(ResAt, Delta, ResCount);
+				if (Next != ResAt)
+				{
+					ApplyRes(Next);
+				}
+			};
+			FHit& MainHit = C.Hit(TEXT("res"), StepperX, StepperY, StepperW, StepperH);
+			MainHit.OnLeft = [StepRes] { StepRes(-1); };
+			MainHit.OnRight = [StepRes] { StepRes(1); };
+			MainHit.OnClick = [ApplyRes, ResAt, ResCount]
+			{ ApplyRes(ResAt + 1 < ResCount ? ResAt + 1 : 0); };
+			if (bCanPrev)
+			{
+				C.Hit(TEXT("res_prev"), StepperX, StepperY, BtnW, StepperH).OnClick = [StepRes] { StepRes(-1); };
+			}
+			if (bCanNext)
+			{
+				C.Hit(TEXT("res_next"), StepperX + StepperW - BtnW, StepperY, BtnW, StepperH).OnClick =
+				    [StepRes] { StepRes(1); };
+			}
+		}
 		Choice(TEXT("fps"), TEXT("Frame rate counter"), TEXT("Shows FPS in the corner while you ride"),
 		       {TEXT("Off"), TEXT("On")}, Pawn->Profile.bFps ? 1 : 0,
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.bFps = I == 1; }); });
