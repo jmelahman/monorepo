@@ -143,6 +143,7 @@ private:
 		FName Name;
 		double Scale = 1.0;
 		bool bTintBody = false;
+		bool bLoaded = false;
 		TArray<TObjectPtr<UStaticMesh>> BodyMeshes;
 		TArray<FCarWheelSpec> Wheels;
 	};

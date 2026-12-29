@@ -5563,24 +5563,59 @@ HARBOUR_CARS = (
 )
 
 
-def parked_car_parts(spec, x, y, z, car_yaw):
-    """Return [(mesh_path, px, py, pz, yaw)] in metres/degrees for a parked HarbourCar at scale 1.
+# Maximum longitudinal pitch clamp (degrees) to guard against abrupt kerb discontinuities.
+PARKED_CAR_MAX_PITCH_DEG = 15.0
 
-    FBX import maps Blender (+X right, +Y forward, +Z up) to UE (+X right, -Y forward, +Z up),
-    so each stats.json hub (bx, by, bz) sits at local (bx, -by, bz) and left-side (-X) wheels
-    yaw 180 deg to face outwards.
+
+def parked_car_parts(spec, x, y, z, car_yaw, pitch_deg=0.0):
+    """Return [(mesh_path, px, py, pz, yaw, pitch, roll)] in metres/degrees for a parked HarbourCar.
+
+    FBX import maps Blender (+X right, +Y forward, +Z up) to UE (+X right, -Y forward, +Z up).
+    Because the car's nose is local -Y and right side is local +X, Unreal FRotator roll tilts -Y
+    uphill by +sin(roll) while keeping +X level across the flat avenue slab. Left-side (-X) wheels
+    yaw +180 deg to face outwards, so their matching road tilt is -roll. Scale is always 1.0.
     """
     name, _weight, wheel_name, track, rear_y, front_y, radius = spec
     body = f"{HARBOUR_CAR_FOLDER}/{name}"
     wheel = f"{HARBOUR_CAR_FOLDER}/{wheel_name}"
-    parts = [(body, x, y, z, car_yaw)]
-    c, s = math.cos(math.radians(car_yaw)), math.sin(math.radians(car_yaw))
+    slope = max(-PARKED_CAR_MAX_PITCH_DEG, min(PARKED_CAR_MAX_PITCH_DEG, float(pitch_deg)))
+    rot = rock_seat.axes(car_yaw, 0.0, slope)
+    origin = np.array([x, y, z], float)
+    parts = [(body, x, y, z, car_yaw, 0.0, slope)]
     for bx in (-track, track):
         wyaw = car_yaw + (180.0 if bx < 0.0 else 0.0)
+        wroll = -slope if bx < 0.0 else slope
         for by in (rear_y, front_y):
-            lx, ly = bx, -by
-            parts.append((wheel, x + lx * c - ly * s, y + lx * s + ly * c, z + radius, wyaw))
+            world_pt = origin + np.array([bx, -by, radius], float) @ rot
+            parts.append(
+                (
+                    wheel,
+                    float(world_pt[0]),
+                    float(world_pt[1]),
+                    float(world_pt[2]),
+                    wyaw,
+                    0.0,
+                    wroll,
+                )
+            )
     return parts
+
+
+def parked_car_pose(spec, cp_pt, along, out_dir, slab_z_at, yaw_along, reversed_dir=False):
+    """Compute (body_z, car_yaw, slope_deg) from front/rear axle slab heights along an avenue."""
+    _name, _weight, _wheel, _track, rear_y, front_y, _radius = spec
+    car_yaw = yaw_along + 90.0 + (180.0 if reversed_dir else 0.0)
+    car_fwd = -np.asarray(along, float) if reversed_dir else np.asarray(along, float)
+    p_front = np.asarray(cp_pt, float) + car_fwd * front_y
+    p_rear = np.asarray(cp_pt, float) + car_fwd * rear_y
+    z_front = float(slab_z_at(p_front))
+    z_rear = float(slab_z_at(p_rear))
+    wheelbase = front_y - rear_y
+    raw_slope = math.degrees(math.atan2(z_front - z_rear, wheelbase))
+    slope_deg = max(-PARKED_CAR_MAX_PITCH_DEG, min(PARKED_CAR_MAX_PITCH_DEG, raw_slope))
+    t0 = -rear_y / wheelbase
+    body_z = z_rear + t0 * (z_front - z_rear)
+    return body_z, car_yaw, slope_deg
 
 
 def _pick(rng, pool):
@@ -6100,27 +6135,45 @@ def city(out, g, rng, taken, road):
                             0.70,
                         )
                         n_furn += 1
+
                 # Parallel-parked cars along the avenue curbside parking lane (1.85 m off curb,
-                # 9.80 m from avenue centreline); sample both +-11.3 m slab kerb edges to match
-                # _slab's flat deck height across cross-slopes.
+                # 9.80 m from avenue centreline); sample both +-11.3 m slab kerb edges at front
+                # and rear axle stations so cars sit flush and pitch smoothly with avenue grades.
+                def avenue_slab_z(pt, out_dir=out_dir):
+                    kerb_near = pt - out_dir * 1.5
+                    kerb_far = pt + out_dir * 21.1
+                    return (
+                        max(
+                            float(g.z(kerb_near[0], kerb_near[1])),
+                            float(g.z(kerb_far[0], kerb_far[1])),
+                        )
+                        + 0.03
+                    )
+
                 s_car = 16.0
                 while s_car < length - 14.0:
                     if rng.random() < 0.42:
                         cp_pt = start + along * s_car + out_dir * 1.85
-                        kerb_near = cp_pt - out_dir * 1.5
-                        kerb_far = cp_pt + out_dir * 21.1
-                        zc = max(
-                            float(g.z(kerb_near[0], kerb_near[1])),
-                            float(g.z(kerb_far[0], kerb_far[1])),
+                        spec = HARBOUR_CARS[int(rng.choice(len(HARBOUR_CARS), p=car_weights))]
+                        reversed_dir = rng.random() < 0.15
+                        body_z, car_yaw, slope_deg = parked_car_pose(
+                            spec, cp_pt, along, out_dir, avenue_slab_z, yaw_along, reversed_dir
                         )
-                        if zc >= 1.0 and by_street(cp_pt):
-                            # HarbourCars' nose is local -Y -> rotate +90 deg to match along.
-                            spec = HARBOUR_CARS[int(rng.choice(len(HARBOUR_CARS), p=car_weights))]
-                            car_yaw = yaw_along + 90.0 + (180.0 if rng.random() < 0.15 else 0.0)
-                            for mesh_path, px, py, pz, pyaw in parked_car_parts(
-                                spec, cp_pt[0], cp_pt[1], zc + 0.03, car_yaw
+                        if body_z - 0.03 >= 1.0 and by_street(cp_pt):
+                            for mesh_path, px, py, pz, pyaw, ppitch, proll in parked_car_parts(
+                                spec, cp_pt[0], cp_pt[1], body_z, car_yaw, slope_deg
                             ):
-                                out.add("CityFurniture", mesh_path, px, py, pz, pyaw, 1.0)
+                                out.add(
+                                    "CityFurniture",
+                                    mesh_path,
+                                    px,
+                                    py,
+                                    pz,
+                                    pyaw,
+                                    1.0,
+                                    pitch=ppitch,
+                                    roll=proll,
+                                )
                             n_cars += 1
                     s_car += float(rng.uniform(11.0, 17.0))
     total = sum(counts.values())

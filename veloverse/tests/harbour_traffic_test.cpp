@@ -544,7 +544,7 @@ void TestPoolAssignmentPreservesVehicleIdentity()
 	// Pass 1 must keep Saloon #101 on slot 0 without reconfiguration; Taxi and Van must reconfigure slots 1 & 2
 	// rather than substituting Hatch/Estate bodies.
 	{
-		const FPoolStepResult Step = AssignPoolSlots(Slots, Cars, {3, 0, 4}, CarTypeCount);
+		const FPoolStepResult Step = AssignPoolSlots(Slots, Cars, {3, 0, 4});
 		assert(Step.ReleasedSlots.empty());
 		assert(Step.Acquired.size() == 3);
 		int SaloonReconfig = -1, TaxiReconfig = -1, VanReconfig = -1;
@@ -574,7 +574,7 @@ void TestPoolAssignmentPreservesVehicleIdentity()
 
 	// Step 2: cull Taxi #104 and Van #105; bring in two more Saloons (#102, #103) so all 3 slots become Saloons.
 	{
-		const FPoolStepResult Step = AssignPoolSlots(Slots, Cars, {0, 1, 2}, CarTypeCount);
+		const FPoolStepResult Step = AssignPoolSlots(Slots, Cars, {0, 1, 2});
 		assert(Step.ReleasedSlots.size() == 2);
 		assert(Step.Acquired.size() == 2);
 		for (const FPoolSlotState& S : Slots)
@@ -587,7 +587,7 @@ void TestPoolAssignmentPreservesVehicleIdentity()
 	// Step 3: Taxi #104 and Hatch #106 re-enter while Saloon #101 stays visible (only Saloon slots were free).
 	// Neither may inherit a Saloon body: their slots must reconfigure to Taxi and Hatch, preserving identity.
 	{
-		const FPoolStepResult Step = AssignPoolSlots(Slots, Cars, {0, 3, 5}, CarTypeCount);
+		const FPoolStepResult Step = AssignPoolSlots(Slots, Cars, {0, 3, 5});
 		assert(Step.ReleasedSlots.size() == 2);
 		assert(Step.Acquired.size() == 2);
 		bool SawTaxi = false;
@@ -616,6 +616,35 @@ void TestPoolAssignmentPreservesVehicleIdentity()
 			}
 		}
 		assert(SawTaxi && SawHatch);
+	}
+
+	// Step 4: Missing archetypes must be skipped rather than remapped onto another body via modulo.
+	{
+		const std::array<bool, CarTypeCount> Partial = {true, true, false, true, false}; // Estate & Van missing
+		std::vector<FPoolSlotState> PartialSlots = {
+			{-1, static_cast<int>(ECarType::Saloon), false},
+			{-1, static_cast<int>(ECarType::Hatch), false},
+			{-1, -1, false}, // uninitialized slot where missing Estate would have sat
+			{-1, static_cast<int>(ECarType::Taxi), false},
+		};
+		// Request Saloon (#101), Taxi (#104), Van (#105 - missing), Hatch (#106).
+		const FPoolStepResult Step = AssignPoolSlots(PartialSlots, Cars, {0, 3, 4, 5}, Partial);
+		assert(Step.Acquired.size() == 3);
+		for (const FPoolSlotState& S : PartialSlots)
+		{
+			if (S.bVisible)
+			{
+				assert(S.CarId != 105);
+				assert(S.ArchetypeIdx != static_cast<int>(ECarType::Van));
+				assert(S.ArchetypeIdx != static_cast<int>(ECarType::Estate));
+			}
+		}
+		// ForcedArchetype targeting an unavailable type assigns zero slots.
+		std::vector<FPoolSlotState> ForcedSlots = {{-1, static_cast<int>(ECarType::Saloon), false}};
+		const FPoolStepResult ForcedStep =
+		    AssignPoolSlots(ForcedSlots, Cars, {0}, Partial, static_cast<int>(ECarType::Van));
+		assert(ForcedStep.Acquired.empty());
+		assert(!ForcedSlots[0].bVisible);
 	}
 }
 } // namespace

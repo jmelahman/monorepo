@@ -1004,6 +1004,7 @@ void URideWorldLife::InitTraffic(ARidePawn* Owner)
 	}
 
 	CarArchetypes.Reset();
+	CarArchetypes.SetNum(Veloverse::Traffic::CarTypeCount);
 	LoadedCarMeshes.Reset();
 	CarHeadMid = nullptr;
 	CarTailMid = nullptr;
@@ -1021,12 +1022,14 @@ void URideWorldLife::InitTraffic(ARidePawn* Owner)
 		CarTailMid = UMaterialInstanceDynamic::Create(TailMat, this);
 	}
 
+	int32 LoadedArchetypeCount = 0;
 	auto LoadArchetype = [&](Veloverse::Traffic::ECarType Type, const TCHAR* Name, const TCHAR* WheelName)
 	{
+		const int32 TypeIdx = static_cast<int32>(Type);
 		FCarArchetype Arch;
 		Arch.Name = Name;
 		Arch.Scale = 1.0;
-		Arch.bTintBody = Veloverse::Traffic::CarUsesCustomPaint(static_cast<int>(Type));
+		Arch.bTintBody = Veloverse::Traffic::CarUsesCustomPaint(TypeIdx);
 
 		const FString BodyRel = FString::Printf(TEXT("HarbourCars/%s"), Name);
 		const FString WheelRel = FString::Printf(TEXT("HarbourCars/%s"), WheelName);
@@ -1052,16 +1055,21 @@ void URideWorldLife::InitTraffic(ARidePawn* Owner)
 		}
 		if (Arch.BodyMeshes.Num() > 0 && Arch.Wheels.Num() == 4)
 		{
-			CarArchetypes.Add(MoveTemp(Arch));
+			Arch.bLoaded = true;
+			++LoadedArchetypeCount;
 		}
 		else
 		{
-			UE_LOG(LogTemp, Warning, TEXT("RIDE traffic: missing HarbourCars meshes for %s (bodies=%d wheels=%d)"),
-			       Name, Arch.BodyMeshes.Num(), Arch.Wheels.Num());
+			Arch.BodyMeshes.Reset();
+			Arch.Wheels.Reset();
+			Arch.bLoaded = false;
+			UE_LOG(LogTemp, Warning, TEXT("RIDE traffic: missing HarbourCars meshes for %s (skipping type)"), Name);
 		}
+		// Keep fixed ECarType indices so a missing asset never shifts or substitutes another body.
+		CarArchetypes[TypeIdx] = MoveTemp(Arch);
 	};
 
-	// Order must match Veloverse::Traffic::ECarType: Saloon, Hatch, Estate, Taxi, Van.
+	// Order matches Veloverse::Traffic::ECarType: Saloon, Hatch, Estate, Taxi, Van.
 	LoadArchetype(Veloverse::Traffic::ECarType::Saloon, TEXT("Saloon"), TEXT("SaloonWheel"));
 	LoadArchetype(Veloverse::Traffic::ECarType::Hatch, TEXT("Hatch"), TEXT("HatchWheel"));
 	LoadArchetype(Veloverse::Traffic::ECarType::Estate, TEXT("Estate"), TEXT("EstateWheel"));
@@ -1069,13 +1077,13 @@ void URideWorldLife::InitTraffic(ARidePawn* Owner)
 	LoadArchetype(Veloverse::Traffic::ECarType::Van, TEXT("Van"), TEXT("VanWheel"));
 
 	BuildCarPool(Owner, Cfg);
-	UE_LOG(LogTemp, Display, TEXT("RIDE traffic: loaded %d HarbourCars car archetypes, quality=%d (pool %d cars)"),
-	       CarArchetypes.Num(), QualityTier, CarPool.Num());
+	UE_LOG(LogTemp, Display, TEXT("RIDE traffic: loaded %d/%d HarbourCars car archetypes, quality=%d (pool %d cars)"),
+	       LoadedArchetypeCount, Veloverse::Traffic::CarTypeCount, QualityTier, CarPool.Num());
 }
 
 void URideWorldLife::ConfigureCarSlot(ARidePawn* Owner, FCarSlot& Slot, int32 ArchIdx)
 {
-	if (!Owner || !CarArchetypes.IsValidIndex(ArchIdx))
+	if (!Owner || !CarArchetypes.IsValidIndex(ArchIdx) || !CarArchetypes[ArchIdx].bLoaded)
 	{
 		return;
 	}
@@ -1263,16 +1271,33 @@ void URideWorldLife::BuildCarPool(ARidePawn* Owner, const Veloverse::Traffic::FQ
 	{
 		return;
 	}
+	bool bAnyLoaded = false;
+	for (const FCarArchetype& Arch : CarArchetypes)
+	{
+		if (Arch.bLoaded)
+		{
+			bAnyLoaded = true;
+			break;
+		}
+	}
+	if (!bAnyLoaded)
+	{
+		return;
+	}
 	CarPool.Reserve(Cfg.MaxVisibleCars);
 	for (int32 I = 0; I < Cfg.MaxVisibleCars; ++I)
 	{
 		const int32 ArchIdx =
 		    (ForcedCarType >= 0 && ForcedCarType < CarArchetypes.Num())
 		        ? ForcedCarType
-		        : Veloverse::Traffic::PoolSlotArchetype(I, CarArchetypes.Num());
+		        : Veloverse::Traffic::PoolSlotArchetype(I);
 		FCarSlot Slot;
-		ConfigureCarSlot(Owner, Slot, ArchIdx);
-		SetCarSlotActive(Owner->GetWorld(), Slot.Root, Slot.AllMeshes, false, false);
+		Slot.ArchetypeIdx = INDEX_NONE;
+		if (CarArchetypes.IsValidIndex(ArchIdx) && CarArchetypes[ArchIdx].bLoaded)
+		{
+			ConfigureCarSlot(Owner, Slot, ArchIdx);
+			SetCarSlotActive(Owner->GetWorld(), Slot.Root, Slot.AllMeshes, false, false);
+		}
 		CarPool.Add(MoveTemp(Slot));
 	}
 }
@@ -3332,10 +3357,15 @@ void URideWorldLife::TickTraffic(UWorld* World, ARidePawn* Owner, float Dt, cons
 		{
 			SlotStates.push_back({Slot.CarId, Slot.ArchetypeIdx, Slot.bVisible});
 		}
+		std::array<bool, Veloverse::Traffic::CarTypeCount> Available{};
+		for (int32 T = 0; T < Veloverse::Traffic::CarTypeCount; ++T)
+		{
+			Available[static_cast<size_t>(T)] = CarArchetypes.IsValidIndex(T) && CarArchetypes[T].bLoaded;
+		}
 		const int32 ForcedArch =
-		    (ForcedCarType >= 0 && ForcedCarType < CarArchetypes.Num()) ? ForcedCarType : -1;
+		    (ForcedCarType >= 0 && ForcedCarType < Veloverse::Traffic::CarTypeCount) ? ForcedCarType : -1;
 		const Veloverse::Traffic::FPoolStepResult Step =
-		    Veloverse::Traffic::AssignPoolSlots(SlotStates, Cars, Chosen, CarArchetypes.Num(), ForcedArch);
+		    Veloverse::Traffic::AssignPoolSlots(SlotStates, Cars, Chosen, Available, ForcedArch);
 
 		for (int S : Step.ReleasedSlots)
 		{

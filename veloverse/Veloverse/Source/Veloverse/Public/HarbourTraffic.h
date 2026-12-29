@@ -126,15 +126,16 @@ inline constexpr int CarSlotOrder[12] = {
 	static_cast<int>(ECarType::Taxi),
 };
 
-inline int PoolSlotArchetype(int SlotIdx, int ArchetypeCount = CarTypeCount)
+inline int PoolSlotArchetype(int SlotIdx)
 {
-	if (ArchetypeCount <= 0)
-	{
-		return 0;
-	}
 	const size_t Count = sizeof(CarSlotOrder) / sizeof(CarSlotOrder[0]);
 	const size_t Idx = static_cast<size_t>(SlotIdx >= 0 ? SlotIdx : 0) % Count;
-	return CarSlotOrder[Idx] % ArchetypeCount;
+	return CarSlotOrder[Idx];
+}
+
+inline std::array<bool, CarTypeCount> AllCarTypesAvailable()
+{
+	return {true, true, true, true, true};
 }
 
 // Taxi always keeps its yellow paint; all other types vary across the paint palette.
@@ -392,19 +393,20 @@ struct FPoolStepResult
 };
 
 inline FPoolStepResult AssignPoolSlots(std::vector<FPoolSlotState>& Slots, const std::vector<FCar>& Cars,
-                                       const std::vector<int>& ChosenIndices, int ArchetypeCount,
+                                       const std::vector<int>& ChosenIndices,
+                                       const std::array<bool, CarTypeCount>& Available,
                                        int ForcedArchetype = -1)
 {
 	FPoolStepResult Result;
 	const int SlotCount = static_cast<int>(Slots.size());
-	const int SafeArchCount = std::max(1, ArchetypeCount);
 	auto WantArchetype = [&](const FCar& C) -> int
 	{
-		if (ForcedArchetype >= 0 && ForcedArchetype < SafeArchCount)
+		const int Arch = (ForcedArchetype >= 0 && ForcedArchetype < CarTypeCount) ? ForcedArchetype : C.ArchetypeIdx;
+		if (Arch < 0 || Arch >= CarTypeCount || !Available[static_cast<size_t>(Arch)])
 		{
-			return ForcedArchetype;
+			return -1;
 		}
-		return C.ArchetypeIdx % SafeArchCount;
+		return Arch;
 	};
 
 	std::vector<bool> KeepSlot(static_cast<size_t>(SlotCount), false);
@@ -419,6 +421,10 @@ inline FPoolStepResult AssignPoolSlots(std::vector<FPoolSlotState>& Slots, const
 		}
 		const FCar& C = Cars[static_cast<size_t>(CarIdx)];
 		const int WantArch = WantArchetype(C);
+		if (WantArch < 0)
+		{
+			continue;
+		}
 		bool bFound = false;
 		for (int S = 0; S < SlotCount; ++S)
 		{
@@ -502,6 +508,12 @@ inline FPoolStepResult AssignPoolSlots(std::vector<FPoolSlotState>& Slots, const
 	}
 
 	return Result;
+}
+
+inline FPoolStepResult AssignPoolSlots(std::vector<FPoolSlotState>& Slots, const std::vector<FCar>& Cars,
+                                       const std::vector<int>& ChosenIndices, int ForcedArchetype = -1)
+{
+	return AssignPoolSlots(Slots, Cars, ChosenIndices, AllCarTypesAvailable(), ForcedArchetype);
 }
 
 // Pure simulation of sparse moving cars along discovered harbour avenues.
