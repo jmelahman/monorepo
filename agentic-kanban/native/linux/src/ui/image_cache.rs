@@ -4,7 +4,7 @@
 use super::{IMAGE_MISSING, IMAGE_RETRY_COOLDOWN};
 use gtk4::gdk;
 use gtk4::prelude::TextureExt;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 use std::time::Instant;
 
@@ -16,6 +16,132 @@ pub(crate) const IMAGE_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const IMAGE_CACHE_MAX_ENTRIES: usize = 256;
 /// Maximum number of failed-fetch cooldown / 404 tombstone entries retained.
 pub(crate) const IMAGE_FAILED_MAX_ENTRIES: usize = 512;
+/// Maximum number of concurrent HTTP image fetches. Keeps socket usage far
+/// below typical `ulimit -n = 1024` limits even on boards with 1,000+ cameras.
+pub(crate) const IMAGE_MAX_CONCURRENT_FETCHES: usize = 8;
+
+/// Result of enqueueing an image target in `ImageFetchQueue`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum EnqueueOutcome {
+    /// Joined an existing queued or active request for the same path.
+    Joined,
+    /// Added a new queued path; caller should pump the queue.
+    Queued,
+}
+
+/// Pure, display-independent bounded fetch scheduler for image paths.
+///
+/// Deduplicates waiters by path, enforces `max_in_flight`, lets callers cancel
+/// waiters for unloaded/rebound widgets, and prunes dead/stale waiters right
+/// before starting each HTTP fetch.
+pub(crate) struct ImageFetchQueue<T> {
+    max_in_flight: usize,
+    active: HashSet<String>,
+    queued: VecDeque<String>,
+    waiters: HashMap<String, Vec<T>>,
+}
+
+impl<T> Default for ImageFetchQueue<T> {
+    fn default() -> Self {
+        Self::new(IMAGE_MAX_CONCURRENT_FETCHES)
+    }
+}
+
+impl<T> ImageFetchQueue<T> {
+    pub(crate) fn new(max_in_flight: usize) -> Self {
+        Self {
+            max_in_flight: max_in_flight.max(1),
+            active: HashSet::new(),
+            queued: VecDeque::new(),
+            waiters: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn enqueue(
+        &mut self,
+        path: String,
+        target: T,
+        mut is_alive: impl FnMut(&T) -> bool,
+        mut is_same_target: impl FnMut(&T) -> bool,
+    ) -> EnqueueOutcome {
+        if let Some(list) = self.waiters.get_mut(&path) {
+            list.retain(&mut is_alive);
+            if !list.iter().any(&mut is_same_target) {
+                list.push(target);
+            }
+            return EnqueueOutcome::Joined;
+        }
+        self.waiters.insert(path.clone(), vec![target]);
+        self.queued.push_back(path);
+        EnqueueOutcome::Queued
+    }
+
+    /// Removes waiters matching `matches` from `path`. If `path` is only queued
+    /// (not yet active) and has no remaining waiters, drops it from the queue.
+    pub(crate) fn cancel_waiter(&mut self, path: &str, mut matches: impl FnMut(&T) -> bool) {
+        let remove_entry = match self.waiters.get_mut(path) {
+            Some(list) => {
+                list.retain(|w| !matches(w));
+                list.is_empty() && !self.active.contains(path)
+            }
+            None => false,
+        };
+        if remove_entry {
+            self.waiters.remove(path);
+            self.queued.retain(|p| p != path);
+        }
+    }
+
+    /// Pops the next runnable queued path if under `max_in_flight`. Calls
+    /// `prune_live(path, waiters)` before dispatching each candidate so dead
+    /// weak refs and stale widget-name mismatches are skipped without consuming
+    /// concurrency slots or issuing network requests.
+    pub(crate) fn pop_next_runnable(
+        &mut self,
+        mut prune_live: impl FnMut(&str, &mut Vec<T>),
+    ) -> Option<String> {
+        if self.active.len() >= self.max_in_flight {
+            return None;
+        }
+        while let Some(path) = self.queued.pop_front() {
+            let live = match self.waiters.get_mut(&path) {
+                Some(list) => {
+                    prune_live(&path, list);
+                    !list.is_empty()
+                }
+                None => false,
+            };
+            if live {
+                self.active.insert(path.clone());
+                return Some(path);
+            }
+            self.waiters.remove(&path);
+        }
+        None
+    }
+
+    /// Marks an active fetch complete and returns its waiting targets.
+    pub(crate) fn finish(&mut self, path: &str) -> Vec<T> {
+        self.active.remove(path);
+        self.waiters.remove(path).unwrap_or_default()
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.active.clear();
+        self.queued.clear();
+        self.waiters.clear();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn active_len(&self) -> usize {
+        self.active.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn queued_len(&self) -> usize {
+        self.queued.len()
+    }
+}
 
 #[derive(Clone)]
 struct LruEntry<V> {
@@ -328,5 +454,163 @@ mod tests {
         // Deleting index 1 forgets 1 and above, keeping 0.
         cache.forget_attachments_from("/api/boards/1/files/s/attachments/", 1);
         assert!(!cache.is_missing("/api/boards/1/files/s/attachments/1"));
+    }
+
+    #[test]
+    fn fetch_queue_enforces_concurrency_limit_and_deduplicates_paths() {
+        let mut queue = ImageFetchQueue::new(2);
+        for path in ["a", "b", "c"] {
+            let outcome = queue.enqueue(path.to_string(), path.to_string(), |_| true, |_| false);
+            assert_eq!(outcome, EnqueueOutcome::Queued);
+        }
+        // Joining an already-queued path does not queue a second fetch.
+        assert_eq!(
+            queue.enqueue("b".to_string(), "b-2".to_string(), |_| true, |w| w == "b-2",),
+            EnqueueOutcome::Joined
+        );
+        // Joining with the same target is a no-op.
+        assert_eq!(
+            queue.enqueue("b".to_string(), "b-2".to_string(), |_| true, |w| w == "b-2",),
+            EnqueueOutcome::Joined
+        );
+        assert_eq!(queue.queued_len(), 3);
+
+        // Only `max_in_flight` (2) items can run concurrently.
+        assert_eq!(queue.pop_next_runnable(|_, _| {}), Some("a".to_string()));
+        assert_eq!(queue.pop_next_runnable(|_, _| {}), Some("b".to_string()));
+        assert_eq!(queue.pop_next_runnable(|_, _| {}), None);
+        assert_eq!(queue.active_len(), 2);
+        assert_eq!(queue.queued_len(), 1);
+
+        // Finishing "a" frees a slot so "c" can start; "b" still holds both waiters.
+        assert_eq!(queue.finish("a"), vec!["a".to_string()]);
+        assert_eq!(queue.pop_next_runnable(|_, _| {}), Some("c".to_string()));
+        assert_eq!(queue.finish("b"), vec!["b".to_string(), "b-2".to_string()]);
+        assert_eq!(queue.finish("c"), vec!["c".to_string()]);
+        assert_eq!(queue.active_len(), 0);
+        assert_eq!(queue.queued_len(), 0);
+    }
+
+    #[test]
+    fn fetch_queue_skips_dead_or_stale_queued_requests_and_supports_cancel() {
+        let mut queue = ImageFetchQueue::new(2);
+        // "dead" has no live waiters when popped; "stale" has a mismatched waiter.
+        queue.enqueue(
+            "dead".to_string(),
+            "dead-1".to_string(),
+            |_| true,
+            |_| false,
+        );
+        queue.enqueue(
+            "stale".to_string(),
+            "stale-1".to_string(),
+            |_| true,
+            |_| false,
+        );
+        queue.enqueue(
+            "cancelled".to_string(),
+            "cancel-1".to_string(),
+            |_| true,
+            |_| false,
+        );
+        queue.enqueue(
+            "live".to_string(),
+            "live-1".to_string(),
+            |_| true,
+            |_| false,
+        );
+
+        // Explicit cancel drops the queued entry immediately.
+        queue.cancel_waiter("cancelled", |w| w == "cancel-1");
+        assert_eq!(queue.queued_len(), 3);
+
+        // Popping skips both "dead" and "stale" without consuming concurrency slots.
+        let popped = queue.pop_next_runnable(|path, waiters| {
+            waiters.retain(|_| !matches!(path, "dead" | "stale"));
+        });
+        assert_eq!(popped, Some("live".to_string()));
+        assert_eq!(queue.active_len(), 1);
+        assert_eq!(queue.queued_len(), 0);
+
+        // Cancelling a waiter on an active path leaves the active slot intact
+        // until finish() runs, and joining later reuses that active request.
+        queue.cancel_waiter("live", |w| w == "live-1");
+        assert_eq!(queue.active_len(), 1);
+        assert_eq!(
+            queue.enqueue(
+                "live".to_string(),
+                "live-2".to_string(),
+                |_| true,
+                |w| w == "live-2",
+            ),
+            EnqueueOutcome::Joined
+        );
+        assert_eq!(queue.finish("live"), vec!["live-2".to_string()]);
+        assert_eq!(queue.active_len(), 0);
+    }
+
+    #[test]
+    fn fetch_queue_clear_drops_active_and_queued_entries() {
+        let mut queue = ImageFetchQueue::new(1);
+        queue.enqueue("a".to_string(), "a".to_string(), |_| true, |_| false);
+        queue.enqueue("b".to_string(), "b".to_string(), |_| true, |_| false);
+        assert_eq!(queue.pop_next_runnable(|_, _| {}), Some("a".to_string()));
+        queue.clear();
+        assert_eq!(queue.active_len(), 0);
+        assert_eq!(queue.queued_len(), 0);
+        assert_eq!(queue.pop_next_runnable(|_, _| {}), None);
+    }
+
+    #[test]
+    fn fetch_queue_prunes_dead_and_mismatched_picture_weak_refs() {
+        use gtk4::glib::object::ObjectExt;
+        use gtk4::prelude::WidgetExt;
+
+        if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+            let require_display = std::env::var_os("KANBAN_REQUIRE_DISPLAY")
+                .is_some_and(|v| !v.is_empty() && v != "0");
+            assert!(
+                !require_display,
+                "GTK image queue test requires a display (KANBAN_REQUIRE_DISPLAY is set)"
+            );
+            return;
+        }
+        gtk4::test_synced(|| {
+            let mut queue = ImageFetchQueue::new(2);
+            let dead = gtk4::Picture::new();
+            dead.set_widget_name("/api/dead");
+            queue.enqueue(
+                "/api/dead".to_string(),
+                dead.downgrade(),
+                |_| true,
+                |_| false,
+            );
+            drop(dead);
+
+            let rebound = gtk4::Picture::new();
+            rebound.set_widget_name("/api/other");
+            queue.enqueue(
+                "/api/stale".to_string(),
+                rebound.downgrade(),
+                |_| true,
+                |_| false,
+            );
+
+            let live = gtk4::Picture::new();
+            live.set_widget_name("/api/live");
+            queue.enqueue(
+                "/api/live".to_string(),
+                live.downgrade(),
+                |_| true,
+                |_| false,
+            );
+
+            let popped = queue.pop_next_runnable(|path, waiters| {
+                waiters.retain(|w| w.upgrade().is_some_and(|pic| pic.widget_name() == path));
+            });
+            assert_eq!(popped, Some("/api/live".to_string()));
+            assert_eq!(queue.active_len(), 1);
+            assert_eq!(queue.queued_len(), 0);
+        });
     }
 }

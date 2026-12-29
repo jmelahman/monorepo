@@ -2,8 +2,8 @@ use crate::api::attachment_path;
 use crate::ui::progress::group_stills_by_caption;
 use crate::ui::progress::BoardProgressStill;
 use crate::ui::progress::{
-    clamp_thumb_zoom, index_after_delete, progress_delete_order, zoom_key_step, ZoomKey,
-    DEFAULT_THUMB_ZOOM, THUMB_ZOOM_STEPS,
+    clamp_thumb_zoom, classify_thumb_visibility, index_after_delete, progress_delete_order,
+    zoom_key_step, LazyThumb, ThumbVisibility, ZoomKey, DEFAULT_THUMB_ZOOM, THUMB_ZOOM_STEPS,
 };
 use crate::ui::progress_compare::{self, CompareMode, ComparePair, DiffStyle};
 use crate::ui::{StudioWindow, TopView};
@@ -292,6 +292,7 @@ impl StudioWindow {
     pub(super) fn wire_progress_compare(self: &Rc<Self>) {
         let p = &self.progress;
         self.wire_progress_zoom();
+        self.wire_progress_thumb_sync();
         {
             let weak = Rc::downgrade(self);
             p.back_btn.connect_clicked(move |_| {
@@ -858,6 +859,137 @@ impl StudioWindow {
                 s.cancel_progress_delete();
             }
         });
+    }
+
+    /// Wires scroll and resize notifications on all three Progress scroll
+    /// areas so only visible (and near-viewport) thumbnails are loaded.
+    fn wire_progress_thumb_sync(self: &Rc<Self>) {
+        let p = &self.progress;
+        let adjs = [
+            p.list_scroll.vadjustment(),
+            p.grid_scroll.vadjustment(),
+            p.thumbs_scroll.hadjustment(),
+        ];
+        for adj in adjs {
+            let weak = Rc::downgrade(self);
+            adj.connect_value_changed(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.schedule_progress_thumb_sync();
+                }
+            });
+            let weak = Rc::downgrade(self);
+            adj.connect_page_size_notify(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.schedule_progress_thumb_sync();
+                }
+            });
+            let weak = Rc::downgrade(self);
+            adj.connect_upper_notify(move |_| {
+                if let Some(s) = weak.upgrade() {
+                    s.schedule_progress_thumb_sync();
+                }
+            });
+        }
+    }
+
+    pub(super) fn schedule_progress_thumb_sync(self: &Rc<Self>) {
+        if self.progress.thumb_sync_pending.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            let Some(s) = weak.upgrade() else { return };
+            s.progress.thumb_sync_pending.set(false);
+            s.sync_progress_thumbs();
+        });
+    }
+
+    fn sync_progress_thumbs(self: &Rc<Self>) {
+        if self.state.borrow().top_view != TopView::Progress {
+            return;
+        }
+        let p = &self.progress;
+        if p.root.visible_child_name().as_deref() != Some("content") {
+            return;
+        }
+        self.sync_thumb_list(&p.list_scroll, &p.sidebar_thumbs, false);
+        match p.view_stack.visible_child_name().as_deref() {
+            Some("grid") => self.sync_thumb_list(&p.grid_scroll, &p.grid_thumbs, false),
+            Some("detail") => self.sync_thumb_list(&p.thumbs_scroll, &p.film_thumbs, true),
+            _ => {}
+        }
+    }
+
+    fn sync_thumb_list(
+        self: &Rc<Self>,
+        scroll: &gtk4::ScrolledWindow,
+        thumbs: &std::cell::RefCell<Vec<LazyThumb>>,
+        horizontal: bool,
+    ) {
+        let Some(viewport) = scroll.child() else {
+            return;
+        };
+        let viewport_size = f64::from(if horizontal {
+            viewport.width()
+        } else {
+            viewport.height()
+        });
+        if viewport_size <= 0.0 {
+            return;
+        }
+        // Snapshot the weak targets to avoid holding RefCell across
+        // load_image_into_picture (which may borrow other window state).
+        let items: Vec<(gtk4::Widget, gtk4::Picture, String)> = thumbs
+            .borrow()
+            .iter()
+            .map(|t| (t.anchor.clone(), t.picture.clone(), t.path.clone()))
+            .collect();
+        for (anchor, picture, path) in items {
+            let vis = match anchor.compute_bounds(&viewport) {
+                Some(b) => {
+                    let (start, size) = if horizontal {
+                        (f64::from(b.x()), f64::from(b.width()))
+                    } else {
+                        (f64::from(b.y()), f64::from(b.height()))
+                    };
+                    classify_thumb_visibility(start, size, viewport_size)
+                }
+                None => ThumbVisibility::Unload,
+            };
+            match vis {
+                ThumbVisibility::Load => self.load_image_into_picture(&path, &picture, None),
+                ThumbVisibility::Keep => {}
+                ThumbVisibility::Unload => self.unload_image_from_picture(&picture),
+            }
+        }
+    }
+
+    pub(super) fn unload_thumb_list(&self, thumbs: &std::cell::RefCell<Vec<LazyThumb>>) {
+        for thumb in thumbs.borrow().iter() {
+            self.unload_image_from_picture(&thumb.picture);
+        }
+    }
+
+    pub(super) fn clear_thumb_list(&self, thumbs: &std::cell::RefCell<Vec<LazyThumb>>) {
+        self.unload_thumb_list(thumbs);
+        thumbs.borrow_mut().clear();
+    }
+
+    pub(super) fn unload_progress_detail_pictures(&self) {
+        let p = &self.progress;
+        self.unload_image_from_picture(&p.stage_picture);
+        self.unload_image_from_picture(&p.side_a_picture);
+        self.unload_image_from_picture(&p.side_b_picture);
+    }
+
+    /// Releases every Progress texture and cancels unstarted queued fetches
+    /// when switching away from the Progress tab or showing the empty state.
+    pub(super) fn unload_all_progress_thumbs(&self) {
+        let p = &self.progress;
+        self.unload_thumb_list(&p.sidebar_thumbs);
+        self.unload_thumb_list(&p.grid_thumbs);
+        self.unload_thumb_list(&p.film_thumbs);
+        self.unload_progress_detail_pictures();
     }
 
     /// Drops cached images and compare pairs for a ticket's attachments from

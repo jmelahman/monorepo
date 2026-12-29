@@ -266,7 +266,7 @@ pub struct StudioWindow {
     research_handoff_draft: RefCell<HandoffDraft>,
     updating_research_staff: Cell<bool>,
     image_cache: RefCell<image_cache::ImageCache>,
-    image_in_flight: RefCell<HashMap<String, Vec<PendingImageTarget>>>,
+    image_fetch_queue: RefCell<image_cache::ImageFetchQueue<PendingImageTarget>>,
 }
 
 #[cfg(test)]

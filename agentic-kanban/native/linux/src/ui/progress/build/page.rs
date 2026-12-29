@@ -477,7 +477,8 @@ pub fn build_progress_page() -> ProgressWidgets {
         .hexpand(true)
         .vexpand(true)
         .build();
-    view_stack.add_named(&scroll_page(&grid_content), Some("grid"));
+    let grid_scroll = scroll_page(&grid_content);
+    view_stack.add_named(&grid_scroll, Some("grid"));
     view_stack.add_named(&scroll_page(&content), Some("detail"));
 
     let split = gtk4::Box::builder()
@@ -502,9 +503,15 @@ pub fn build_progress_page() -> ProgressWidgets {
     ProgressWidgets {
         root,
         view_stack,
+        list_scroll,
         camera_list_box,
+        grid_scroll,
         grid_count_label,
         pairs_box,
+        sidebar_thumbs: RefCell::new(Vec::new()),
+        grid_thumbs: RefCell::new(Vec::new()),
+        film_thumbs: RefCell::new(Vec::new()),
+        thumb_sync_pending: Cell::new(false),
         title_label,
         back_btn,
         last_camera: RefCell::new(None),

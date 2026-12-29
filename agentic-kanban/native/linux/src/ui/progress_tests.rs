@@ -8,9 +8,9 @@ mod progress {
         BoardProgressStill,
     };
     use crate::ui::progress::{
-        clamp_thumb_zoom, fit_size, flow_layout, grid_card_columns, grid_card_width, grid_columns,
-        grid_focus_target, zoom_key_step, GridSlot, ZoomKey, GRID_CARD_MIN_WIDTH, GRID_GAP,
-        THUMB_ZOOM_STEPS,
+        clamp_thumb_zoom, classify_thumb_visibility, fit_size, flow_layout, grid_card_columns,
+        grid_card_width, grid_columns, grid_focus_target, zoom_key_step, GridSlot, ThumbVisibility,
+        ZoomKey, GRID_CARD_MIN_WIDTH, GRID_GAP, THUMB_ZOOM_STEPS,
     };
     use crate::ui::progress_actions::{arrow_step, drop_missing_stills, CompareTarget, PairCache};
     use gtk4::gdk;
@@ -431,6 +431,51 @@ mod progress {
         assert!(
             !src.contains(&builder_fit),
             "set every Progress still's fit through STILL_FIT"
+        );
+    }
+
+    #[test]
+    fn thumb_visibility_loads_viewport_keeps_margin_and_unloads_offscreen() {
+        let vp = 800.0; // prefetch = 200, keep = 600
+                        // Unsized viewport never eagerly fetches.
+        assert_eq!(
+            classify_thumb_visibility(0.0, 100.0, 0.0),
+            ThumbVisibility::Unload
+        );
+        assert_eq!(
+            classify_thumb_visibility(0.0, 100.0, f64::NAN),
+            ThumbVisibility::Unload
+        );
+        // Inside viewport and prefetch margin -> Load.
+        assert_eq!(
+            classify_thumb_visibility(100.0, 200.0, vp),
+            ThumbVisibility::Load
+        );
+        assert_eq!(
+            classify_thumb_visibility(950.0, 200.0, vp),
+            ThumbVisibility::Load
+        );
+        assert_eq!(
+            classify_thumb_visibility(-300.0, 150.0, vp),
+            ThumbVisibility::Load
+        );
+        // Between prefetch and keep margins -> Keep (no fetch, no unload).
+        assert_eq!(
+            classify_thumb_visibility(1100.0, 200.0, vp),
+            ThumbVisibility::Keep
+        );
+        assert_eq!(
+            classify_thumb_visibility(-600.0, 100.0, vp),
+            ThumbVisibility::Keep
+        );
+        // Beyond keep margin -> Unload (releases texture and cancels queued fetch).
+        assert_eq!(
+            classify_thumb_visibility(1500.0, 200.0, vp),
+            ThumbVisibility::Unload
+        );
+        assert_eq!(
+            classify_thumb_visibility(-1000.0, 200.0, vp),
+            ThumbVisibility::Unload
         );
     }
 }

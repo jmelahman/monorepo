@@ -487,7 +487,7 @@ impl StudioWindow {
             research_handoff_draft: RefCell::new(HandoffDraft::default()),
             updating_research_staff: Cell::new(false),
             image_cache: RefCell::new(super::image_cache::ImageCache::default()),
-            image_in_flight: RefCell::new(HashMap::new()),
+            image_fetch_queue: RefCell::new(super::image_cache::ImageFetchQueue::default()),
         });
 
         studio.apply_main_view_layout();
@@ -600,6 +600,9 @@ impl StudioWindow {
         };
         self.view_stack.set_visible_child_name(name);
         self.filter_btn.set_visible(true);
+        if view != TopView::Progress {
+            self.unload_all_progress_thumbs();
+        }
         match view {
             TopView::Progress => {
                 self.render_progress_page();

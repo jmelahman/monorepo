@@ -9,14 +9,29 @@ use std::rc::Rc;
 use super::layout::{PreviewFrame, PreviewPair, ProgressGrid};
 use super::{selection::Selection, BoardProgressStill};
 
+/// A thumbnail slot whose image is loaded only while near the viewport and
+/// unloaded once scrolled far offscreen so large boards do not pin thousands of
+/// GPU textures or open thousands of HTTP requests at once.
+pub(crate) struct LazyThumb {
+    pub(crate) anchor: gtk4::Widget,
+    pub(crate) picture: gtk4::Picture,
+    pub(crate) path: String,
+}
+
 pub struct ProgressWidgets {
     pub root: gtk4::Stack,
     /// "grid" (every camera) or "detail" (one camera's timeline), right of
     /// the sidebar.
     pub view_stack: gtk4::Stack,
+    pub list_scroll: gtk4::ScrolledWindow,
     pub camera_list_box: gtk4::Box,
+    pub grid_scroll: gtk4::ScrolledWindow,
     pub grid_count_label: gtk4::Label,
     pub pairs_box: ProgressGrid,
+    pub(crate) sidebar_thumbs: RefCell<Vec<LazyThumb>>,
+    pub(crate) grid_thumbs: RefCell<Vec<LazyThumb>>,
+    pub(crate) film_thumbs: RefCell<Vec<LazyThumb>>,
+    pub(crate) thumb_sync_pending: Cell<bool>,
     pub title_label: gtk4::Label,
     /// "← All cameras": leaves one camera's timeline for the overview.
     pub back_btn: gtk4::Button,

@@ -95,6 +95,40 @@ pub(crate) fn grid_columns(zoom: u8, available: i32) -> usize {
     (((available + GRID_GAP) / (card + GRID_GAP)).max(1)) as usize
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ThumbVisibility {
+    /// Inside the viewport or prefetch margin: load from cache or fetch queue.
+    Load,
+    /// Inside the retention margin: keep if already loaded, do not eagerly fetch.
+    Keep,
+    /// Beyond the retention margin: release texture and cancel queued fetch.
+    Unload,
+}
+
+/// Classifies a thumbnail span `[start, start + size]` in viewport coordinates
+/// against `[0, viewport_size]`. Unsized viewports return `Unload` so nothing is
+/// fetched before GTK completes layout.
+pub(crate) fn classify_thumb_visibility(
+    start: f64,
+    size: f64,
+    viewport_size: f64,
+) -> ThumbVisibility {
+    if !viewport_size.is_finite() || viewport_size <= 0.0 || !start.is_finite() || !size.is_finite()
+    {
+        return ThumbVisibility::Unload;
+    }
+    let end = start + size.max(0.0);
+    let prefetch = (viewport_size * 0.25).clamp(120.0, 320.0);
+    let keep = (viewport_size * 0.75).clamp(400.0, 960.0);
+    if end >= -prefetch && start <= viewport_size + prefetch {
+        ThumbVisibility::Load
+    } else if end >= -keep && start <= viewport_size + keep {
+        ThumbVisibility::Keep
+    } else {
+        ThumbVisibility::Unload
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GridSlot {
     pub x: i32,

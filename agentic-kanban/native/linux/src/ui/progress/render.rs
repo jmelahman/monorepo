@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use super::layout::{PreviewPair, FILM_THUMB_SIZE, SIDEBAR_THUMB_SIZE};
 use super::model::{plural, thumb_key};
-use super::widgets::{pair_side, sidebar_row};
+use super::widgets::{pair_side, sidebar_row, LazyThumb};
 use super::{
     camera_pairs, clamp_thumb_zoom, format_short_date, group_stills_by_caption, sidebar_entries,
     still_box, version_label, CaptionGroup, ProgressStripKey, THUMB_ZOOM_STEPS,
@@ -28,6 +28,7 @@ impl StudioWindow {
         }
         let groups = group_stills_by_caption(&stills);
         if groups.is_empty() {
+            self.unload_all_progress_thumbs();
             self.progress.root.set_visible_child_name("empty");
             return;
         }
@@ -49,15 +50,19 @@ impl StudioWindow {
         self.render_progress_sidebar(&groups, active_idx.map(|i| groups[i].key.as_str()));
         match active_idx {
             Some(idx) => {
+                self.unload_thumb_list(&self.progress.grid_thumbs);
                 self.progress.view_stack.set_visible_child_name("detail");
                 self.render_progress_detail(&groups[idx]);
             }
             None => {
+                self.unload_thumb_list(&self.progress.film_thumbs);
+                self.unload_progress_detail_pictures();
                 self.progress.view_stack.set_visible_child_name("grid");
                 self.render_progress_grid(&groups);
             }
         }
         self.sync_progress_selection();
+        self.schedule_progress_thumb_sync();
     }
 
     /// Rebuilds the camera sidebar when its rows or selection changed.
@@ -85,10 +90,12 @@ impl StudioWindow {
             }
             return;
         }
+        self.clear_thumb_list(&self.progress.sidebar_thumbs);
         while let Some(child) = list.first_child() {
             list.remove(&child);
         }
         let (thumb_w, thumb_h) = SIDEBAR_THUMB_SIZE;
+        let mut lazy_thumbs = Vec::with_capacity(entries.cameras.len());
 
         // "All cameras" gets a glyph in a thumbnail-sized box, so every
         // row's tile and text line up.
@@ -163,10 +170,15 @@ impl StudioWindow {
                     (thumb_w.max(1) as u32).saturating_mul(scale),
                     &cam.latest.still.still.hash,
                 );
-                self.load_image_into_picture(&path, &thumb.picture, None);
+                lazy_thumbs.push(LazyThumb {
+                    anchor: btn.clone().upcast(),
+                    picture: thumb.picture.clone(),
+                    path,
+                });
             }
             list.append(&btn);
         }
+        *self.progress.sidebar_thumbs.borrow_mut() = lazy_thumbs;
     }
 
     /// Resizes just the preview stills in place and saves the zoom step.
@@ -184,6 +196,7 @@ impl StudioWindow {
         p.zoom.set(zoom);
 
         p.resize_previews(zoom);
+        self.schedule_progress_thumb_sync();
 
         let mut st = self.state.borrow_mut();
         st.config.progress_thumb_zoom = Some(zoom);
@@ -202,9 +215,11 @@ impl StudioWindow {
         }
         *self.last_rendered_progress_pairs.borrow_mut() = Some(pairs.clone());
 
+        self.clear_thumb_list(&self.progress.grid_thumbs);
         let zoom = self.progress.zoom.get();
         let mut previews = Vec::with_capacity(pairs.len());
         let mut cards = Vec::with_capacity(pairs.len());
+        let mut lazy_thumbs = Vec::with_capacity(pairs.len().saturating_mul(2));
         for pair in &pairs {
             let card = gtk4::Box::builder()
                 .orientation(gtk4::Orientation::Vertical)
@@ -290,7 +305,11 @@ impl StudioWindow {
                         base_px.saturating_mul(scale),
                         &item.still.still.hash,
                     );
-                    self.load_image_into_picture(&path, &picture, None);
+                    lazy_thumbs.push(LazyThumb {
+                        anchor: frame.clone().upcast(),
+                        picture: picture.clone(),
+                        path,
+                    });
                 }
                 frames.push(frame);
                 sides.append(&row);
@@ -316,6 +335,7 @@ impl StudioWindow {
             previews.push(preview);
         }
         *self.progress.grid_previews.borrow_mut() = previews;
+        *self.progress.grid_thumbs.borrow_mut() = lazy_thumbs;
         self.progress.pairs_box.set_cards(cards);
     }
 
@@ -515,11 +535,13 @@ impl StudioWindow {
             return;
         }
         *self.last_rendered_progress_thumbs.borrow_mut() = Some(strip_key.clone());
+        self.clear_thumb_list(&self.progress.film_thumbs);
         while let Some(child) = p.thumbs_box.first_child() {
             p.thumbs_box.remove(&child);
         }
 
         let mut current_btn: Option<gtk4::Button> = None;
+        let mut lazy_thumbs = Vec::with_capacity(strip_key.0.len());
         for (idx, item) in strip_key.0.iter().enumerate() {
             let card_box = gtk4::Box::builder()
                 .orientation(gtk4::Orientation::Vertical)
@@ -626,7 +648,11 @@ impl StudioWindow {
                     (film_w.max(1) as u32).saturating_mul(scale),
                     &item.still.still.hash,
                 );
-                self.load_image_into_picture(&thumb_path, &thumb.picture, None);
+                lazy_thumbs.push(LazyThumb {
+                    anchor: btn.clone().upcast(),
+                    picture: thumb.picture.clone(),
+                    path: thumb_path,
+                });
             }
 
             let wrap = gtk4::Overlay::builder().child(&btn).build();
@@ -641,6 +667,7 @@ impl StudioWindow {
             }
             p.thumbs_box.append(&wrap);
         }
+        *p.film_thumbs.borrow_mut() = lazy_thumbs;
 
         // Keep the current frame in view once the strip is laid out.
         if let Some(btn) = current_btn {

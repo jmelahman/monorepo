@@ -97,7 +97,7 @@ impl StudioWindow {
             st.boards_dirty.clear();
         }
         self.image_cache.borrow_mut().clear();
-        self.image_in_flight.borrow_mut().clear();
+        self.image_fetch_queue.borrow_mut().clear();
         *self.answers.borrow_mut() = Default::default();
         *self.last_rendered_inbox.borrow_mut() = (Vec::new(), Vec::new(), 0);
         self.board_view.reset();
@@ -719,10 +719,26 @@ impl StudioWindow {
         });
     }
 
+    /// Releases a picture's texture and cancels any queued unstarted fetch for it.
+    pub(super) fn unload_image_from_picture(&self, picture: &gtk4::Picture) {
+        let old_path = picture.widget_name();
+        if !old_path.is_empty() {
+            picture.set_widget_name("");
+            self.image_fetch_queue
+                .borrow_mut()
+                .cancel_waiter(old_path.as_str(), |w| {
+                    w.picture.upgrade().as_ref() == Some(picture)
+                });
+        }
+        if picture.paintable().is_some() {
+            picture.set_paintable(Option::<&gdk::Paintable>::None);
+        }
+    }
+
     /// Loads an image from a server-relative path into `picture`, using an
     /// in-memory cache (including failed-fetch cooldown), deduplicating
-    /// in-flight requests and `GWeakRef` registrations, and ignoring stale
-    /// async completions.
+    /// in-flight requests and `GWeakRef` registrations, enforcing a bounded
+    /// concurrency limit, and ignoring stale async completions.
     pub(super) fn load_image_into_picture(
         self: &Rc<Self>,
         path: &str,
@@ -738,7 +754,15 @@ impl StudioWindow {
             }
             return;
         }
-        if picture.widget_name() != path {
+        let prev_path = picture.widget_name();
+        if prev_path != path {
+            if !prev_path.is_empty() {
+                self.image_fetch_queue
+                    .borrow_mut()
+                    .cancel_waiter(prev_path.as_str(), |w| {
+                        w.picture.upgrade().as_ref() == Some(picture)
+                    });
+            }
             picture.set_widget_name(path);
         }
 
@@ -782,128 +806,137 @@ impl StudioWindow {
             }
         }
 
+        if self.state.borrow().api.is_none() {
+            return;
+        }
+
+        // Deduplicate concurrent fetches for the same path and avoid stacking
+        // duplicate GWeakRefs on the same Picture / Label widgets.
+        let outcome = self.image_fetch_queue.borrow_mut().enqueue(
+            path.to_string(),
+            PendingImageTarget {
+                picture: picture.downgrade(),
+                empty_label: empty_label.map(|l| l.downgrade()),
+            },
+            |w| w.picture.upgrade().is_some(),
+            |w| w.picture.upgrade().as_ref() == Some(picture),
+        );
+        if outcome == super::image_cache::EnqueueOutcome::Queued {
+            self.pump_image_queue();
+        }
+    }
+
+    /// Starts queued image fetches up to `IMAGE_MAX_CONCURRENT_FETCHES`,
+    /// skipping any entry whose waiters are dead or no longer ask for that path.
+    fn pump_image_queue(self: &Rc<Self>) {
         let (api, connection) = {
             let st = self.state.borrow();
             let Some(api) = st.api.clone() else { return };
             (api, st.connection.clone())
         };
 
-        // Deduplicate concurrent fetches for the same path and avoid stacking
-        // duplicate GWeakRefs on the same Picture / Label widgets.
-        {
-            let mut in_flight = self.image_in_flight.borrow_mut();
-            if let Some(waiters) = in_flight.get_mut(path) {
-                waiters.retain(|w| w.picture.upgrade().is_some());
-                let already_waiting = waiters
-                    .iter()
-                    .any(|w| w.picture.upgrade().as_ref() == Some(picture));
-                if !already_waiting {
-                    waiters.push(PendingImageTarget {
-                        picture: picture.downgrade(),
-                        empty_label: empty_label.map(|l| l.downgrade()),
-                    });
-                }
-                return;
-            }
-            in_flight.insert(
-                path.to_string(),
-                vec![PendingImageTarget {
-                    picture: picture.downgrade(),
-                    empty_label: empty_label.map(|l| l.downgrade()),
-                }],
-            );
-        }
-
-        let req_path = path.to_string();
-        let tokio = self.tokio.clone();
-        let weak_self = Rc::downgrade(self);
-        glib::MainContext::default().spawn_local(async move {
-            let fetch_path = req_path.clone();
-            let res = tokio
-                .spawn(async move { api.fetch_bytes(&fetch_path).await })
-                .await;
-            let Some(s) = weak_self.upgrade() else { return };
-            // Ignore stale completions from an earlier server connection so they
-            // cannot populate the new cache or drain the new server's waiters.
-            if !s.state.borrow().connection.matches(&connection) {
-                return;
-            }
-            let waiters = s
-                .image_in_flight
+        loop {
+            let next = self
+                .image_fetch_queue
                 .borrow_mut()
-                .remove(&req_path)
-                .unwrap_or_default();
+                .pop_next_runnable(|path, waiters| {
+                    waiters.retain(|w| {
+                        w.picture
+                            .upgrade()
+                            .is_some_and(|pic| pic.widget_name() == path)
+                    });
+                });
+            let Some(req_path) = next else { break };
 
-            let now = Instant::now();
-            let entry = match res {
-                Ok(Ok(bytes)) => {
-                    let gbytes = glib::Bytes::from_owned(bytes);
-                    match gdk::Texture::from_bytes(&gbytes) {
-                        Ok(tex) => ImageLookup::Loaded(tex),
-                        Err(_) => ImageLookup::Failed {
-                            message: "Unable to decode image",
-                        },
+            let api = api.clone();
+            let connection = connection.clone();
+            let tokio = self.tokio.clone();
+            let weak_self = Rc::downgrade(self);
+            glib::MainContext::default().spawn_local(async move {
+                let fetch_path = req_path.clone();
+                let res = tokio
+                    .spawn(async move { api.fetch_bytes(&fetch_path).await })
+                    .await;
+                let Some(s) = weak_self.upgrade() else { return };
+                // Ignore stale completions from an earlier server connection so they
+                // cannot populate the new cache or drain the new server's waiters.
+                if !s.state.borrow().connection.matches(&connection) {
+                    return;
+                }
+                let waiters = s.image_fetch_queue.borrow_mut().finish(&req_path);
+
+                let now = Instant::now();
+                let entry = match res {
+                    Ok(Ok(bytes)) => {
+                        let gbytes = glib::Bytes::from_owned(bytes);
+                        match gdk::Texture::from_bytes(&gbytes) {
+                            Ok(tex) => ImageLookup::Loaded(tex),
+                            Err(_) => ImageLookup::Failed {
+                                message: "Unable to decode image",
+                            },
+                        }
                     }
-                }
-                Ok(Err(e)) if e.starts_with("HTTP 404") => ImageLookup::Failed {
-                    message: IMAGE_MISSING,
-                },
-                _ => ImageLookup::Failed {
-                    message: "Image unavailable",
-                },
-            };
-            let missing = matches!(
-                entry,
-                ImageLookup::Failed {
-                    message: IMAGE_MISSING,
-                }
-            );
-
-            match &entry {
-                ImageLookup::Loaded(tex) => {
-                    s.image_cache
-                        .borrow_mut()
-                        .insert_texture(req_path.clone(), tex.clone());
-                }
-                ImageLookup::Failed { message } => {
-                    s.image_cache
-                        .borrow_mut()
-                        .insert_failed(req_path.clone(), message, now);
-                }
-            }
-
-            for target in waiters {
-                let Some(pic) = target.picture.upgrade() else {
-                    continue;
+                    Ok(Err(e)) if e.starts_with("HTTP 404") => ImageLookup::Failed {
+                        message: IMAGE_MISSING,
+                    },
+                    _ => ImageLookup::Failed {
+                        message: "Image unavailable",
+                    },
                 };
-                if pic.widget_name() != req_path {
-                    continue;
-                }
-                let lbl = target.empty_label.and_then(|w| w.upgrade());
+                let missing = matches!(
+                    entry,
+                    ImageLookup::Failed {
+                        message: IMAGE_MISSING,
+                    }
+                );
+
                 match &entry {
                     ImageLookup::Loaded(tex) => {
-                        pic.set_paintable(Some(tex));
-                        if let Some(lbl) = lbl {
-                            lbl.set_visible(false);
-                        }
+                        s.image_cache
+                            .borrow_mut()
+                            .insert_texture(req_path.clone(), tex.clone());
                     }
                     ImageLookup::Failed { message } => {
-                        if pic.paintable().is_some() {
-                            pic.set_paintable(Option::<&gdk::Paintable>::None);
+                        s.image_cache
+                            .borrow_mut()
+                            .insert_failed(req_path.clone(), message, now);
+                    }
+                }
+
+                for target in waiters {
+                    let Some(pic) = target.picture.upgrade() else {
+                        continue;
+                    };
+                    if pic.widget_name() != req_path {
+                        continue;
+                    }
+                    let lbl = target.empty_label.and_then(|w| w.upgrade());
+                    match &entry {
+                        ImageLookup::Loaded(tex) => {
+                            pic.set_paintable(Some(tex));
+                            if let Some(lbl) = lbl {
+                                lbl.set_visible(false);
+                            }
                         }
-                        if let Some(lbl) = lbl {
-                            lbl.set_text(message);
-                            lbl.set_visible(true);
+                        ImageLookup::Failed { message } => {
+                            if pic.paintable().is_some() {
+                                pic.set_paintable(Option::<&gdk::Paintable>::None);
+                            }
+                            if let Some(lbl) = lbl {
+                                lbl.set_text(message);
+                                lbl.set_visible(true);
+                            }
                         }
                     }
                 }
-            }
-            // A progress still whose file is gone drops out of the timeline
-            // rather than showing a broken tile.
-            // See REGRESSIONS.md: "Worktree locking, removal, and attachments".
-            if missing {
-                s.render_progress_page();
-            }
-        });
+                s.pump_image_queue();
+                // A progress still whose file is gone drops out of the timeline
+                // rather than showing a broken tile.
+                // See REGRESSIONS.md: "Worktree locking, removal, and attachments".
+                if missing {
+                    s.render_progress_page();
+                }
+            });
+        }
     }
 }
