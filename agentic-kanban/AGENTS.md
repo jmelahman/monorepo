@@ -28,10 +28,11 @@ cd web && bun x tsc --noEmit                    # types
 cd web && bun run lint && bun run format:check
 ruff check .                                    # Nix-native, not uvx ruff
 cd web && bun run test:e2e                      # headless; browser setup in web/tests/e2e/README.md
-cd native/linux && cargo test                   # root devShell has GTK/pkg-config
+./native/linux/scripts/test.sh                  # root devShell has GTK/pkg-config/xvfb-run
+cd native/linux && cargo test                   # skips real-window GTK tests without a display
 ```
 
-Outside a session, native checks run as `nix develop ./native/linux -c cargo test`.
+Outside a session, native checks run as `./native/linux/scripts/test.sh` (which enters `nix develop ./native/linux` automatically when `cargo` or `xvfb-run` is missing) or `nix develop ./native/linux -c ./scripts/test.sh`.
 See [docs/guide/workers.md](docs/guide/workers.md).
 
 ## Running the app

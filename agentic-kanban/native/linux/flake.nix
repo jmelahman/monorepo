@@ -83,6 +83,7 @@
               rustfmt
               pkg-config
               watchexec
+              xvfb-run
             ];
 
             buildInputs = with pkgs; [

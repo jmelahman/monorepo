@@ -602,7 +602,13 @@ mod tests {
     #[test]
     fn live_updates_keep_real_gtk_scroll_and_focus() {
         if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
-            eprintln!("GTK scroll test requires a display (run cargo test under xvfb-run)");
+            let require_display = std::env::var_os("KANBAN_REQUIRE_DISPLAY")
+                .is_some_and(|v| !v.is_empty() && v != "0");
+            assert!(
+                !require_display,
+                "GTK scroll test requires a display (KANBAN_REQUIRE_DISPLAY is set, but DISPLAY and WAYLAND_DISPLAY are unset)"
+            );
+            eprintln!("GTK scroll test requires a display (run ./native/linux/scripts/test.sh)");
             return;
         }
         gtk4::test_synced(|| {

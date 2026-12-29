@@ -80,10 +80,11 @@ ruff check .
 cd web
 bun run test:e2e
 
-# Native Linux client (the root devShell includes cargo, rustc, pkg-config and
-# the GTK/libadwaita/VTE build inputs, so no second nix develop is needed)
-cd native/linux
-cargo test
+# Native Linux client (the root devShell includes cargo, rustc, pkg-config,
+# xvfb-run and the GTK/libadwaita/VTE build inputs, so no second nix develop is
+# needed; scripts/test.sh runs real-window GTK tests under Xvfb and fails if no
+# display is available)
+./native/linux/scripts/test.sh
 ```
 
 Each worktree builds into its own `native/linux/target`, so parallel builds
@@ -91,10 +92,12 @@ never wait on each other or replace each other's binary. A new worktree's
 dependencies are seeded from another worktree's build (see
 [configuration](configuration.md)); removing the worktree removes the output.
 
-Outside a worker session, run the native checks explicitly in its shell:
+Outside a worker session, `./native/linux/scripts/test.sh` enters
+`nix develop ./native/linux` automatically if `cargo` or `xvfb-run` is missing,
+or run it explicitly in that shell:
 
 ```sh
-nix develop ./native/linux -c cargo test
+nix develop ./native/linux -c ./scripts/test.sh
 ```
 
 Playwright's browser setup, ports and fixture rules are in

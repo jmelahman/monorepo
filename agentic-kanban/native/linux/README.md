@@ -210,7 +210,7 @@ shortcuts (`N`, `B`, `A`) only fire outside terminals and text fields.
 
 ## Development
 
-Enter the Nix development shell (provides `rustc`, `cargo`, `clippy`, `rustfmt`, `pkg-config`, `watchexec`, GTK4, libadwaita, and VTE4):
+Enter the Nix development shell (provides `rustc`, `cargo`, `clippy`, `rustfmt`, `pkg-config`, `watchexec`, `xvfb-run`, GTK4, libadwaita, and VTE4):
 
 ```sh
 nix develop ./native/linux
@@ -234,10 +234,13 @@ From `native/linux/`:
 
 ```sh
 cargo run -- --server http://127.0.0.1:7474
-cargo test
+./scripts/test.sh          # runs cargo test under xvfb-run with KANBAN_REQUIRE_DISPLAY=1
+cargo test                 # plain run; skips real-window GTK tests when no display is set
 cargo clippy -- -D warnings
 cargo fmt --check
 ```
+
+`./scripts/test.sh` passes extra arguments straight to `cargo test` (for example `./scripts/test.sh live_updates_keep_real_gtk_scroll_and_focus` or `./scripts/test.sh -- --nocapture`), auto-enters `nix develop ./native/linux` if `cargo` or `xvfb-run` is missing, and fails instead of skipping if no display is available.
 
 ### Screenshots
 
@@ -263,6 +266,7 @@ committing. PNGs are git-ignored by default, so add them with `git add -f`.
 
 - `bin/kanban` — Lightweight POSIX dispatcher routing bare `kanban` / `--server <url>` to `agentic-kanban-native` and all other invocations to `kanban-server`.
 - `dev.sh` — `watchexec` hot-reload runner for local Rust/GTK development.
+- `scripts/test.sh` — runs `cargo test` under `xvfb-run` with `KANBAN_REQUIRE_DISPLAY=1` so real-window GTK tests always execute instead of skipping.
 - `src/main.rs` — Application entrypoint, CSS styling, and `--server` / `KANBAN_NATIVE_SERVER` parsing.
 - `src/config.rs` — TOML config persistence (`native.toml`) and server URL normalization.
 - `src/api.rs` — HTTP API client and reconnecting SSE stream.

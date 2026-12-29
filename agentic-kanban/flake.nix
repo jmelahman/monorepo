@@ -138,7 +138,8 @@
           default = pkgs.mkShell {
             # The full worker toolchain: Go and Bun for the server/UI, Cargo and
             # Rust with the native client's GTK/WebKit build inputs,
-            # pkg-config so `cargo test` works in native/linux without a second
+            # pkg-config and xvfb-run so native tests (including real-window
+            # GTK tests) work in native/linux without a second
             # `nix develop ./native/linux`, and the commands the documented
             # checks, scripts, and pre-commit hooks call.
             nativeBuildInputs = with pkgs; [
@@ -161,6 +162,7 @@
               shellcheck
               shfmt
               wgo
+              xvfb-run
             ];
             buildInputs = with pkgs; [
               gtk4
