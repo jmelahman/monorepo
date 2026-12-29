@@ -98,18 +98,23 @@ func TestSandboxMountsMatchArgsDefaultProfile(t *testing.T) {
 	}
 	kanbanTarget := filepath.Join(home, ".local", "share", "kanban", "bin", "kanban-server")
 	writeMountTestFile(t, kanbanTarget)
+	if err := os.Chmod(kanbanTarget, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Symlink(kanbanTarget, filepath.Join(home, ".local", "bin", "kanban")); err != nil {
 		t.Fatal(err)
 	}
+	preRODir := t.TempDir()
 	bindDir := filepath.Join(home, ".claude")
 	if err := os.MkdirAll(bindDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	roDir := t.TempDir()
 	sb := &Sandbox{Spec: Spec{
-		Dir:     t.TempDir(),
-		Binds:   []string{bindDir},
-		ROBinds: []string{roDir},
+		Dir:        t.TempDir(),
+		PreROBinds: []string{preRODir, filepath.Join(t.TempDir(), "missing-pre-ro")},
+		Binds:      []string{bindDir},
+		ROBinds:    []string{roDir},
 	}}
 	argv, err := sb.Args([]string{"true"}, "")
 	if err != nil {

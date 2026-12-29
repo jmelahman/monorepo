@@ -193,6 +193,15 @@ func (s *Sandbox) sandboxMounts() []mountOverlay {
 			mounts = append(mounts, mountOverlay{dest: p, source: p})
 		}
 	}
+	seenPreRO := map[string]bool{}
+	for _, b := range s.Spec.PreROBinds {
+		b = filepath.Clean(b)
+		if b == "" || seenPreRO[b] || !exists(b) {
+			continue
+		}
+		seenPreRO[b] = true
+		mounts = append(mounts, mountOverlay{dest: b, source: b})
+	}
 	for _, b := range s.Spec.Binds {
 		b = filepath.Clean(b)
 		if b == "" || !exists(b) {

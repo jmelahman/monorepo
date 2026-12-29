@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -388,7 +389,6 @@ func TestArgsMasksHomeAndDropsX11ByDefault(t *testing.T) {
 		".local/bin/tool",
 		".cargo/bin/cargo",
 		".cargo/config.toml",
-		".cargo/credentials.toml",
 		".rustup/toolchains/stable",
 		".config/nix/nix.conf",
 		".local/state/nix/profiles/profile",
@@ -397,12 +397,20 @@ func TestArgsMasksHomeAndDropsX11ByDefault(t *testing.T) {
 	for _, rel := range roFiles {
 		writeTestFile(t, filepath.Join(home, filepath.FromSlash(rel)), "data")
 	}
+	// Cargo credentials must not be mounted by default even when present.
+	cargoCreds := filepath.Join(home, ".cargo", "credentials.toml")
+	cargoCredsLegacy := filepath.Join(home, ".cargo", "credentials")
+	writeTestFile(t, cargoCreds, "[registry]\ntoken = \"secret\"\n")
+	writeTestFile(t, cargoCredsLegacy, "secret\n")
 	// Symlinked kanban CLI pointing into ~/.local/share/kanban/bin: only the
-	// resolved binary should be bound, never the directory holding kanban.db.
+	// resolved regular executable should be bound, never the directory holding kanban.db.
 	kanbanDB := filepath.Join(home, ".local", "share", "kanban", "kanban.db")
 	writeTestFile(t, kanbanDB, "secret-db")
 	kanbanServer := filepath.Join(home, ".local", "share", "kanban", "bin", "kanban-server")
-	writeTestFile(t, kanbanServer, "binary")
+	writeTestFile(t, kanbanServer, "#!/bin/sh\n")
+	if err := os.Chmod(kanbanServer, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	kanbanLink := filepath.Join(home, ".local", "bin", "kanban")
 	if err := os.Symlink(kanbanServer, kanbanLink); err != nil {
 		t.Fatal(err)
@@ -437,6 +445,9 @@ func TestArgsMasksHomeAndDropsX11ByDefault(t *testing.T) {
 		return -1
 	}
 
+	if !slices.Contains(args, "--unshare-pid") {
+		t.Fatalf("args %v missing --unshare-pid", args)
+	}
 	tmpfsHome := indexOf("--tmpfs", filepath.Clean(home))
 	if tmpfsHome == -1 {
 		t.Fatalf("args %v missing --tmpfs %s", args, home)
@@ -474,7 +485,6 @@ func TestArgsMasksHomeAndDropsX11ByDefault(t *testing.T) {
 		".local/bin",
 		".cargo/bin",
 		".cargo/config.toml",
-		".cargo/credentials.toml",
 		".rustup",
 		".config/nix",
 		".local/state/nix",
@@ -489,9 +499,11 @@ func TestArgsMasksHomeAndDropsX11ByDefault(t *testing.T) {
 	if idx := indexOf("--ro-bind", kanbanServer, kanbanServer); idx == -1 || idx < tmpfsHome {
 		t.Errorf("args missing --ro-bind for resolved kanban target %s", kanbanServer)
 	}
-	// Dangling symlink, secrets, and kanban database dir must not be mounted.
+	// Dangling symlink, Cargo credentials, secrets, and kanban database dir must not be mounted.
 	for _, forbidden := range []string{
 		filepath.Join(home, ".nix-profile"),
+		cargoCreds,
+		cargoCredsLegacy,
 		sshKey,
 		filepath.Dir(sshKey),
 		awsCreds,
@@ -521,6 +533,93 @@ func TestArgsMasksHomeAndDropsX11ByDefault(t *testing.T) {
 		if !found {
 			t.Errorf("explicit /tmp/.X11-unix ro_bind was dropped: %v", optArgs)
 		}
+	}
+}
+
+func TestDefaultHomeReadOnlyPathsRejectsSymlinkBypasses(t *testing.T) {
+	home := t.TempDir()
+	outside := t.TempDir()
+	writeTestFile(t, filepath.Join(outside, "gitconfig"), "[user]\n")
+	writeTestFile(t, filepath.Join(home, ".ssh", "config"), "secret\n")
+	writeTestFile(t, filepath.Join(home, ".local", "share", "kanban", "kanban.db"), "db\n")
+	if err := os.Chmod(filepath.Join(home, ".local", "share", "kanban", "kanban.db"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(home, ".cargo", "credentials.toml"), "token\n")
+	writeTestFile(t, filepath.Join(home, ".cargo", "credentials"), "token\n")
+
+	// Allowed: symlink to a regular file outside $HOME (e.g. /nix/store/...).
+	if err := os.Symlink(filepath.Join(outside, "gitconfig"), filepath.Join(home, ".gitconfig")); err != nil {
+		t.Fatal(err)
+	}
+	// Rejected: allowlisted entries symlinked to sensitive dirs or their ancestors.
+	for _, tc := range []struct {
+		rel    string
+		target string
+	}{
+		{".config/opencode", filepath.Join(home, ".ssh")},
+		{".cargo/config.toml", filepath.Join(home, ".ssh", "config")},
+		{".config/nix", filepath.Join(home, ".local", "share")},
+		{".rustup", filepath.Join(home, ".local", "share", "kanban")},
+	} {
+		dst := filepath.Join(home, filepath.FromSlash(tc.rel))
+		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(tc.target, dst); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Rejected: symlinked ~/.local/bin/kanban targeting kanban.db (even executable),
+	// a non-executable regular file, or a directory.
+	kanbanBinDir := filepath.Join(home, ".local", "share", "kanban", "bin")
+	nonExec := filepath.Join(kanbanBinDir, "not-exec")
+	writeTestFile(t, nonExec, "nope")
+	dirTarget := filepath.Join(kanbanBinDir, "subdir")
+	if err := os.MkdirAll(dirTarget, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	goodKanban := filepath.Join(kanbanBinDir, "kanban-server")
+	writeTestFile(t, goodKanban, "#!/bin/sh\n")
+	if err := os.Chmod(goodKanban, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	linkPath := filepath.Join(home, ".local", "bin", "kanban")
+	if err := os.MkdirAll(filepath.Dir(linkPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{
+		filepath.Join(home, ".local", "share", "kanban", "kanban.db"),
+		nonExec,
+		dirTarget,
+	} {
+		_ = os.Remove(linkPath)
+		if err := os.Symlink(bad, linkPath); err != nil {
+			t.Fatal(err)
+		}
+		got := defaultHomeReadOnlyPaths(home)
+		if slices.Contains(got, bad) {
+			t.Errorf("defaultHomeReadOnlyPaths accepted bad kanban target %q: %v", bad, got)
+		}
+		for _, badRel := range []string{".config/opencode", ".cargo/config.toml", ".config/nix", ".rustup", ".cargo/credentials.toml", ".cargo/credentials"} {
+			if slices.Contains(got, filepath.Join(home, filepath.FromSlash(badRel))) {
+				t.Errorf("defaultHomeReadOnlyPaths accepted bypass/credential entry %q: %v", badRel, got)
+			}
+		}
+		if !slices.Contains(got, filepath.Join(home, ".gitconfig")) {
+			t.Errorf("defaultHomeReadOnlyPaths dropped valid external symlink .gitconfig: %v", got)
+		}
+	}
+
+	// Accepted: regular executable under ~/.local/share/kanban/bin/.
+	_ = os.Remove(linkPath)
+	if err := os.Symlink(goodKanban, linkPath); err != nil {
+		t.Fatal(err)
+	}
+	got := defaultHomeReadOnlyPaths(home)
+	if !slices.Contains(got, goodKanban) {
+		t.Errorf("defaultHomeReadOnlyPaths dropped valid kanban target %q: %v", goodKanban, got)
 	}
 }
 
@@ -567,6 +666,7 @@ func TestDefaultSandboxMasksHomeAtRuntime(t *testing.T) {
 	writeTestFile(t, filepath.Join(home, ".local", "share", "kanban", "kanban.db"), "db-secret")
 	writeTestFile(t, filepath.Join(home, ".gitconfig"), "[user]\n\tname = Test\n")
 	writeTestFile(t, filepath.Join(home, ".cargo", "config.toml"), "[build]\n")
+	writeTestFile(t, filepath.Join(home, ".cargo", "credentials.toml"), "token = \"secret\"\n")
 	kanbanServer := filepath.Join(home, ".local", "share", "kanban", "bin", "kanban-server")
 	writeTestFile(t, kanbanServer, "#!/bin/sh\necho kanban-ok\n")
 	if err := os.Chmod(kanbanServer, 0o755); err != nil {
@@ -586,15 +686,19 @@ func TestDefaultSandboxMasksHomeAtRuntime(t *testing.T) {
 		Binds:   append([]string{worktree, repoGit, boardDir}, HomeBinds(home)...),
 		ROBinds: []string{gitConfig},
 	}}
-	ctx := context.Background()
-	if _, err := sb.Run(ctx, []string{"true"}, worktree); err != nil {
-		t.Skipf("bwrap cannot run in this environment: %v", err)
+	// Probe bwrap capability separately so regressions in the hardened spec
+	// fail the test instead of silently skipping.
+	if out, err := exec.Command("bwrap", "--unshare-pid", "--ro-bind", "/", "/", "true").CombinedOutput(); err != nil {
+		t.Skipf("bwrap cannot run in this environment: %v: %s", err, strings.TrimSpace(string(out)))
 	}
+	ctx := context.Background()
 	script := `
 set -e
 test ! -e "$HOME/.ssh/secret"
 test ! -e "$HOME/.local/share/kanban/kanban.db"
+test ! -e "$HOME/.cargo/credentials.toml"
 test ! -e /tmp/.X11-unix
+test ! -e "/proc/$4"
 test -r "$HOME/.gitconfig"
 test -r "$HOME/.cargo/config.toml"
 test "$( "$HOME/.local/bin/kanban" )" = "kanban-ok"
@@ -602,7 +706,8 @@ touch "$1/ok" "$2/ok" "$HOME/.claude/ok" "$HOME/.codex/ok" "$HOME/.gemini/ok" "$
 ! sh -c 'echo bad >> "$1"' _ "$3" 2>/dev/null
 echo all-ok
 `
-	out, err := sb.Run(ctx, []string{"sh", "-c", script, "sh", worktree, boardDir, gitConfig}, worktree)
+	hostPID := strconv.Itoa(os.Getpid())
+	out, err := sb.Run(ctx, []string{"sh", "-c", script, "sh", worktree, boardDir, gitConfig, hostPID}, worktree)
 	if err != nil {
 		t.Fatalf("runtime home-mask check failed: %v\nout: %s", err, out)
 	}

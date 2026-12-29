@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -284,5 +285,90 @@ func TestAgentsBinDirROBoundInDefaultProfileOnly(t *testing.T) {
 	}
 	if slices.Contains(rWorker.ROBinds, agentsBin) {
 		t.Errorf("restricted worker ROBinds = %v, unexpectedly added %q", rWorker.ROBinds, agentsBin)
+	}
+}
+
+func TestStandaloneSpecKeepsCheckoutReadOnlyUnderMaskedHome(t *testing.T) {
+	// Place home outside /tmp when possible so bwrap's private /tmp does not
+	// hide the test checkout.
+	var base string
+	for _, candidate := range []string{"/var/tmp", "/dev/shm"} {
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			//nolint:usetesting // bwrap mounts a private /tmp, so fixtures must live outside it.
+			if d, err := os.MkdirTemp(candidate, "kanban-standalone-ro-*"); err == nil {
+				base = d
+				t.Cleanup(func() { _ = os.RemoveAll(d) })
+				break
+			}
+		}
+	}
+	if base == "" {
+		base = t.TempDir()
+	}
+	home := filepath.Join(base, "home")
+	repo := filepath.Join(home, "code", "project")
+	boardDir := filepath.Join(repo, ".board")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(boardDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	readme := filepath.Join(repo, "README.md")
+	if err := os.WriteFile(readme, []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("TMPDIR", "/tmp")
+	t.Setenv("KANBAN_CONFIG", filepath.Join(base, "missing.toml"))
+
+	store, err := db.Open(filepath.Join(base, "kanban.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	board := &db.Board{Name: "Proj", Slug: "proj", RepoPath: repo, BaseBranch: "main"}
+	if err := store.CreateBoard(context.Background(), board); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{store: store, stateDir: filepath.Join(base, "state")}
+
+	spec, err := m.StandaloneSpec(context.Background(), board, repo, []string{boardDir}, nil, "director-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(spec.PreROBinds, repo) {
+		t.Fatalf("StandaloneSpec PreROBinds = %v, missing read-only checkout %q", spec.PreROBinds, repo)
+	}
+	if slices.Contains(spec.Binds, repo) {
+		t.Fatalf("StandaloneSpec Binds = %v, unexpectedly mounted checkout %q read-write", spec.Binds, repo)
+	}
+	if !slices.Contains(spec.Binds, boardDir) {
+		t.Fatalf("StandaloneSpec Binds = %v, missing writable board dir %q", spec.Binds, boardDir)
+	}
+
+	// Director-shell style passes repo in binds: it must stay writable.
+	shellSpec, err := m.StandaloneSpec(context.Background(), board, repo, []string{repo}, nil, "director-shell-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(shellSpec.PreROBinds, repo) {
+		t.Fatalf("director-shell PreROBinds = %v, should not downgrade writable checkout %q", shellSpec.PreROBinds, repo)
+	}
+
+	if err := sandbox.Available(); err != nil {
+		t.Skipf("bwrap not available: %v", err)
+	}
+	if out, err := exec.Command("bwrap", "--unshare-pid", "--ro-bind", "/", "/", "true").CombinedOutput(); err != nil {
+		t.Skipf("bwrap cannot run in this environment: %v: %s", err, strings.TrimSpace(string(out)))
+	}
+	sb := &sandbox.Sandbox{ID: "standalone-ro-test", Spec: spec}
+	script := `set -e; test "$(cat "$1")" = "hello"; ! sh -c 'echo x >> "$1"' _ "$1" 2>/dev/null; touch "$2/note.md"; echo ok`
+	out, err := sb.Run(context.Background(), []string{"sh", "-c", script, "sh", readme, boardDir}, repo)
+	if err != nil {
+		t.Fatalf("director/staff standalone sandbox checkout check failed: %v\nout: %s", err, out)
+	}
+	if strings.TrimSpace(out) != "ok" {
+		t.Fatalf("unexpected output: %q", out)
 	}
 }

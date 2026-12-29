@@ -355,6 +355,10 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 		}
 		spec.StateHome = home
 	}
+	// Keep the checkout and working directory visible read-only when $HOME is
+	// masked (or replaced by a restricted state home), mounted before Binds so
+	// .board/ and any caller-requested writable paths overlay them read-write.
+	appendStandalonePreROBinds(&spec, paths, dir, binds)
 	spec.Binds = append(spec.Binds, binds...)
 	if paths.HasRepo {
 		// Role binds (the board shell) may include the repo's .git writable;
@@ -410,6 +414,30 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 	applySessionPath(spec.Env, home, spec)
 	applyAgentsBinPath(spec.Env)
 	return spec, nil
+}
+
+func appendStandalonePreROBinds(spec *sandbox.Spec, paths ResolvedPaths, dir string, binds []string) {
+	add := func(p string) {
+		if p == "" {
+			return
+		}
+		cp := filepath.Clean(p)
+		for _, b := range binds {
+			if b != "" && filepath.Clean(b) == cp {
+				return
+			}
+		}
+		for _, existing := range spec.PreROBinds {
+			if filepath.Clean(existing) == cp {
+				return
+			}
+		}
+		spec.PreROBinds = append(spec.PreROBinds, cp)
+	}
+	if paths.HasRepo {
+		add(paths.RepoPath)
+	}
+	add(dir)
 }
 
 func prepareStandaloneCaches(ctx context.Context, boardID int64, home, repoPath, root string, hasRepo, direct bool) {

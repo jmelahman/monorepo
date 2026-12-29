@@ -41,6 +41,10 @@ import (
 type Spec struct {
 	// Dir is the default working directory: the session's project root.
 	Dir string
+	// PreROBinds are host paths mounted read-only before Binds, so writable
+	// role paths (such as a board's .board/ inside a read-only repo checkout)
+	// can overlay them read-write. Missing paths are skipped.
+	PreROBinds []string
 	// Binds are host paths mounted read-write at the same path. Missing
 	// paths are skipped.
 	Binds []string
@@ -106,8 +110,10 @@ var DefaultHomeBinds = []string{
 // DefaultHomeReadOnlyBinds are the minimal paths under $HOME mounted read-only
 // over the masked tmpfs $HOME in the default sandbox profile: git identity and
 // ignore rules, OpenCode's read-only config, user tool bins on PATH, Cargo's
-// read-only config/credentials and Rustup toolchains, and Nix user config and
-// profiles. Missing entries and dangling symlinks are skipped.
+// read-only config and Rustup toolchains, and Nix user config and profiles.
+// Cargo credentials (.cargo/credentials, .cargo/credentials.toml) are omitted
+// by default so registry tokens are not exposed unless opted in via
+// [sandbox].ro_binds. Missing entries and dangling symlinks are skipped.
 var DefaultHomeReadOnlyBinds = []string{
 	".gitconfig",
 	".config/git/config",
@@ -117,8 +123,6 @@ var DefaultHomeReadOnlyBinds = []string{
 	".cargo/bin",
 	".cargo/config.toml",
 	".cargo/config",
-	".cargo/credentials.toml",
-	".cargo/credentials",
 	".rustup",
 	".config/nix",
 	".local/state/nix",
@@ -1361,6 +1365,11 @@ func (s *Spec) Validate() error {
 		if err != nil {
 			return fmt.Errorf("restricted sandbox: resolve $HOME %q: %w", home, err)
 		}
+		for _, b := range s.PreROBinds {
+			if err := validateRestrictedBind(s.StateHome, resolvedHome, "pre_ro_bind", b); err != nil {
+				return err
+			}
+		}
 		for _, b := range s.Binds {
 			if err := validateRestrictedBind(s.StateHome, resolvedHome, "bind", b); err != nil {
 				return err
@@ -1480,6 +1489,7 @@ func (s *Sandbox) Args(argv []string, dir string) ([]string, error) {
 	}
 	args := []string{
 		"bwrap",
+		"--unshare-pid",
 		"--die-with-parent",
 		"--ro-bind", "/", "/",
 		"--dev-bind", "/dev", "/dev",
@@ -1515,6 +1525,15 @@ func (s *Sandbox) Args(argv []string, dir string) ([]string, error) {
 		for _, p := range defaultHomeReadOnlyPaths(home) {
 			args = append(args, "--ro-bind", p, p)
 		}
+	}
+	seenPreRO := map[string]bool{}
+	for _, b := range s.Spec.PreROBinds {
+		b = filepath.Clean(b)
+		if b == "" || seenPreRO[b] || !exists(b) {
+			continue
+		}
+		seenPreRO[b] = true
+		args = append(args, "--ro-bind", b, b)
 	}
 	seen := map[string]bool{}
 	for _, b := range s.Spec.Binds {
@@ -1750,15 +1769,77 @@ func maskableHomeDir() string {
 	return home
 }
 
+// sensitiveHomePaths are directories and files under $HOME that must never be
+// exposed by defaultHomeReadOnlyPaths even if an allowlisted entry is replaced
+// by a symlink pointing to them or to an ancestor directory.
+var sensitiveHomePaths = []string{
+	".ssh",
+	".aws",
+	".gnupg",
+	".password-store",
+	".config/gh",
+	".config/gcloud",
+	".config/op",
+	".kube",
+	".docker",
+	".netrc",
+	".local/share/keyrings",
+	".local/share/kanban",
+}
+
+func overlapsSensitiveHomePath(home, resolved string) bool {
+	if resolved == home || pathEqualsOrAncestor(resolved, home) {
+		return true
+	}
+	for _, rel := range sensitiveHomePaths {
+		sens := filepath.Join(home, filepath.FromSlash(rel))
+		if pathEqualsOrAncestor(resolved, sens) || pathEqualsOrAncestor(sens, resolved) {
+			return true
+		}
+	}
+	return false
+}
+
+func allowedKanbanTarget(home, resolvedHome, resolved string) bool {
+	info, err := os.Stat(resolved)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 {
+		return false
+	}
+	inHome := pathEqualsOrAncestor(home, resolved) && resolved != home
+	inResolvedHome := resolvedHome != home && pathEqualsOrAncestor(resolvedHome, resolved) && resolved != resolvedHome
+	if !inHome && !inResolvedHome {
+		return false
+	}
+	for _, h := range []string{home, resolvedHome} {
+		kanbanData := filepath.Join(h, ".local", "share", "kanban")
+		kanbanBin := filepath.Join(kanbanData, "bin")
+		if pathEqualsOrAncestor(kanbanData, resolved) {
+			return pathEqualsOrAncestor(kanbanBin, resolved) && resolved != kanbanBin
+		}
+	}
+	if overlapsSensitiveHomePath(home, resolved) {
+		return false
+	}
+	if resolvedHome != home && overlapsSensitiveHomePath(resolvedHome, resolved) {
+		return false
+	}
+	return true
+}
+
 // defaultHomeReadOnlyPaths returns the existing DefaultHomeReadOnlyBinds under
-// home, plus the resolved target of ~/.local/bin/kanban when it lives strictly
-// under home (so the symlinked CLI works without exposing the directory that
-// holds the live kanban database).
+// home whose resolved targets do not overlap sensitive home directories, plus
+// the resolved target of ~/.local/bin/kanban when it is a regular executable
+// file strictly under home (and, inside ~/.local/share/kanban, strictly under
+// bin/ so the live kanban database directory is never exposed).
 func defaultHomeReadOnlyPaths(home string) []string {
 	if home == "" {
 		return nil
 	}
 	home = filepath.Clean(home)
+	resolvedHome := home
+	if rh, err := filepath.EvalSymlinks(home); err == nil {
+		resolvedHome = filepath.Clean(rh)
+	}
 	out := make([]string, 0, len(DefaultHomeReadOnlyBinds)+1)
 	seen := map[string]bool{}
 	add := func(p string) {
@@ -1773,10 +1854,25 @@ func defaultHomeReadOnlyPaths(home string) []string {
 		out = append(out, p)
 	}
 	for _, rel := range DefaultHomeReadOnlyBinds {
-		add(filepath.Join(home, filepath.FromSlash(rel)))
+		candidate := filepath.Join(home, filepath.FromSlash(rel))
+		resolved, err := filepath.EvalSymlinks(candidate)
+		if err != nil {
+			continue
+		}
+		resolved = filepath.Clean(resolved)
+		if overlapsSensitiveHomePath(home, resolved) {
+			continue
+		}
+		if resolvedHome != home && overlapsSensitiveHomePath(resolvedHome, resolved) {
+			continue
+		}
+		add(candidate)
 	}
 	if resolved, err := filepath.EvalSymlinks(filepath.Join(home, ".local", "bin", "kanban")); err == nil {
-		add(resolved)
+		resolved = filepath.Clean(resolved)
+		if allowedKanbanTarget(home, resolvedHome, resolved) {
+			add(resolved)
+		}
 	}
 	return out
 }
