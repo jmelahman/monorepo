@@ -85,13 +85,16 @@ public:
 	void Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 	          const TArray<FVector>& OtherRiders, const FRideRoadView& Road, bool bGullZone = true);
 	void Shutdown();
+	static void AddReferencedObjects(UObject* InThis, FReferenceCollector& Collector);
 
 private:
 	UPROPERTY(Transient) TObjectPtr<URideCattle> Cattle;
 
+	// Plain C++ structs below are NOT USTRUCT()s; all UObject pointers inside them are rooted via
+	// URideWorldLife::AddReferencedObjects rather than ignored inner UPROPERTY annotations.
 	struct FWalkerRig
 	{
-		UPROPERTY(Transient) TObjectPtr<USkeletalMesh> Mesh;
+		TObjectPtr<USkeletalMesh> Mesh;
 		TArray<FTransform> RestPose; // component space bind pose
 		int32 Pelvis = INDEX_NONE;
 		int32 Spine1 = INDEX_NONE;
@@ -115,7 +118,7 @@ private:
 
 	struct FWalkerSlot
 	{
-		UPROPERTY(Transient) TObjectPtr<UPoseableMeshComponent> Comp;
+		TObjectPtr<UPoseableMeshComponent> Comp;
 		int32 RigIdx = INDEX_NONE;
 		int32 AgentId = INDEX_NONE;
 		bool bVisible = false;
@@ -132,7 +135,7 @@ private:
 
 	struct FCarWheelSpec
 	{
-		UPROPERTY(Transient) TObjectPtr<UStaticMesh> Mesh;
+		TObjectPtr<UStaticMesh> Mesh;
 		FVector HubLocalCm = FVector::ZeroVector;
 		double UnscaledRadiusM = 0.35;
 		double MeshYawDeg = 0.0;
@@ -150,14 +153,14 @@ private:
 
 	struct FCarWheelRig
 	{
-		UPROPERTY(Transient) TObjectPtr<USceneComponent> Pivot;
-		UPROPERTY(Transient) TObjectPtr<UStaticMeshComponent> Mesh;
+		TObjectPtr<USceneComponent> Pivot;
+		TObjectPtr<UStaticMeshComponent> Mesh;
 		double ScaledRadiusM = 0.35;
 	};
 
 	struct FCarSlot
 	{
-		UPROPERTY(Transient) TObjectPtr<USceneComponent> Root;
+		TObjectPtr<USceneComponent> Root;
 		TArray<TObjectPtr<UStaticMeshComponent>> AllMeshes;
 		TArray<TObjectPtr<UMaterialInstanceDynamic>> BodyMids;
 		TArray<TObjectPtr<UMaterialInstanceDynamic>> TrimMids;
@@ -254,8 +257,8 @@ private:
 
 	struct FBird
 	{
-		UPROPERTY() TObjectPtr<UProceduralMeshComponent> Mesh;
-		UPROPERTY() TObjectPtr<UPoseableMeshComponent> GullComp;
+		TObjectPtr<UProceduralMeshComponent> Mesh;
+		TObjectPtr<UPoseableMeshComponent> GullComp;
 		FVector Center = FVector::ZeroVector;
 		float Radius = 9000.f;      // cm
 		float Altitude = 4000.f;    // cm above Center.Z

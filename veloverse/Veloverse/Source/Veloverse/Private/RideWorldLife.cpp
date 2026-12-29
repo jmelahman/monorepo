@@ -345,7 +345,12 @@ void PoseWalker(UPoseableMeshComponent& Body, const TArray<FTransform>& Rest, in
 		Aim(LowerArmIdx[SideIdx], HandIdx[SideIdx], Elbow, Elbow + FVector(1.25 * Sweep + 0.16, Side * 0.02, -1));
 	}
 
-	const FReferenceSkeleton& Ref = Body.GetSkinnedAsset()->GetRefSkeleton();
+	const USkinnedAsset* SkinnedAsset = Body.GetSkinnedAsset();
+	if (!IsValid(SkinnedAsset))
+	{
+		return;
+	}
+	const FReferenceSkeleton& Ref = SkinnedAsset->GetRefSkeleton();
 	const TArray<FTransform>& Bind = Ref.GetRefBonePose();
 	for (int32 I = 1; I < Posed.Num(); ++I)
 	{
@@ -386,6 +391,71 @@ void FRideCyclistVisual::SetActive(bool bVisible, bool bCastShadow)
 	}
 }
 
+void URideWorldLife::AddReferencedObjects(UObject* InThis, FReferenceCollector& Collector)
+{
+	URideWorldLife* This = CastChecked<URideWorldLife>(InThis);
+	Super::AddReferencedObjects(InThis, Collector);
+
+	for (FWalkerRig& Rig : This->WalkerRigs)
+	{
+		Collector.AddReferencedObject(Rig.Mesh, This);
+	}
+	for (FWalkerSlot& Slot : This->WalkerPool)
+	{
+		Collector.AddReferencedObject(Slot.Comp, This);
+	}
+	for (FCyclistSlot& Slot : This->CyclistPool)
+	{
+		Collector.AddReferencedObject(Slot.Visual.Bike, This);
+		for (TObjectPtr<UStaticMeshComponent>& Part : Slot.Visual.Parts)
+		{
+			Collector.AddReferencedObject(Part, This);
+		}
+		Collector.AddReferencedObject(Slot.Visual.Rider, This);
+		for (TObjectPtr<UMaterialInstanceDynamic>& Mid : Slot.Visual.KitMids)
+		{
+			Collector.AddReferencedObject(Mid, This);
+		}
+	}
+	for (FCarArchetype& Arch : This->CarArchetypes)
+	{
+		for (TObjectPtr<UStaticMesh>& Mesh : Arch.BodyMeshes)
+		{
+			Collector.AddReferencedObject(Mesh, This);
+		}
+		for (FCarWheelSpec& Wheel : Arch.Wheels)
+		{
+			Collector.AddReferencedObject(Wheel.Mesh, This);
+		}
+	}
+	for (FCarSlot& Slot : This->CarPool)
+	{
+		Collector.AddReferencedObject(Slot.Root, This);
+		for (TObjectPtr<UStaticMeshComponent>& Mesh : Slot.AllMeshes)
+		{
+			Collector.AddReferencedObject(Mesh, This);
+		}
+		for (TObjectPtr<UMaterialInstanceDynamic>& Mid : Slot.BodyMids)
+		{
+			Collector.AddReferencedObject(Mid, This);
+		}
+		for (TObjectPtr<UMaterialInstanceDynamic>& Mid : Slot.TrimMids)
+		{
+			Collector.AddReferencedObject(Mid, This);
+		}
+		for (FCarWheelRig& Wheel : Slot.Wheels)
+		{
+			Collector.AddReferencedObject(Wheel.Pivot, This);
+			Collector.AddReferencedObject(Wheel.Mesh, This);
+		}
+	}
+	for (FBird& Bird : This->Birds)
+	{
+		Collector.AddReferencedObject(Bird.Mesh, This);
+		Collector.AddReferencedObject(Bird.GullComp, This);
+	}
+}
+
 void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& InitialFocus)
 {
 	if (!World || !Owner)
@@ -393,6 +463,17 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 		return;
 	}
 	BoatGroups.Reset();
+	for (FBird& B : Birds)
+	{
+		if (B.Mesh)
+		{
+			B.Mesh->DestroyComponent();
+		}
+		if (B.GullComp)
+		{
+			B.GullComp->DestroyComponent();
+		}
+	}
 	Birds.Reset();
 	ScannedPropSources.Reset();
 	ScannedTrafficSources.Reset();
@@ -654,7 +735,10 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 			Comp->SetMobility(EComponentMobility::Movable);
 			Comp->SetCastShadow(false);
 			Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			Comp->SetSkinnedAssetAndUpdate(GullMesh);
+			if (IsValid(GullMesh))
+			{
+				Comp->SetSkinnedAssetAndUpdate(GullMesh);
+			}
 			Comp->SetUsingAbsoluteLocation(true);
 			Comp->SetUsingAbsoluteRotation(true);
 			Comp->SetUsingAbsoluteScale(true);
@@ -950,6 +1034,10 @@ void URideWorldLife::BuildPools(ARidePawn* Owner, const FQualityConfig& Cfg)
 		for (int32 I = 0; I < Cfg.MaxVisibleWalkers; ++I)
 		{
 			const int32 RigIdx = I % WalkerRigs.Num();
+			if (!WalkerRigs.IsValidIndex(RigIdx) || !IsValid(WalkerRigs[RigIdx].Mesh))
+			{
+				continue;
+			}
 			UPoseableMeshComponent* Comp = NewObject<UPoseableMeshComponent>(Owner);
 			Comp->SetMobility(EComponentMobility::Movable);
 			Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -3150,7 +3238,7 @@ void URideWorldLife::TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, co
 				WalkerPool[S].AgentId = INDEX_NONE;
 				WalkerPool[S].bVisible = false;
 				WalkerPool[S].bShadow = false;
-				if (WalkerPool[S].Comp)
+				if (IsValid(WalkerPool[S].Comp))
 				{
 					WalkerPool[S].Comp->SetVisibility(false, true);
 					WalkerPool[S].Comp->SetCastShadow(false);
@@ -3183,17 +3271,25 @@ void URideWorldLife::TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, co
 				}
 			}
 			// No free slot wears it: change the slot's mesh rather than the walker's outfit.
-			if (Pick != INDEX_NONE && WalkerPool[Pick].RigIdx != WantRig && WalkerPool[Pick].Comp)
+			if (Pick != INDEX_NONE && WalkerPool[Pick].RigIdx != WantRig)
 			{
-				WalkerPool[Pick].Comp->SetSkinnedAssetAndUpdate(WalkerRigs[WantRig].Mesh);
-				WalkerPool[Pick].RigIdx = WantRig;
+				if (IsValid(WalkerPool[Pick].Comp) && WalkerRigs.IsValidIndex(WantRig) &&
+				    IsValid(WalkerRigs[WantRig].Mesh))
+				{
+					WalkerPool[Pick].Comp->SetSkinnedAssetAndUpdate(WalkerRigs[WantRig].Mesh);
+					WalkerPool[Pick].RigIdx = WantRig;
+				}
+				else
+				{
+					Pick = INDEX_NONE;
+				}
 			}
 			if (Pick != INDEX_NONE)
 			{
 				KeepSlot[Pick] = true;
 				WalkerPool[Pick].AgentId = A.Id;
 				WalkerPool[Pick].bVisible = true;
-				if (WalkerPool[Pick].Comp)
+				if (IsValid(WalkerPool[Pick].Comp))
 				{
 					WalkerPool[Pick].Comp->SetVisibility(true, true);
 				}
@@ -3210,7 +3306,7 @@ void URideWorldLife::TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, co
 		for (int32 S = 0; S < WalkerPool.Num(); ++S)
 		{
 			FWalkerSlot& Slot = WalkerPool[S];
-			if (!Slot.bVisible || !Slot.Comp)
+			if (!Slot.bVisible || !IsValid(Slot.Comp))
 			{
 				continue;
 			}
@@ -3247,6 +3343,10 @@ void URideWorldLife::TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, co
 				const FWorldPose P = LakefrontSim.PoseOf(Agents[Mate]);
 				PartnerWorld = FVector(P.Pos.X * 100.0, P.Pos.Y * 100.0, P.Pos.Z * 100.0);
 				GlancePtr = &PartnerWorld;
+			}
+			if (!WalkerRigs.IsValidIndex(Slot.RigIdx) || !IsValid(Slot.Comp->GetSkinnedAsset()))
+			{
+				continue;
 			}
 			const FWalkerRig& Rig = WalkerRigs[Slot.RigIdx];
 			PoseWalker(*Slot.Comp, Rig.RestPose, Rig.Pelvis, Rig.Spine1, Rig.Spine2, Rig.Spine3, Rig.Neck, Rig.Head,
