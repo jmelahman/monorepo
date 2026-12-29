@@ -156,14 +156,45 @@ int main()
 	      PassFlurry(1, MorningMistFraction(SeaMistDensity, 0.6f), 240, 8) == 0, "region, night and weather gates");
 
 	// Exposure is Vael-only, even where the two regions share morning mist.
-	const auto Lift = [](double X, double Y, float Mist = SeaMistDensity, float Cloud = 0.f) {
-		return VaelMorningLift(X, Y, "harbour_isle", Mist, Cloud);
+	const auto Lift = [](double X, double Y, float Mist = SeaMistDensity, float Cloud = 0.f, int Preset = 1) {
+		return VaelMorningLift(X, Y, "harbour_isle", Mist, Cloud, RideDayBlend(false, Preset, 0.f).MorningEnvelope);
 	};
 	Check(Near(Lift(VaelClimbX, VaelClimbY), 0.45f), "approved Vael lift");
+	for (int Preset : {0, 2, 3})
+	{
+		Check(Lift(VaelClimbX, VaelClimbY, SeaMistDensity, 0.f, Preset) == 0.f,
+		      "level sky, fixed midday and evening exclude lift even with mist");
+	}
+	// LateMorning blends 35% toward Midday. Its remaining mist crosses both
+	// day-part boundaries, but the local exposure must not.
+	const auto AutoLift = [&](float Seconds) {
+		const auto Day = RideDayBlend(true, 0, Seconds);
+		const float Mist = SeaMistDensity * 0.65f * (Day.From == 1 ? 1.f - Day.T : Day.From == 3 ? Day.T : 0.f);
+		return VaelMorningLift(VaelClimbX, VaelClimbY, "harbour_isle", Mist, 0.f, Day.MorningEnvelope);
+	};
+	const auto Out = RideDayBlend(true, 0, 585.f);
+	Check(Out.DayPart == 2 && Near(Out.T, 0.5f) && AutoLift(585.f) == 0.f, "no midday lift at 9:45");
+	const auto Back = RideDayBlend(true, 0, 3546.149f);
+	Check(Back.DayPart == 3 && Near(Back.T, 0.4f) && AutoLift(3546.149f) == 0.f, "no evening lift on return");
+	Check(AutoLift(240.f) > 0.f && AutoLift(3750.f) > 0.f, "both Auto morning legs lift");
+	Check(Near(AutoLift(0.f), 0.2925f) && Near(AutoLift(3899.f), AutoLift(3900.f)) &&
+	      Near(AutoLift(3900.f), AutoLift(3901.f)), "continuous late morning at loop wrap");
+	// Walk both sides of each cutoff and the wrap at one-second resolution.
+	float LastLift = AutoLift(0.f);
+	for (int Second = 1; Second <= 3901; ++Second)
+	{
+		const float Now = AutoLift(Second);
+		if (Second >= 467 && Second <= 3567)
+		{
+			Check(Now == 0.f, "no lift throughout Auto midday and evening");
+		}
+		Check(std::fabs(Now - LastLift) < 0.003f, "continuous Auto lift");
+		LastLift = Now;
+	}
 	Check(Near(Lift(VaelClimbX, VaelClimbY, SeaMistDensity / 2), 0.225f), "half morning fade");
 	Check(Lift(VaelClimbX, VaelClimbY, 0.f) == 0 && Lift(VaelClimbX, VaelClimbY, SeaMistDensity, 0.6f) == 0,
 	      "no lift at midday, evening, night or under cloud");
-	Check(VaelMorningLift(VaelClimbX, VaelClimbY, "central_park", SeaMistDensity, 0.f) == 0, "other map");
+	Check(VaelMorningLift(VaelClimbX, VaelClimbY, "central_park", SeaMistDensity, 0.f, 1.f) == 0, "other map");
 	for (const auto& Spot : UnchangedSpots)
 	{
 		Check(Lift(Spot[0], Spot[1]) == 0, "no exposure change outside Vael");

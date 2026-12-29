@@ -93,17 +93,50 @@ inline float MorningMistFraction(float DaylightMist, float Cloud)
 	return ByTime * ClearSky;
 }
 
+// Auto mist overlaps Midday and Evening. Fade exposure inside the same
+// day-part cutoffs used by the ride, without shortening the sky or fog blends.
+struct FRideDayBlend
+{
+	int DayPart;
+	float MorningEnvelope;
+	float T;
+	int From; // Auto blend starts at 1 late morning, 2 midday or 3 evening.
+};
+
+inline FRideDayBlend RideDayBlend(bool Auto, int Preset, float Seconds)
+{
+	if (!Auto)
+	{
+		return {Preset, Preset == 1 ? 1.f : 0.f, 0.f, Preset};
+	}
+	const float Phase = std::fmod(std::max(0.f, Seconds) / (65.f * 60.f), 1.f);
+	if (Phase < 0.30f)
+	{
+		constexpr float EndMorning = 0.35f;
+		const float T = MistSmoothStep(0.f, 0.30f, Phase);
+		return {T < EndMorning ? 1 : 2, 1.f - MistSmoothStep(0.f, EndMorning, T), T, 1};
+	}
+	if (Phase < 0.84f)
+	{
+		const float T = MistSmoothStep(0.30f, 0.84f, Phase);
+		return {T > 0.65f ? 3 : 2, 0.f, T, 2};
+	}
+	constexpr float StartMorning = 0.45f;
+	const float T = MistSmoothStep(0.84f, 1.f, Phase);
+	return {T < StartMorning ? 3 : 1, MistSmoothStep(StartMorning, 1.f, T), T, 3};
+}
+
 // The mist continues into Frostholm; the exposure lift must finish on the
 // Vael side of High Pass (-2892, -4020 m). D.Mist blends continuously in Auto.
 inline float VaelMorningLift(double WorldXCm, double WorldYCm, std::string_view MapId,
-                             float DaylightMist, float Cloud)
+                             float DaylightMist, float Cloud, float MorningEnvelope)
 {
 	const float X = static_cast<float>(WorldXCm * 0.01);
 	const float Y = static_cast<float>(WorldYCm * 0.01);
 	const float Pass = 1.f - MistSmoothStep(-3700.f, -2900.f, X);
 	const float Fjord = MistSmoothStep(-4000.f, -3200.f, Y);
 	return 0.45f * VaelMistWeight(WorldXCm, WorldYCm, MapId) * Pass * Fjord *
-	       MorningMistFraction(DaylightMist, Cloud);
+	       MorningMistFraction(DaylightMist, Cloud) * MorningEnvelope;
 }
 
 // Thin banks drift across the upper road, leaving lulls even for a stationary

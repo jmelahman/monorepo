@@ -7094,7 +7094,8 @@ void ARidePawn::ApplyWeather()
 		W.Sky = 0.95f;
 		Azimuth = 110.f;
 	}
-	int32 EffectiveDayPart = Profile.TimeOfDay;
+	const auto DayBlend = Veloverse::RideDayBlend(bAutoDay, Profile.TimeOfDay, Elapsed);
+	const int32 EffectiveDayPart = DayBlend.DayPart;
 	bool bHasBlendedDaylight = false;
 	FDaylight BlendedDaylight = {};
 	if (bAutoDay)
@@ -7107,30 +7108,24 @@ void ARidePawn::ApplyWeather()
 		const FDaylight Midday = DaylightFor(2, 40.f);
 		const FDaylight Evening = DaylightFor(3, 11.f);
 		const FDaylight LateMorning = LerpDaylight(Morning, Midday, 0.35f);
-		const float Phase = FMath::Fmod(FMath::Max(0.f, Elapsed) / (65.f * 60.f), 1.f);
-		if (Phase < 0.30f)
+		const float T = DayBlend.T;
+		if (DayBlend.From == 1)
 		{
-			const float T = FMath::SmoothStep(0.f, 0.30f, Phase);
 			W.Elevation = FMath::Lerp(25.f, 40.f, T);
 			Azimuth += FMath::Lerp(-35.f, 0.f, T);
 			BlendedDaylight = LerpDaylight(LateMorning, Midday, T);
-			EffectiveDayPart = T < 0.35f ? 1 : 2;
 		}
-		else if (Phase < 0.84f)
+		else if (DayBlend.From == 2)
 		{
-			const float T = FMath::SmoothStep(0.30f, 0.84f, Phase);
 			W.Elevation = FMath::Lerp(40.f, 11.f, T);
 			Azimuth += FMath::Lerp(0.f, 65.f, T);
 			BlendedDaylight = LerpDaylight(Midday, Evening, T);
-			EffectiveDayPart = T > 0.65f ? 3 : 2;
 		}
 		else
 		{
-			const float T = FMath::SmoothStep(0.84f, 1.f, Phase);
 			W.Elevation = FMath::Lerp(11.f, 25.f, T);
 			Azimuth += FMath::Lerp(65.f, -35.f, T);
 			BlendedDaylight = LerpDaylight(Evening, LateMorning, T);
-			EffectiveDayPart = T < 0.45f ? 3 : 1;
 		}
 		bHasBlendedDaylight = true;
 		if (Profile.Weather != 0)
@@ -7448,8 +7443,8 @@ void ARidePawn::ApplyWeather()
 		float Eve = 0.75f;
 		const bool bOverrideLift = FParse::Value(FCommandLine::Get(), TEXT("RideEveningLift="), Eve);
 		// Keep explicit capture overrides absolute, including the original 1.20 EV preview.
-		const float LocalLift = bNight || bOverrideLift ? 0.f : Veloverse::VaelMorningLift(
-		    RiderPos.X, RiderPos.Y, CurrentMap().Id, MistAmount, Cloud);
+		const float LocalLift = (bNight || bOverrideLift) ? 0.f : Veloverse::VaelMorningLift(
+		    RiderPos.X, RiderPos.Y, CurrentMap().Id, MistAmount, Cloud, DayBlend.MorningEnvelope);
 		const float LowSunFrac = 1.f - FMath::SmoothStep(10.f, 22.f, W.Elevation);
 		const bool bLowSun = !bOwn && Profile.Weather < 2 && LowSunFrac > 0.01f;
 		float NightBiasExtra = 0.f;
