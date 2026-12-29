@@ -2,6 +2,7 @@
   imports = [
     ./hardware-configuration.nix
     ../../modules/desktop.nix
+    ../../modules/vr.nix
   ];
 
   # The NixOS release kyoko was first installed with. Don't change it.
