@@ -259,11 +259,16 @@ step or WiVRn frame delivery.
 | 70%, second | 43.6 | 44.5 | 15.6 |
 | 100%, second | 69.0 | 66.0 | 16.5 |
 
-The lower scale cut median frame time by about 37% in this test. That is
-only about 23–24 fps and still well short of 72 Hz. The fixed-mirror
+The lower scale cut median frame time by about 37% in this test. Mean
+throughput went from 14.7–14.9 fps to 20.2–23.2 fps; the slower 70% run
+had one 280 ms frame. Both are still well short of 72 Hz. The fixed-mirror
 simulator did not reproduce the WiVRn layer error. Job 1003 also checked
 default and `-RideVR -nohmd` launches with an invalid OpenXR manifest:
 neither mounted or probed OpenXR or applied the VR boot CVars.
+The final build (job 1004) launched stereo with depth submission off and
+confirmed the requested +10/+5 cm eye offset and four masked headgear
+slots, with no automatic recenter or layer rejection in that smoke test.
+This does not verify either change on the Quest.
 
 ### Radeon 780M, headless Linux/Vulkan (Step 1)
 
