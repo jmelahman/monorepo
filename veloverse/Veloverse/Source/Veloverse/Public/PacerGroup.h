@@ -36,7 +36,8 @@ struct FPacerRider
 	double DistanceCm = 0.0;
 	double Speed = 0.0;       // m/s
 	double Watts = 150.0;
-	float Cadence = 85.f;
+	float BaseCadence = 75.f;
+	float Cadence = 75.f;
 	float CrankTurns = 0.f;   // crank angle in revolutions [0, 1), drives the legs and cranks
 	float LaneHomeCm = 0.f;   // preferred offset outward from the player's line (cm)
 	float LaneCm = 70.f;      // current smoothed lateral offset (cm)
@@ -216,6 +217,8 @@ public:
 	static constexpr double TuckEffort = FPlayerLine::TuckEffort;
 	static constexpr double PacerMassKg = 75.0; // reference rider mass for W/kg
 	static constexpr double BikeMassKg = 9.0;
+	static constexpr double CadenceMinRpm = 60.0;
+	static constexpr double CadenceMaxRpm = 90.0;
 
 	bool Active() const { return !Riders.empty(); }
 	const std::vector<FPacerRider>& All() const { return Riders; }
@@ -259,6 +262,8 @@ public:
 		static constexpr float OffsetsM[5] = {3.5f, 1.4f, 5.8f, -1.5f, 7.8f};
 		static constexpr float OutCm[5] = {0.f, 26.f, 10.f, 30.f, 16.f};
 		static constexpr int32_t Jerseys[5] = {0, 3, 5, 4, 6};
+		// Midpoints of 5 equal bins in [60, 90] rpm (sorted: 63, 69, 75, 81, 87); leader at 81 rpm.
+		static constexpr float BaseCadences[5] = {81.f, 63.f, 87.f, 69.f, 75.f};
 
 		Riders.reserve(Count);
 		for (int32_t I = 0; I < Count; ++I)
@@ -270,7 +275,8 @@ public:
 			R.DistanceCm = WrapTrack(StartDistCm + static_cast<double>(AheadM) * 100.0, TrackLenCm, bClosed);
 			R.Speed = InitSpeed;
 			R.Watts = BaseW;
-			R.Cadence = 80.f;
+			R.BaseCadence = BaseCadences[I];
+			R.Cadence = R.BaseCadence;
 			R.CrankTurns = std::fmod(static_cast<float>(I) * 0.37f, 1.f);
 			R.LaneHomeCm = I == 0 ? Cfg.LeadOutCm : OutCm[I];
 			R.LaneCm = PlayerLaneCm + FPlayerLine::Outward(PlayerLaneCm) * R.LaneHomeCm;
@@ -351,8 +357,10 @@ public:
 			{
 				R.Speed = 0.0;
 			}
-			// Natural cadence responds slightly to grade and effort.
-			R.Cadence = static_cast<float>(std::clamp(80.0 - Grade * 120.0 + (R.Watts - BaseW) * 0.05, 68.0, 98.0));
+			// Natural cadence responds slightly to grade and effort within [60, 90] rpm.
+			R.Cadence = static_cast<float>(std::clamp(static_cast<double>(R.BaseCadence) - Grade * 120.0 +
+			                                              (R.Watts - BaseW) * 0.05,
+			                                          CadenceMinRpm, CadenceMaxRpm));
 			R.CrankTurns = std::fmod(R.CrankTurns + static_cast<float>(Dt) * R.Cadence / 60.f, 1.f);
 		}
 

@@ -339,6 +339,98 @@ void TestTurnOffAndTeleport()
 	Sim.Step(1.0 / 30.0, V, Road);
 	assert(Sim.Riders().empty());
 }
+
+void TestCadenceAndCrankTurns()
+{
+	// Deterministic, uniformly distributed in [60, 90] rpm across rider IDs.
+	constexpr int N = 10000;
+	int Bins[6] = {};
+	double Sum = 0.0, SumSq = 0.0, PhaseSum = 0.0;
+	for (int Id = 1; Id <= N; ++Id)
+	{
+		const double C = CadenceForId(Id);
+		const double P = CrankPhaseForId(Id);
+		assert(C == CadenceForId(Id));
+		assert(P == CrankPhaseForId(Id));
+		assert(C >= CadenceMinRpm && C <= CadenceMaxRpm);
+		assert(P >= 0.0 && P < 1.0);
+		const int Bin = std::min(5, static_cast<int>((C - CadenceMinRpm) / 5.0));
+		++Bins[Bin];
+		Sum += C;
+		SumSq += C * C;
+		PhaseSum += P;
+	}
+	const double Mean = Sum / N;
+	const double Sd = std::sqrt(SumSq / N - Mean * Mean);
+	const double PhaseMean = PhaseSum / N;
+	assert(std::abs(Mean - 75.0) < 0.5);
+	assert(std::abs(Sd - 30.0 / std::sqrt(12.0)) < 0.5);
+	assert(std::abs(PhaseMean - 0.5) < 0.02);
+	for (int Count : Bins)
+	{
+		assert(Count > 1500 && Count < 1850); // ~1667 expected per 5 rpm bucket
+	}
+
+	// Across a 60 s ride, each rider keeps its ID-seeded cadence and integrates CrankTurns over Dt.
+	FSimulation Sim(7);
+	FRoad Road;
+	FView V = View(100.0, 8.0);
+	Sim.Stage(V, 30.0, 200.0);
+	assert(Sim.Riders().size() == 2);
+	const int Id0 = Sim.Riders()[0].Id;
+	const int Id1 = Sim.Riders()[1].Id;
+	const double Cad0 = CadenceForId(Id0);
+	const double Cad1 = CadenceForId(Id1);
+	double Last0 = CrankPhaseForId(Id0), Last1 = CrankPhaseForId(Id1);
+	assert(std::abs(Sim.Riders()[0].CrankTurns - Last0) < 1e-12);
+	assert(std::abs(Sim.Riders()[1].CrankTurns - Last1) < 1e-12);
+	double Turns0 = 0.0, Turns1 = 0.0;
+	const double Dt = 1.0 / 60.0;
+	for (int I = 0; I < 3600; ++I)
+	{
+		Road.PlayerM = V.PlayerM;
+		Sim.Step(Dt, V, Road);
+		for (const FRider& R : Sim.Riders())
+		{
+			assert(R.CadenceRpm == CadenceForId(R.Id));
+			assert(R.CadenceRpm >= CadenceMinRpm && R.CadenceRpm <= CadenceMaxRpm);
+			assert(R.CrankTurns >= 0.0 && R.CrankTurns < 1.0);
+			if (R.Id == Id0)
+			{
+				Turns0 += std::fmod(R.CrankTurns - Last0 + 1.0, 1.0);
+				Last0 = R.CrankTurns;
+			}
+			else if (R.Id == Id1)
+			{
+				Turns1 += std::fmod(R.CrankTurns - Last1 + 1.0, 1.0);
+				Last1 = R.CrankTurns;
+			}
+		}
+	}
+	assert(std::abs(Turns0 - Cad0) < 0.05);
+	assert(std::abs(Turns1 - Cad1) < 0.05);
+
+	// Stopped rider at the end of an open route stops spinning the cranks.
+	FSimulation StopSim(9);
+	FView Open;
+	Open.TrackLenM = 2000.0;
+	Open.bClosed = false;
+	Open.PlayerM = 1995.0;
+	Open.PlayerSpeed = 0.0;
+	StopSim.Stage(Open, 4.9, -200.0);
+	Road.PlayerM = Open.PlayerM;
+	for (int I = 0; I < 60; ++I)
+	{
+		StopSim.Step(Dt, Open, Road);
+	}
+	const double StoppedPhase = StopSim.Riders()[0].CrankTurns;
+	assert(StopSim.Riders()[0].Speed == 0.0);
+	for (int I = 0; I < 60; ++I)
+	{
+		StopSim.Step(Dt, Open, Road);
+	}
+	assert(StopSim.Riders()[0].CrankTurns == StoppedPhase);
+}
 } // namespace
 
 int main()
@@ -352,5 +444,6 @@ int main()
 	TestGradeAndLean();
 	TestSwitchbackSpawnsOutOfSight();
 	TestTurnOffAndTeleport();
+	TestCadenceAndCrankTurns();
 	std::puts("road riders: ok");
 }

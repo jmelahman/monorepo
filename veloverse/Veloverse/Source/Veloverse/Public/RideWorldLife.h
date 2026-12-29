@@ -43,6 +43,8 @@ struct FRideCyclistLook
 // The same animated bike and rider for pacers and ambient traffic.
 struct FRideCyclistVisual
 {
+	static constexpr float PedalLoopSec = 2.f; // s per crank revolution (rider/README.md Pedal clip)
+
 	TObjectPtr<UStaticMeshComponent> Bike;
 	TArray<TObjectPtr<UStaticMeshComponent>> Parts;
 	TObjectPtr<USkeletalMeshComponent> Rider;

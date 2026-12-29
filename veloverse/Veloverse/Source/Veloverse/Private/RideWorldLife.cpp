@@ -3146,7 +3146,7 @@ void URideWorldLife::TickRoadRiders(float Dt, const FVector& RiderLoc, const FRi
 		const double DistCm = R.DistanceM * 100.0;
 		const float Effort = FMath::GetMappedRangeValueClamped(FVector2f(3.6f, 9.f), FVector2f(0.2f, 1.f),
 		                                                       static_cast<float>(R.Speed));
-		Slot->Visual.Roll(DistCm, static_cast<float>(FMath::Fmod(DistCm / 185.0, 2.0)), Effort);
+		Slot->Visual.Roll(DistCm, static_cast<float>(R.CrankTurns) * FRideCyclistVisual::PedalLoopSec, Effort);
 		OutRiders.Add(Slot->Visual.Bike->GetComponentLocation());
 		++Shown;
 		NearestM = NearestM < 0.0 ? Away : FMath::Min(NearestM, Away);

@@ -84,6 +84,79 @@ void CrankTurnsAtCadence()
 	CHECK(Turns > 77.0 && Turns < 83.0); // a minute's turns
 }
 
+void PackCadencesInRangeAndSpread()
+{
+	FRide A(2);
+	FRide B(2);
+	CHECK(A.Pacer.All().size() == 5);
+	std::vector<float> Sorted;
+	for (size_t I = 0; I < A.Pacer.All().size(); ++I)
+	{
+		const float C = A.Pacer.All()[I].Cadence;
+		CHECK(C == B.Pacer.All()[I].Cadence); // deterministic
+		CHECK(C >= FPacerGroup::CadenceMinRpm && C <= FPacerGroup::CadenceMaxRpm);
+		Sorted.push_back(C);
+	}
+	std::sort(Sorted.begin(), Sorted.end());
+	// Exact uniform bin midpoints across [60, 90] rpm.
+	const float Expected[5] = {63.f, 69.f, 75.f, 81.f, 87.f};
+	for (size_t I = 0; I < 5; ++I)
+	{
+		CHECK(std::abs(Sorted[I] - Expected[I]) < 1e-4f);
+	}
+
+	// Integrate 60 s on the flat: every rider stays in [60, 90] and CrankTurns matches Cadence.
+	std::vector<double> Turns(5, 0.0), ExpectedTurns(5, 0.0);
+	std::vector<float> Last(5, 0.f);
+	for (size_t I = 0; I < 5; ++I)
+	{
+		Last[I] = A.Pacer.All()[I].CrankTurns;
+	}
+	for (int Tick = 0; Tick < 3600; ++Tick)
+	{
+		A.Tick(150.0);
+		for (size_t I = 0; I < 5; ++I)
+		{
+			const FPacerRider& Rider = A.Pacer.All()[I];
+			CHECK(Rider.Cadence >= FPacerGroup::CadenceMinRpm && Rider.Cadence <= FPacerGroup::CadenceMaxRpm);
+			ExpectedTurns[I] += H * static_cast<double>(Rider.Cadence) / 60.0;
+			Turns[I] += std::fmod(Rider.CrankTurns - Last[I] + 1.f, 1.f);
+			Last[I] = Rider.CrankTurns;
+		}
+	}
+	for (size_t I = 0; I < 5; ++I)
+	{
+		CHECK(std::abs(Turns[I] - ExpectedTurns[I]) < 0.05);
+		CHECK(Turns[I] >= 59.9 && Turns[I] <= 90.1);
+	}
+
+	// Steep climbs and descents stay strictly clamped within [60, 90] rpm, with climb drop preserved.
+	double FlatLeaderCad = 0.0, ClimbLeaderCad = 0.0;
+	for (const double Grade : {0.0, 0.06, 0.15, 0.25, -0.06, -0.20})
+	{
+		FRide G(2);
+		G.Grade = Grade;
+		for (int Tick = 0; Tick < 120; ++Tick)
+		{
+			G.Tick(150.0);
+			for (const FPacerRider& Rider : G.Pacer.All())
+			{
+				CHECK(Rider.Cadence >= FPacerGroup::CadenceMinRpm && Rider.Cadence <= FPacerGroup::CadenceMaxRpm);
+			}
+		}
+		if (Grade == 0.0)
+		{
+			FlatLeaderCad = G.Pacer.All()[0].Cadence;
+		}
+		else if (Grade == 0.06)
+		{
+			ClimbLeaderCad = G.Pacer.All()[0].Cadence;
+		}
+	}
+	CHECK(ClimbLeaderCad < FlatLeaderCad);
+	CHECK(ClimbLeaderCad >= FPacerGroup::CadenceMinRpm);
+}
+
 void SettlesAtThePacersPower()
 {
 	for (const int Mode : {1, 2, 3})
@@ -221,6 +294,7 @@ int main()
 {
 	PassingTakesEffortOnAnEasyClimb();
 	CrankTurnsAtCadence();
+	PackCadencesInRangeAndSpread();
 	SettlesAtThePacersPower();
 	PassesWithARealEffort();
 	PassesAGroup();

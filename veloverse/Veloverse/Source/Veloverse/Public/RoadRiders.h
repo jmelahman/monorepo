@@ -44,6 +44,30 @@ inline constexpr double MinLoopM = 1200.0; // a shorter loop has nowhere out of 
 
 inline constexpr double MaxSpeedMps = 13.0;
 inline constexpr double TeleportM = 40.0; // the player moving this far in a step is a new place
+inline constexpr double CadenceMinRpm = 60.0;
+inline constexpr double CadenceMaxRpm = 90.0;
+
+inline double UnitHash(uint32_t X)
+{
+	X ^= X >> 16;
+	X *= 0x7feb352dU;
+	X ^= X >> 15;
+	X *= 0x846ca68bU;
+	X ^= X >> 16;
+	return static_cast<double>(X) / 4294967296.0;
+}
+
+inline double CadenceForId(int Id)
+{
+	const uint32_t Key = static_cast<uint32_t>(Id) * 0x9e3779b9U + 0x517cc1b7U;
+	return CadenceMinRpm + (CadenceMaxRpm - CadenceMinRpm) * UnitHash(Key);
+}
+
+inline double CrankPhaseForId(int Id)
+{
+	const uint32_t Key = static_cast<uint32_t>(Id) * 0x85ebca6bU + 0xc2b2ae35U;
+	return UnitHash(Key);
+}
 
 struct FRider
 {
@@ -55,6 +79,8 @@ struct FRider
 	double Speed = 0.0;
 	double Cruise = 7.0; // on the flat
 	double DistanceM = 0.0;
+	double CadenceRpm = 75.0; // deterministic [60, 90] rpm from Id
+	double CrankTurns = 0.0;  // crank angle in revolutions [0, 1)
 	double TrackLenM = 0.0;
 	bool bClosed = true;
 	bool bDetached = false; // on a road the player has turned off, ridden on until out of sight
@@ -197,16 +223,7 @@ private:
 	double SpeedDraw = 0.0;
 	bool bPair = false;
 
-	double Random()
-	{
-		uint32_t X = Seed + 0x9e3779b9U * ++Draws;
-		X ^= X >> 16;
-		X *= 0x7feb352dU;
-		X ^= X >> 15;
-		X *= 0x846ca68bU;
-		X ^= X >> 16;
-		return static_cast<double>(X) / 4294967296.0;
-	}
+	double Random() { return UnitHash(Seed + 0x9e3779b9U * ++Draws); }
 	double Range(double A, double B) { return A + (B - A) * Random(); }
 
 	void Draw()
@@ -235,6 +252,8 @@ private:
 		R.LatM = Dir > 0 ? SameHomeM : OncomingHomeM;
 		R.Cruise = Cruise;
 		R.Speed = std::min(MaxSpeedMps, Cruise * GradeFactor(Grade));
+		R.CadenceRpm = CadenceForId(R.Id);
+		R.CrankTurns = CrankPhaseForId(R.Id);
 		R.TrackLenM = View.TrackLenM;
 		R.bClosed = View.bClosed;
 		All.push_back(R);
@@ -483,6 +502,10 @@ private:
 					R.M = std::clamp(R.M, 0.0, R.TrackLenM);
 					R.Speed = 0.0;
 				}
+			}
+			if (R.Speed > 0.0)
+			{
+				R.CrankTurns = std::fmod(R.CrankTurns + H * (R.CadenceRpm / 60.0), 1.0);
 			}
 		}
 	}

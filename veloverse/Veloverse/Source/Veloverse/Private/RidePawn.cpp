@@ -4968,7 +4968,7 @@ const FVector HeadTube(41.193f, 0.f, 76.228f);
 const FVector SteerAxis(-0.2924f, 0.f, 0.9563f);
 constexpr float WheelRadius = 33.9f; // to the tyre's tread
 constexpr float CrankLength = 17.25f; // to the pedal's axle
-constexpr float RiderLoop = 2.f; // s: rider/README.md's Pedal, 60 frames at 30 fps a revolution
+constexpr float RiderLoop = FRideCyclistVisual::PedalLoopSec; // s: rider/README.md's Pedal, 60 frames at 30 fps a revolution
 
 // Matches rider/build_rider.py's ANKLING curve (toe-down positive, in radians about +Y):
 // phi is angle past top dead centre in the direction of travel (90 deg = forward at Crank 0).
