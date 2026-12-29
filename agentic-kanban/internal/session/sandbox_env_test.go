@@ -225,3 +225,64 @@ func TestEveryHarnessLaunchEnvIncludesKanbanOnPath(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentsBinDirROBoundInDefaultProfileOnly(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("KANBAN_CONFIG", filepath.Join(t.TempDir(), "missing.toml"))
+	agentsBin := filepath.Join(home, ".local", "share", "kanban", "agents", "bin")
+	if err := os.MkdirAll(agentsBin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(harness.AgentsBinEnv, agentsBin)
+
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	store, err := db.Open(filepath.Join(t.TempDir(), "kanban.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	board := &db.Board{Name: "Agents", Slug: "agents", RepoPath: repo, BaseBranch: "main"}
+	if err := store.CreateBoard(context.Background(), board); err != nil {
+		t.Fatal(err)
+	}
+	m := &Manager{store: store, stateDir: t.TempDir()}
+	sess := &db.Session{ID: 21, WorktreePath: repo}
+	paths := ResolvedPaths{RepoPath: repo, HasRepo: true}
+
+	worker, err := m.sandboxSpec(context.Background(), board, sess, paths, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	standalone, err := m.StandaloneSpec(context.Background(), board, repo, nil, nil, "director-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reviewer, err := m.ReviewerSpec(board, repo, "auto-review-21")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for label, spec := range map[string]sandbox.Spec{"worker": worker, "standalone": standalone, "reviewer": reviewer} {
+		if !slices.Contains(spec.ROBinds, agentsBin) {
+			t.Errorf("%s default profile ROBinds = %v, missing %q", label, spec.ROBinds, agentsBin)
+		}
+		if slices.Contains(spec.Binds, agentsBin) {
+			t.Errorf("%s default profile mounted %q read-write", label, agentsBin)
+		}
+	}
+
+	// Restricted profile must continue hiding host paths under $HOME.
+	if err := os.WriteFile(filepath.Join(repo, ".kanban.toml"), []byte("[sandbox]\nprofile = \"restricted\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rWorker, err := m.sandboxSpec(context.Background(), board, sess, paths, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(rWorker.ROBinds, agentsBin) {
+		t.Errorf("restricted worker ROBinds = %v, unexpectedly added %q", rWorker.ROBinds, agentsBin)
+	}
+}

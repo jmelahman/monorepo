@@ -197,6 +197,9 @@ func (m *Manager) sandboxSpec(ctx context.Context, board *db.Board, sess *db.Ses
 		for _, b := range cfg.ROBinds {
 			spec.ROBinds = append(spec.ROBinds, expandPath(b))
 		}
+		if !spec.Direct {
+			appendAgentsBinROBind(&spec)
+		}
 	}
 
 	// Board-level env vars (decrypted from the DB) ride along. A failure here
@@ -285,6 +288,24 @@ func applySessionPath(env map[string]string, home string, spec sandbox.Spec) {
 	}
 	env["PATH"] = sandbox.PrependToolPath(basePath, home, spec.SessionWritableDirs(home), spec.ROBinds)
 	sandbox.ApplyCLIEnv(env, home, spec)
+}
+
+// appendAgentsBinROBind keeps a configured [agents].bin_dir readable inside
+// the default sandbox profile when $HOME is masked by tmpfs (for example
+// ~/.local/share/kanban/agents/bin), without exposing sibling server state
+// such as kanban.db.
+func appendAgentsBinROBind(spec *sandbox.Spec) {
+	binDir := harness.AgentsBinDir()
+	if binDir == "" {
+		return
+	}
+	binDir = filepath.Clean(binDir)
+	for _, existing := range spec.ROBinds {
+		if filepath.Clean(existing) == binDir {
+			return
+		}
+	}
+	spec.ROBinds = append(spec.ROBinds, binDir)
 }
 
 // applyAgentsBinPath puts the configured pinned-agents bin directory first on

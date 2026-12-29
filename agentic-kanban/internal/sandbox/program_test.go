@@ -90,6 +90,46 @@ func TestNixDevelopAllowsBareProgramName(t *testing.T) {
 	}
 }
 
+func TestSandboxMountsMatchArgsDefaultProfile(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, rel := range []string{".gitconfig", ".config/opencode/opencode.json", ".local/bin/tool", ".cargo/config.toml", ".rustup/toolchains/x"} {
+		writeMountTestFile(t, filepath.Join(home, filepath.FromSlash(rel)))
+	}
+	kanbanTarget := filepath.Join(home, ".local", "share", "kanban", "bin", "kanban-server")
+	writeMountTestFile(t, kanbanTarget)
+	if err := os.Symlink(kanbanTarget, filepath.Join(home, ".local", "bin", "kanban")); err != nil {
+		t.Fatal(err)
+	}
+	bindDir := filepath.Join(home, ".claude")
+	if err := os.MkdirAll(bindDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	roDir := t.TempDir()
+	sb := &Sandbox{Spec: Spec{
+		Dir:     t.TempDir(),
+		Binds:   []string{bindDir},
+		ROBinds: []string{roDir},
+	}}
+	argv, err := sb.Args([]string{"true"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := parseMountArgs(argv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := sb.sandboxMounts()
+	if len(got) != len(want) {
+		t.Fatalf("Args mounts = %v, sandboxMounts = %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("mount %d = %+v, sandboxMounts = %+v", i, got[i], want[i])
+		}
+	}
+}
+
 func TestSandboxMountsMatchArgs(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

@@ -175,9 +175,6 @@ func (s *Sandbox) sandboxMounts() []mountOverlay {
 		{dest: "/proc", synthetic: true},
 		{dest: "/tmp", synthetic: true},
 	}
-	if exists("/tmp/.X11-unix") {
-		mounts = append(mounts, mountOverlay{dest: "/tmp/.X11-unix", source: "/tmp/.X11-unix"})
-	}
 	if s.Spec.StateHome != "" {
 		if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
 			home = filepath.Clean(home)
@@ -189,6 +186,11 @@ func (s *Sandbox) sandboxMounts() []mountOverlay {
 				}
 				mounts = append(mounts, mountOverlay{dest: hostPath, source: hostPath})
 			}
+		}
+	} else if home := maskableHomeDir(); home != "" {
+		mounts = append(mounts, mountOverlay{dest: home, synthetic: true})
+		for _, p := range defaultHomeReadOnlyPaths(home) {
+			mounts = append(mounts, mountOverlay{dest: p, source: p})
 		}
 	}
 	for _, b := range s.Spec.Binds {

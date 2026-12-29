@@ -375,6 +375,9 @@ func (m *Manager) StandaloneSpec(ctx context.Context, b *db.Board, dir string, b
 		for _, p := range cfg.ROBinds {
 			spec.ROBinds = append(spec.ROBinds, expandPath(p))
 		}
+		if !spec.Direct {
+			appendAgentsBinROBind(&spec)
+		}
 	}
 	env := maps.Clone(cfg.Env)
 	if env == nil {
@@ -480,6 +483,9 @@ func (m *Manager) ReviewerSpecForModel(b *db.Board, dir, opencodeModel string, r
 	if !restricted {
 		for _, p := range cfg.ROBinds {
 			spec.ROBinds = append(spec.ROBinds, expandPath(p))
+		}
+		if !spec.Direct {
+			appendAgentsBinROBind(&spec)
 		}
 	}
 	env := map[string]string{}

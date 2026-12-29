@@ -1,9 +1,11 @@
 // Package sandbox runs a session's processes on the host inside a bubblewrap
-// sandbox: the whole filesystem read-only, with read-write binds only for the
-// session's worktree, the repo's git directory, the agent CLIs' state and any
-// paths the project names. The network, /dev and the user are the host's, so
-// a session reaches the kanban API on localhost, its ports are host ports and
-// a game project can use the GPU.
+// sandbox: the whole filesystem read-only with /tmp and (in the default
+// profile) $HOME masked by tmpfs, with read-write binds only for the
+// session's worktree, the repo's git directory, the agent CLIs' state, shared
+// build caches, and any paths the project names, plus minimal read-only home
+// configs. The network, /dev and the user are the host's, so a session reaches
+// the kanban API on localhost, its ports are host ports and a game project can
+// use the GPU.
 //
 // A Sandbox is only a description; each process (an agent PTY, a shell, a
 // task, a one-off script) is its own bwrap invocation. Every one is started
@@ -95,10 +97,33 @@ var DefaultHomeBinds = []string{
 	".npm",
 	".bun",
 	// Only Cargo's registry and git caches are writable. ~/.cargo's config and
-	// credentials and the ~/.rustup toolchains stay read-only through the
-	// sandbox's read-only root view.
+	// credentials and the ~/.rustup toolchains stay read-only through
+	// DefaultHomeReadOnlyBinds.
 	".cargo/registry",
 	".cargo/git",
+}
+
+// DefaultHomeReadOnlyBinds are the minimal paths under $HOME mounted read-only
+// over the masked tmpfs $HOME in the default sandbox profile: git identity and
+// ignore rules, OpenCode's read-only config, user tool bins on PATH, Cargo's
+// read-only config/credentials and Rustup toolchains, and Nix user config and
+// profiles. Missing entries and dangling symlinks are skipped.
+var DefaultHomeReadOnlyBinds = []string{
+	".gitconfig",
+	".config/git/config",
+	".config/git/ignore",
+	".config/opencode",
+	".local/bin",
+	".cargo/bin",
+	".cargo/config.toml",
+	".cargo/config",
+	".cargo/credentials.toml",
+	".cargo/credentials",
+	".rustup",
+	".config/nix",
+	".local/state/nix",
+	".nix-profile",
+	".nix-defexpr",
 }
 
 // SharedCacheDirs are the per-user build caches every default-profile worker
@@ -1461,10 +1486,6 @@ func (s *Sandbox) Args(argv []string, dir string) ([]string, error) {
 		"--proc", "/proc",
 		"--tmpfs", "/tmp",
 	}
-	// /tmp is private, but X11 and some agents' sockets live there.
-	if exists("/tmp/.X11-unix") {
-		args = append(args, "--ro-bind", "/tmp/.X11-unix", "/tmp/.X11-unix")
-	}
 	if s.Spec.StateHome != "" {
 		home, err := os.UserHomeDir()
 		if err != nil || home == "" {
@@ -1484,6 +1505,15 @@ func (s *Sandbox) Args(argv []string, dir string) ([]string, error) {
 				}
 				args = append(args, "--ro-bind", hostPath, filepath.Join(home, filepath.FromSlash(rel)))
 			}
+		}
+	} else if home := maskableHomeDir(); home != "" {
+		// Mask the host $HOME so dotfiles and secrets not explicitly bound
+		// (e.g. ~/.ssh, ~/.aws, ~/.gnupg, ~/.local/share/kanban/kanban.db)
+		// are hidden even read-only. Minimal read-only configs go on first so
+		// later writable binds (such as ~/.cargo/registry) can overlay them.
+		args = append(args, "--tmpfs", home)
+		for _, p := range defaultHomeReadOnlyPaths(home) {
+			args = append(args, "--ro-bind", p, p)
 		}
 	}
 	seen := map[string]bool{}
@@ -1700,6 +1730,55 @@ func Available() error {
 func exists(p string) bool {
 	_, err := os.Lstat(p)
 	return err == nil
+}
+
+// maskableHomeDir returns the cleaned user home directory when it can be
+// masked with --tmpfs (non-empty, not "/", and an existing directory).
+func maskableHomeDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return ""
+	}
+	home = filepath.Clean(home)
+	if home == string(filepath.Separator) {
+		return ""
+	}
+	info, err := os.Stat(home)
+	if err != nil || !info.IsDir() {
+		return ""
+	}
+	return home
+}
+
+// defaultHomeReadOnlyPaths returns the existing DefaultHomeReadOnlyBinds under
+// home, plus the resolved target of ~/.local/bin/kanban when it lives strictly
+// under home (so the symlinked CLI works without exposing the directory that
+// holds the live kanban database).
+func defaultHomeReadOnlyPaths(home string) []string {
+	if home == "" {
+		return nil
+	}
+	home = filepath.Clean(home)
+	out := make([]string, 0, len(DefaultHomeReadOnlyBinds)+1)
+	seen := map[string]bool{}
+	add := func(p string) {
+		p = filepath.Clean(p)
+		if p == "" || seen[p] || p == home || !pathEqualsOrAncestor(home, p) {
+			return
+		}
+		if _, err := os.Stat(p); err != nil {
+			return
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	for _, rel := range DefaultHomeReadOnlyBinds {
+		add(filepath.Join(home, filepath.FromSlash(rel)))
+	}
+	if resolved, err := filepath.EvalSymlinks(filepath.Join(home, ".local", "bin", "kanban")); err == nil {
+		add(resolved)
+	}
+	return out
 }
 
 // missingBindSource returns a path under stateHome that does not exist, so a

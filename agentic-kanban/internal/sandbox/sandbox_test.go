@@ -354,6 +354,263 @@ func TestRestrictedStateKeysDoNotCollideAfterSanitizing(t *testing.T) {
 	}
 }
 
+func TestArgsMasksHomeAndDropsX11ByDefault(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	worktree := filepath.Join(home, ".local", "share", "kanban", "worktrees", "ticket")
+	repoGit := filepath.Join(t.TempDir(), "repo", ".git")
+	boardDir := filepath.Join(t.TempDir(), ".board")
+	gitConfig := filepath.Join(repoGit, "config")
+	gitWorktreeConfig := filepath.Join(repoGit, "config.worktree")
+	for _, d := range []string{worktree, repoGit, boardDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{gitConfig, gitWorktreeConfig} {
+		if err := os.WriteFile(f, []byte("[core]\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := EnsureSharedCaches(home); err != nil {
+		t.Fatal(err)
+	}
+	for _, harnessDir := range []string{".claude", ".gemini", ".codex", ".local/share/opencode", ".local/state/opencode"} {
+		if err := os.MkdirAll(filepath.Join(home, filepath.FromSlash(harnessDir)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	roFiles := []string{
+		".gitconfig",
+		".config/git/config",
+		".config/git/ignore",
+		".config/opencode/opencode.json",
+		".local/bin/tool",
+		".cargo/bin/cargo",
+		".cargo/config.toml",
+		".cargo/credentials.toml",
+		".rustup/toolchains/stable",
+		".config/nix/nix.conf",
+		".local/state/nix/profiles/profile",
+		".nix-defexpr/channels",
+	}
+	for _, rel := range roFiles {
+		writeTestFile(t, filepath.Join(home, filepath.FromSlash(rel)), "data")
+	}
+	// Symlinked kanban CLI pointing into ~/.local/share/kanban/bin: only the
+	// resolved binary should be bound, never the directory holding kanban.db.
+	kanbanDB := filepath.Join(home, ".local", "share", "kanban", "kanban.db")
+	writeTestFile(t, kanbanDB, "secret-db")
+	kanbanServer := filepath.Join(home, ".local", "share", "kanban", "bin", "kanban-server")
+	writeTestFile(t, kanbanServer, "binary")
+	kanbanLink := filepath.Join(home, ".local", "bin", "kanban")
+	if err := os.Symlink(kanbanServer, kanbanLink); err != nil {
+		t.Fatal(err)
+	}
+	// Dangling symlink must be skipped rather than breaking bwrap.
+	if err := os.Symlink(filepath.Join(home, "does-not-exist"), filepath.Join(home, ".nix-profile")); err != nil {
+		t.Fatal(err)
+	}
+	// Secrets under $HOME must never appear in argv.
+	sshKey := filepath.Join(home, ".ssh", "id_ed25519")
+	awsCreds := filepath.Join(home, ".aws", "credentials")
+	writeTestFile(t, sshKey, "private")
+	writeTestFile(t, awsCreds, "aws-secret")
+
+	binds := append([]string{worktree, repoGit, boardDir}, HomeBinds(home)...)
+	sb := &Sandbox{Spec: Spec{
+		Dir:     worktree,
+		Binds:   binds,
+		ROBinds: []string{gitConfig, gitWorktreeConfig},
+	}}
+	args, err := sb.Args([]string{"true"}, worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	indexOf := func(want ...string) int {
+		for i := range args {
+			if i+len(want) <= len(args) && slices.Equal(args[i:i+len(want)], want) {
+				return i
+			}
+		}
+		return -1
+	}
+
+	tmpfsHome := indexOf("--tmpfs", filepath.Clean(home))
+	if tmpfsHome == -1 {
+		t.Fatalf("args %v missing --tmpfs %s", args, home)
+	}
+	for i := range tmpfsHome {
+		if strings.HasPrefix(args[i], filepath.Clean(home)) {
+			t.Fatalf("args %v mounted %q before --tmpfs %s", args, args[i], home)
+		}
+	}
+	if slices.Contains(args, "/tmp/.X11-unix") {
+		t.Fatalf("args %v unexpectedly mounted /tmp/.X11-unix by default", args)
+	}
+
+	// Required read-write binds must follow --tmpfs $HOME.
+	for _, wantRW := range append([]string{worktree, repoGit, boardDir}, HomeBinds(home)...) {
+		idx := indexOf("--bind", wantRW, wantRW)
+		if idx == -1 || idx < tmpfsHome {
+			t.Errorf("args missing --bind %s after --tmpfs $HOME (idx=%d, tmpfs=%d)", wantRW, idx, tmpfsHome)
+		}
+	}
+	// Shared git configs must stay read-only after the writable .git bind.
+	gitBindIdx := indexOf("--bind", repoGit, repoGit)
+	for _, wantGitRO := range []string{gitConfig, gitWorktreeConfig} {
+		idx := indexOf("--ro-bind", wantGitRO, wantGitRO)
+		if idx == -1 || idx < gitBindIdx {
+			t.Errorf("args missing --ro-bind %s after --bind %s (idx=%d, git=%d)", wantGitRO, repoGit, idx, gitBindIdx)
+		}
+	}
+	// Minimal read-only home configs and resolved kanban binary must follow --tmpfs $HOME.
+	for _, rel := range []string{
+		".gitconfig",
+		".config/git/config",
+		".config/git/ignore",
+		".config/opencode",
+		".local/bin",
+		".cargo/bin",
+		".cargo/config.toml",
+		".cargo/credentials.toml",
+		".rustup",
+		".config/nix",
+		".local/state/nix",
+		".nix-defexpr",
+	} {
+		p := filepath.Join(home, filepath.FromSlash(rel))
+		idx := indexOf("--ro-bind", p, p)
+		if idx == -1 || idx < tmpfsHome {
+			t.Errorf("args missing --ro-bind %s after --tmpfs $HOME (idx=%d, tmpfs=%d)", p, idx, tmpfsHome)
+		}
+	}
+	if idx := indexOf("--ro-bind", kanbanServer, kanbanServer); idx == -1 || idx < tmpfsHome {
+		t.Errorf("args missing --ro-bind for resolved kanban target %s", kanbanServer)
+	}
+	// Dangling symlink, secrets, and kanban database dir must not be mounted.
+	for _, forbidden := range []string{
+		filepath.Join(home, ".nix-profile"),
+		sshKey,
+		filepath.Dir(sshKey),
+		awsCreds,
+		filepath.Dir(awsCreds),
+		kanbanDB,
+		filepath.Dir(kanbanDB),
+	} {
+		if slices.Contains(args, forbidden) {
+			t.Errorf("args unexpectedly mounted %q: %v", forbidden, args)
+		}
+	}
+
+	// Explicit ro_binds opt-in still mounts /tmp/.X11-unix when it exists.
+	if exists("/tmp/.X11-unix") {
+		optIn := &Sandbox{Spec: Spec{Dir: worktree, ROBinds: []string{"/tmp/.X11-unix"}}}
+		optArgs, err := optIn.Args([]string{"true"}, worktree)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for i := 0; i+2 < len(optArgs); i++ {
+			if optArgs[i] == "--ro-bind" && optArgs[i+1] == "/tmp/.X11-unix" && optArgs[i+2] == "/tmp/.X11-unix" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("explicit /tmp/.X11-unix ro_bind was dropped: %v", optArgs)
+		}
+	}
+}
+
+func TestDefaultSandboxMasksHomeAtRuntime(t *testing.T) {
+	if err := Available(); err != nil {
+		t.Skipf("bwrap not available: %v", err)
+	}
+	// Use a base outside /tmp so bwrap's private /tmp does not hide fixtures.
+	var base string
+	for _, candidate := range []string{"/var/tmp", "/dev/shm"} {
+		if info, err := os.Stat(candidate); err == nil && info.IsDir() {
+			//nolint:usetesting // bwrap mounts a private /tmp, so the fixtures must live outside it.
+			d, err := os.MkdirTemp(candidate, "kanban-home-mask-*")
+			if err == nil {
+				base = d
+				t.Cleanup(func() { _ = os.RemoveAll(d) })
+				break
+			}
+		}
+	}
+	if base == "" {
+		t.Skip("no writable temp dir outside /tmp for bwrap test")
+	}
+	home := filepath.Join(base, "home")
+	worktree := filepath.Join(home, ".local", "share", "kanban", "worktrees", "wt")
+	repoGit := filepath.Join(base, "repo", ".git")
+	boardDir := filepath.Join(base, ".board")
+	gitConfig := filepath.Join(repoGit, "config")
+	for _, d := range []string{worktree, repoGit, boardDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTestFile(t, gitConfig, "[core]\n")
+	if err := EnsureSharedCaches(home); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []string{".claude", ".gemini", ".codex", ".local/share/opencode", ".local/state/opencode"} {
+		if err := os.MkdirAll(filepath.Join(home, filepath.FromSlash(h)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTestFile(t, filepath.Join(home, ".ssh", "secret"), "nope")
+	writeTestFile(t, filepath.Join(home, ".local", "share", "kanban", "kanban.db"), "db-secret")
+	writeTestFile(t, filepath.Join(home, ".gitconfig"), "[user]\n\tname = Test\n")
+	writeTestFile(t, filepath.Join(home, ".cargo", "config.toml"), "[build]\n")
+	kanbanServer := filepath.Join(home, ".local", "share", "kanban", "bin", "kanban-server")
+	writeTestFile(t, kanbanServer, "#!/bin/sh\necho kanban-ok\n")
+	if err := os.Chmod(kanbanServer, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".local", "bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(kanbanServer, filepath.Join(home, ".local", "bin", "kanban")); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("HOME", home)
+	t.Setenv("TMPDIR", "/tmp")
+	sb := &Sandbox{Spec: Spec{
+		Dir:     worktree,
+		Binds:   append([]string{worktree, repoGit, boardDir}, HomeBinds(home)...),
+		ROBinds: []string{gitConfig},
+	}}
+	ctx := context.Background()
+	if _, err := sb.Run(ctx, []string{"true"}, worktree); err != nil {
+		t.Skipf("bwrap cannot run in this environment: %v", err)
+	}
+	script := `
+set -e
+test ! -e "$HOME/.ssh/secret"
+test ! -e "$HOME/.local/share/kanban/kanban.db"
+test ! -e /tmp/.X11-unix
+test -r "$HOME/.gitconfig"
+test -r "$HOME/.cargo/config.toml"
+test "$( "$HOME/.local/bin/kanban" )" = "kanban-ok"
+touch "$1/ok" "$2/ok" "$HOME/.claude/ok" "$HOME/.codex/ok" "$HOME/.gemini/ok" "$HOME/.local/share/opencode/ok" "$HOME/.local/state/opencode/ok" "$HOME/.cargo/registry/ok"
+! sh -c 'echo bad >> "$1"' _ "$3" 2>/dev/null
+echo all-ok
+`
+	out, err := sb.Run(ctx, []string{"sh", "-c", script, "sh", worktree, boardDir, gitConfig}, worktree)
+	if err != nil {
+		t.Fatalf("runtime home-mask check failed: %v\nout: %s", err, out)
+	}
+	if strings.TrimSpace(out) != "all-ok" {
+		t.Fatalf("unexpected output: %q", out)
+	}
+}
+
 func TestArgsMountsStateHomeAtHome(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
