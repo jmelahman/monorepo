@@ -68,7 +68,35 @@ nix run ./native/linux -- --server http://127.0.0.1:7474
 KANBAN_NATIVE_SERVER=http://127.0.0.1:7474 nix run ./native/linux
 ```
 
-## Install (`kanban` Launcher)
+## Stable Release Install & Naming Split
+
+Build and install a release binary of the native desktop client without touching `~/.local/bin/kanban` or `~/.local/bin/kanban-server`:
+
+```sh
+./native/linux/install.sh
+```
+
+This builds `agentic-kanban-native` with `cargo build --release --locked` (auto-entering `nix develop ./native/linux` if `cargo` is missing), installs it atomically to `~/.local/bin/kanban-desktop`, and writes `~/.local/share/applications/kanban-desktop.desktop` from `kanban-desktop.desktop.in` (`Name=Kanban`, `StartupWMClass=dev.jmelahman.AgenticKanban`).
+
+Options:
+
+- `--bin-dir <dir>` (or `KANBAN_BIN_DIR=<dir>`) — install into a custom directory instead of `~/.local/bin`.
+- `--name <name>` — installed binary and `.desktop` basename (default `kanban-desktop`; refuses `kanban` and `kanban-server`).
+- `--nix` — build via `nix build ./native/linux` with a GC root under `${XDG_DATA_HOME:-~/.local/share}/agentic-kanban/native-desktop-result`.
+- `--no-desktop` — skip installing the `.desktop` entry.
+- `--uninstall` — remove the installed binary, GC root (if any), and `.desktop` entry.
+
+### Proposed Naming Split (no symlink migration performed)
+
+| Name | Role | Current state |
+| --- | --- | --- |
+| `kanban` | CLI client (`kanban ticket`, `kanban files`, `kanban friction`, git signing) | Unchanged symlink to `kanban-server` |
+| `kanban-server` | Go backend (`kanban-server serve`, systemd service) | Unchanged |
+| `kanban-desktop` (`"Kanban"` app) | Native GTK4/VTE release desktop client | Installed independently by `./native/linux/install.sh` |
+
+Keeping `kanban` dedicated to the CLI/server avoids surprising worker sessions, scripts, or systemd units that call `kanban`. The older dispatcher installer below (`./scripts/install-native.sh`) is left intact pending explicit approval before any `~/.local/bin/kanban` symlink migration.
+
+## Install (`kanban` Launcher — legacy dispatcher)
 
 Install the native client alongside the `kanban` CLI/server using the installer script from the repository root:
 

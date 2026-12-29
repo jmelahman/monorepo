@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Kanban
+GenericName=Agentic Kanban Desktop
+Comment=Native Linux GTK4/VTE client for a running kanban server
+Exec=@EXEC@
+TryExec=@TRY_EXEC@
+Type=Application
+Categories=Development;
+StartupWMClass=dev.jmelahman.AgenticKanban
+Terminal=false
