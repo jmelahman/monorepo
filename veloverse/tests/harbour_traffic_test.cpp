@@ -500,6 +500,10 @@ void TestWheelHubPlacementFromStats()
 	const auto EstateHubs = WheelHubsForType(ECarType::Estate);
 	assert(std::abs(EstateHubs[0].YCm - 146.8) < 1e-6);
 	assert(std::abs(EstateHubs[1].YCm - (-138.0)) < 1e-6);
+
+	// Flat street slab top across cross-slopes: max(left, center, right) + 0.03 m.
+	assert(std::abs(AvenueSlabTopZ(19.65, 19.80, 19.95) - 19.98) < 1e-6);
+	assert(std::abs(AvenueSlabTopZ(20.40, 20.10, 19.80) - 20.43) < 1e-6);
 }
 } // namespace
 

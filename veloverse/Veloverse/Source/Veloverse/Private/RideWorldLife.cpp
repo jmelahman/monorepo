@@ -58,7 +58,7 @@ const FLinearColor CarPaints[] = {
 	FLinearColor(0.320f, 0.280f, 0.220f, 1.f), // warm pewter
 	FLinearColor(0.032f, 0.065f, 0.180f, 1.f), // deep navy
 	FLinearColor(0.680f, 0.700f, 0.680f, 1.f), // pearl white
-	FLinearColor(0.540f, 0.055f, 0.025f, 1.f), // cherry red
+	FLinearColor(0.320f, 0.025f, 0.020f, 1.f), // crimson red
 	FLinearColor(0.140f, 0.160f, 0.180f, 1.f), // gunmetal grey
 };
 
@@ -1334,7 +1334,7 @@ void URideWorldLife::ProbeTrafficHeights(UWorld* World, ARidePawn* Owner, const 
 	const double MaxProbeSq = FMath::Square(TrafficSim.GetQuality().CullExitM);
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(TrafficRoadZ), true, Owner); // trace complex glTF street slabs
 
-	constexpr int32 Stride = 3; // Corridor samples are 4 m apart -> probe every 12 m
+	constexpr int32 Stride = 2; // Corridor samples are 4 m apart -> probe every 8 m
 	size_t TotalSlots = 0;
 	for (const Veloverse::Traffic::FAvenue& Ave : Avenues)
 	{
@@ -1344,9 +1344,85 @@ void URideWorldLife::ProbeTrafficHeights(UWorld* World, ARidePawn* Owner, const 
 	{
 		return;
 	}
+	auto TraceGroundAt = [&](double XM, double YM, double RefZM, bool& bOutStreet, double& OutZ) -> bool
+	{
+		const FVector AtCm(XM * 100.0, YM * 100.0, RefZM * 100.0);
+		TArray<FHitResult> Hits;
+		if (!World->LineTraceMultiByChannel(Hits, AtCm + FVector(0, 0, 220), AtCm - FVector(0, 0, 250),
+		                                    ECC_Visibility, Params))
+		{
+			return false;
+		}
+		bool bFoundStreet = false;
+		bool bFoundGround = false;
+		double BestStreetZ = -1e9;
+		double BestGroundZ = -1e9;
+		for (const FHitResult& Hit : Hits)
+		{
+			if (Hit.ImpactNormal.Z <= 0.85f)
+			{
+				continue;
+			}
+			const double HitZM = Hit.ImpactPoint.Z / 100.0;
+			if (HitZM < RefZM - 2.5 || HitZM > RefZM + 1.8)
+			{
+				continue;
+			}
+			bool bIsStreet = false;
+			if (const UPrimitiveComponent* Comp = Hit.GetComponent())
+			{
+				bIsStreet = Comp->GetName().Contains(TEXT("CityStreets")) ||
+				            Comp->GetName().Contains(TEXT("city_tile"));
+				if (!bIsStreet)
+				{
+					if (const UStaticMeshComponent* Smc = Cast<UStaticMeshComponent>(Comp))
+					{
+						if (const UStaticMesh* Sm = Smc->GetStaticMesh())
+						{
+							bIsStreet = Sm->GetName().Contains(TEXT("city_tile"));
+						}
+					}
+				}
+			}
+			if (!bIsStreet)
+			{
+				if (const AActor* Act = Hit.GetActor())
+				{
+					bIsStreet = Act->GetName().Contains(TEXT("CityStreets"));
+				}
+			}
+			if (bIsStreet)
+			{
+				if (!bFoundStreet || HitZM > BestStreetZ)
+				{
+					BestStreetZ = HitZM;
+					bFoundStreet = true;
+				}
+			}
+			else if (!bFoundGround || HitZM > BestGroundZ)
+			{
+				BestGroundZ = HitZM;
+				bFoundGround = true;
+			}
+		}
+		if (bFoundStreet)
+		{
+			bOutStreet = true;
+			OutZ = BestStreetZ;
+			return true;
+		}
+		if (bFoundGround)
+		{
+			bOutStreet = false;
+			OutZ = BestGroundZ;
+			return true;
+		}
+		return false;
+	};
+
 	int32 Probed = 0;
 	size_t Cursor = TrafficProbeCursor % TotalSlots;
-	for (size_t Checked = 0; Checked < TotalSlots && Probed < 6; ++Checked)
+	for (size_t Checked = 0; Checked < TotalSlots && Probed < 4; ++Checked)
 	{
 		size_t Rem = Cursor;
 		Cursor = (Cursor + 1) % TotalSlots;
@@ -1371,66 +1447,38 @@ void URideWorldLife::ProbeTrafficHeights(UWorld* World, ARidePawn* Owner, const 
 			{
 				break;
 			}
-			// Trace complex from +2.2 m to -1.5 m (below 5.2+ m elevated 606 spans) and prefer
-			// CityStreets asphalt over the landscape terrain sitting underneath flat cross-slope slabs.
-			const FVector AtCm(S.Pos.X * 100.0, S.Pos.Y * 100.0, S.Pos.Z * 100.0);
-			TArray<FHitResult> Hits;
-			if (World->LineTraceMultiByChannel(Hits, AtCm + FVector(0, 0, 220), AtCm - FVector(0, 0, 150),
-			                                   ECC_Visibility, Params))
+			// CityStreets ISMs are built with NoCollision (ue_lib.py), sitting flat across cross-slopes
+			// at max(ground_z(-11.3*n), ground_z(+11.3*n)) + 0.03 (make_features.py _city_streets).
+			// Sample centre and both kerb edges so cars never sink into cross-sloped street slabs.
+			const double RightX = -S.Ty;
+			const double RightY = S.Tx;
+			constexpr double HalfM = Veloverse::Traffic::AvenueSlabHalfM;
+			bool bStreetC = false, bStreetL = false, bStreetR = false;
+			double Zc = -1e9, Zl = -1e9, Zr = -1e9;
+			const bool bHitC = TraceGroundAt(S.Pos.X, S.Pos.Y, S.Pos.Z, bStreetC, Zc);
+			const bool bHitL = TraceGroundAt(S.Pos.X - RightX * HalfM, S.Pos.Y - RightY * HalfM, S.Pos.Z, bStreetL, Zl);
+			const bool bHitR = TraceGroundAt(S.Pos.X + RightX * HalfM, S.Pos.Y + RightY * HalfM, S.Pos.Z, bStreetR, Zr);
+			if (bHitC || bHitL || bHitR)
 			{
-				bool bFoundStreet = false;
-				bool bFoundFallback = false;
-				double BestStreetZ = -1e9;
-				double BestFallbackZ = -1e9;
-				for (const FHitResult& Hit : Hits)
+				double HitZM = S.Pos.Z;
+				if (bStreetC)
 				{
-					if (Hit.ImpactNormal.Z <= 0.92f)
-					{
-						continue;
-					}
-					const double HitZM = Hit.ImpactPoint.Z / 100.0;
-					if (HitZM < S.Pos.Z - 0.35 || HitZM > S.Pos.Z + 1.8)
-					{
-						continue;
-					}
-					bool bIsStreet = false;
-					if (const UPrimitiveComponent* Comp = Hit.GetComponent())
-					{
-						bIsStreet = Comp->GetName().Contains(TEXT("CityStreets")) ||
-						            Comp->GetName().Contains(TEXT("city_tile"));
-					}
-					if (!bIsStreet)
-					{
-						if (const AActor* Act = Hit.GetActor())
-						{
-							bIsStreet = Act->GetName().Contains(TEXT("CityStreets"));
-						}
-					}
-					if (bIsStreet)
-					{
-						if (!bFoundStreet || HitZM > BestStreetZ)
-						{
-							BestStreetZ = HitZM;
-							bFoundStreet = true;
-						}
-					}
-					else if (!bFoundFallback || HitZM > BestFallbackZ)
-					{
-						BestFallbackZ = HitZM;
-						bFoundFallback = true;
-					}
+					HitZM = Zc;
 				}
-				if (bFoundStreet || bFoundFallback)
+				else
 				{
-					const double HitZM = bFoundStreet ? BestStreetZ : BestFallbackZ;
-					S.SurfaceZ = HitZM;
-					S.bSurfaceConfirmed = true;
-					for (size_t J = (I > 2 ? I - 2 : 0); J <= FMath::Min(Samples.size() - 1, I + 2); ++J)
+					const double ValidC = bHitC ? Zc : -1e9;
+					const double ValidL = bHitL ? Zl : -1e9;
+					const double ValidR = bHitR ? Zr : -1e9;
+					HitZM = Veloverse::Traffic::AvenueSlabTopZ(ValidL, ValidC, ValidR);
+				}
+				S.SurfaceZ = HitZM;
+				S.bSurfaceConfirmed = true;
+				for (size_t J = (I > 1 ? I - 1 : 0); J <= FMath::Min(Samples.size() - 1, I + 1); ++J)
+				{
+					if (!Samples[J].bSurfaceConfirmed)
 					{
-						if (!Samples[J].bSurfaceConfirmed)
-						{
-							Samples[J].SurfaceZ = HitZM + (Samples[J].Pos.Z - S.Pos.Z);
-						}
+						Samples[J].SurfaceZ = HitZM + (Samples[J].Pos.Z - S.Pos.Z);
 					}
 				}
 			}
@@ -3443,7 +3491,7 @@ void URideWorldLife::TickTraffic(UWorld* World, ARidePawn* Owner, float Dt, cons
 				}
 				const FVector CarLoc = Slot.Root->GetComponentLocation();
 				const double DistM = FVector::Dist2D(CarLoc, RiderLoc) / 100.0;
-				if (DistM > 90.0)
+				if (DistM > 160.0)
 				{
 					continue;
 				}
@@ -3456,9 +3504,9 @@ void URideWorldLife::TickTraffic(UWorld* World, ARidePawn* Owner, float Dt, cons
 				{
 					Near += TEXT(", ");
 				}
-				Near += FString::Printf(TEXT("%s#%d@%.0fm(ahead=%.2f,dir=%.2f)"),
-				                        *CarArchetypes[Slot.ArchetypeIdx].Name.ToString(), Slot.CarId, DistM, AheadDot,
-				                        DirDot);
+				Near += FString::Printf(TEXT("%s#%d@%.0fm(%.1f,%.1f,%.1f;ahead=%.2f,dir=%.2f)"),
+				                        *CarArchetypes[Slot.ArchetypeIdx].Name.ToString(), Slot.CarId, DistM,
+				                        CarLoc.X / 100.0, CarLoc.Y / 100.0, CarLoc.Z / 100.0, AheadDot, DirDot);
 			}
 			if (!Near.IsEmpty())
 			{

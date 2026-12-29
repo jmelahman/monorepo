@@ -31,7 +31,16 @@ using Lakefront::Smooth01;
 // (half-width <= 1.10 m -> inner face at +-8.70 m). Driving lanes at +-4.20 m leave >3.4 m
 // clear gap to parked cars and >6.2 m edge-to-edge gap between opposing lanes.
 inline constexpr double AvenueHalfM = 11.0;
+inline constexpr double AvenueSlabHalfM = 11.3; // make_features.py _city_streets: width/2 + 0.3
+inline constexpr double AvenueSlabLiftM = 0.03; // make_features.py _city_streets: lift=0.03
 inline constexpr double ParkedOffsetM = 9.80;
+
+// Reproduces make_features.py's flat city avenue slab top across cross-slopes:
+// top = max(ground_z(pos - 11.3*n), ground_z(pos + 11.3*n)) + 0.03 (also guarding centre crown).
+inline double AvenueSlabTopZ(double LeftGroundZ, double CenterGroundZ, double RightGroundZ)
+{
+	return std::max({LeftGroundZ, CenterGroundZ, RightGroundZ}) + AvenueSlabLiftM;
+}
 inline constexpr double LaneOffsetM = 4.20;
 inline constexpr double LaneMinAbsM = 2.40;
 inline constexpr double LaneMaxAbsM = 7.40;
