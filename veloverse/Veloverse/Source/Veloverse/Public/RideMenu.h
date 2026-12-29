@@ -424,7 +424,8 @@ private:
 	mutable float RouteListScroll = 0.f;          // vertical scroll of the routes list
 	mutable float RouteListScrollMax = 0.f;
 	mutable int32 RouteListScrollFor = INDEX_NONE; // the chosen route it last scrolled to show
-	static constexpr float WorkoutCardH = 112.f, WorkoutCardGap = 12.f;
+	static constexpr float WorkoutCardH = 112.f;
+	static constexpr float WorkoutCardGap = 12.f;
 	TArray<int32> FilteredWorkouts() const;
 	mutable FString WorkoutScrollFocus;
 	mutable float WorkoutListScroll = 0.f;

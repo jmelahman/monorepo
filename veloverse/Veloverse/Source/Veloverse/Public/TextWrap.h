@@ -12,8 +12,8 @@ int WrapText(std::basic_string_view<Char> Text, float PixelBudget, int MaxLines,
 {
 	using String = std::basic_string<Char>;
 	using View = std::basic_string_view<Char>;
-	constexpr Char Space = ' ', Newline = '\n';
-	constexpr Char Separators[] = {Space, Newline};
+	constexpr Char SpaceChar = ' ', Newline = '\n';
+	constexpr Char Separators[] = {SpaceChar, Newline};
 	const String Dots(3, Char('.'));
 
 	auto Fit = [&](String Line)
@@ -21,7 +21,7 @@ int WrapText(std::basic_string_view<Char> Text, float PixelBudget, int MaxLines,
 		while (!Line.empty() && Width(Line + Dots) > PixelBudget)
 		{
 			Line.pop_back();
-			while (!Line.empty() && Line.back() == Space)
+			while (!Line.empty() && Line.back() == SpaceChar)
 			{
 				Line.pop_back();
 			}
@@ -34,7 +34,7 @@ int WrapText(std::basic_string_view<Char> Text, float PixelBudget, int MaxLines,
 	bool ClippedWord = false;
 	while (!Text.empty() && Lines < MaxLines)
 	{
-		if (Text.front() == Space)
+		if (Text.front() == SpaceChar)
 		{
 			Text.remove_prefix(1);
 			continue;
@@ -42,7 +42,7 @@ int WrapText(std::basic_string_view<Char> Text, float PixelBudget, int MaxLines,
 		if (Text.front() == Newline)
 		{
 			Text.remove_prefix(1);
-			if (!ClippedWord && Lines + 1 == MaxLines && Text.find_first_not_of(Space) != View::npos)
+			if (!ClippedWord && Lines + 1 == MaxLines && Text.find_first_not_of(SpaceChar) != View::npos)
 			{
 				Line = Fit(std::move(Line));
 			}
@@ -56,7 +56,7 @@ int WrapText(std::basic_string_view<Char> Text, float PixelBudget, int MaxLines,
 		String Next = Line;
 		if (!Next.empty())
 		{
-			Next += Space;
+			Next += SpaceChar;
 		}
 		Next += Word;
 		if (!ClippedWord && Width(Next) <= PixelBudget)
