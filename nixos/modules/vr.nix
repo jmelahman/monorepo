@@ -17,8 +17,11 @@
     android-tools # adb, to install the matching app or connect over USB
   ];
 
-  # Match Amber's resized desktop overlay (2.2 / WayVR's 1.5 base screen scale).
-  # Load after zz-saved-config.json5 so its saved default doesn't mask this.
-  home-manager.users.jamison.xdg.configFile."wayvr/conf.d/zz-screen-size.json".text =
-    builtins.toJSON { default_overlay_scale = 1.47; };
+  # Load after zz-saved-config.json5 so its saved defaults don't mask these.
+  home-manager.users.jamison.xdg.configFile."wayvr/conf.d/zz-wayvr-desktop.json".text =
+    builtins.toJSON {
+      capture_method = "ScreenCopyCpu";
+      # Match Amber's resized desktop overlay (2.2 / WayVR's 1.5 base screen scale).
+      default_overlay_scale = 1.47;
+    };
 }
