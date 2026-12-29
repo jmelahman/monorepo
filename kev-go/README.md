@@ -39,6 +39,27 @@ client, err := typesafe.New(
 `Model.Handler` serves the same `POST /v1/systemone` API over HTTP, and `Model.Decide`
 takes plain strings and returns raw probabilities.
 
+## HTTP server
+
+Build and run from `kev-go/`:
+
+```sh
+go build -o kev-serve ./cmd/kev-serve
+./kev-serve -model kev-0.8b -base qwen-base
+```
+
+The server listens on `127.0.0.1:8085` by default (`-addr`) and loads the
+checkpoint on the first `POST /v1/systemone`. It unloads the weights and
+prefix cache after `-idle-timeout` (default `15m`) with no requests running.
+The next inference request loads the checkpoint again before running. Set
+`-idle-timeout=0` to keep the model resident after its first load. A load
+failure returns HTTP 503; the next inference request can retry.
+
+`GET /healthz` returns HTTP 200 with `{"loaded":true}` when the model is
+resident and `{"loaded":false}` at startup, during a cold load, or after
+unloading. This is a liveness check, not an inference probe: it never loads
+the model or postpones unloading.
+
 ## Cost
 
 Kev-0.8B on a 12-core Ryzen AI 9 HX, with other programs running:
