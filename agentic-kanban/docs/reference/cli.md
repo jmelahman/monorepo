@@ -974,6 +974,8 @@ kanban job hold unreal --pid $$   # user: keep jobs off the GPU while this proce
 
 Queues a job and prints its ID. In a worker session (`KANBAN_SESSION_ID` is set), plain asynchronous submission also prints a hint to run `kanban job wait <id>`. The hint is omitted with `--json` or `--wait`.
 
+After `--`, a single argument runs as a shell script, so `kanban job submit -- 'make && make test'` runs both commands on success. With multiple arguments, each word is literal, including empty strings, spaces and shell operators. For example, `kanban job submit -- bash -c 'printf "%s\n" "$1"' _ 'a b'` passes `a b` as one argument to the nested shell.
+
 For a job with a `--resource`, submit also prints to stderr how long your last 5 jobs on that resource really took beside what they expected, such as `Your recent unreal jobs, took/expected (newest first): 57m/30m, 22m/10m`. "Your" jobs are the same session's, or the director's on that board. Only jobs that stated `--expect` count, and of those that didn't succeed only the ones that ran past it. When at least two, and more than half, ran over by more than 10%, it also suggests a `--expect` scaled by their median overrun.
 
 If your work depends on the job, wait in the same turn. Use a `--timeout` shorter than your shell tool's command limit so `job wait` exits `75` cleanly instead of being killed with `143` (`SIGTERM`); if it exits `75` while the job is still queued or running, wait again. As a backstop, the server sends a completion notice to the job's worker session if it is idle at its agent prompt. It skips busy or gone sessions.

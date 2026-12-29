@@ -125,6 +125,26 @@ func TestJobCLI(t *testing.T) {
 		t.Fatalf("list without --all shows finished jobs:\n%s", out)
 	}
 
+	// Exercise both the runner's sh -c and an explicit nested shell. Neither
+	// should interpret operators or substitutions in the positional arguments.
+	literals := []string{"two words", "", `it's "quoted"`, `$HOME`, `$(printf expanded)`, "*", ";", "&&", "|", ">", "line1\nline2", ""}
+	for _, tc := range []struct {
+		name string
+		argv []string
+	}{
+		{"direct", []string{"printf", `<%s>\n`}},
+		{"nested", []string{"bash", "-c", `printf '<%s>\n' "$@"; exit 0`, "fixture"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append([]string{"submit", "--session", sid, "--wait", "--"}, tc.argv...)
+			out, err := runJob(t, srv, append(args, literals...)...)
+			want := "<" + strings.Join(literals, ">\n<") + ">\n"
+			if err != nil || !strings.Contains(out, want) {
+				t.Fatalf("submit --wait: %v, output %q, want log containing %q", err, out, want)
+			}
+		})
+	}
+
 	// "job first" moves a queued job; a worker session is refused.
 	t.Setenv("KANBAN_ACTOR", "")
 	hold := filepath.Join(sess.WorktreePath, "finish-hold")

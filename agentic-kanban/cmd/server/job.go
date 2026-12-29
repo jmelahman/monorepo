@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jmelahman/kanban/internal/client"
+	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/jobs"
 )
 
@@ -58,6 +59,19 @@ func (e jobExitError) Error() string {
 // ExitCode is the code the CLI exits with.
 func (e jobExitError) ExitCode() int { return e.code }
 
+// submitCommand preserves a single shell script verbatim. For argv, quote
+// every word so the runner's sh -c won't parse nested scripts or expand data.
+func submitCommand(args []string) string {
+	if len(args) == 1 {
+		return args[0]
+	}
+	words := make([]string, len(args))
+	for i, arg := range args {
+		words[i] = harness.ShellQuote(arg)
+	}
+	return strings.Join(words, " ")
+}
+
 func jobCmd() *cobra.Command {
 	var serverURL string
 	parent := &cobra.Command{
@@ -93,6 +107,7 @@ $KANBAN_API_URL.`,
 	submit := &cobra.Command{
 		Use:   "submit [flags] -- <command>...",
 		Short: "Queue a job",
+		Long:  "Queue a job. After --, pass one shell script or a command and its literal arguments.",
 		Example: `  kanban job submit --resource unreal --timeout 40m --stall 8m \
     --artifact 'out/stills/*.png' -- nix run --offline .#vv -- python3 scripts/oc.py build-level`,
 		Args: cobra.MinimumNArgs(1),
@@ -116,7 +131,7 @@ $KANBAN_API_URL.`,
 				sub.BoardID = id
 			}
 			sub.SessionID = sessionID
-			sub.Command = strings.Join(args, " ")
+			sub.Command = submitCommand(args)
 			sub.TimeoutSec = int(timeout / time.Second)
 			sub.StallSec = int(stall / time.Second)
 			if expect < 0 {
