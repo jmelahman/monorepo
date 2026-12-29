@@ -3753,6 +3753,13 @@ void ARidePawn::Place()
 	const URideTrack* On = Track;
 	double At = Distance;
 	const bool bBackdrop = !bStarted && Backdrop(On, At);
+	// Entering/leaving the menu need not change the saved time of day.
+	const bool bWantFill = bNightLighting && bStarted && !bBackdrop;
+	if (NightFill->IsVisible() != bWantFill)
+	{
+		NightFill->SetVisibility(bWantFill);
+		UE_LOG(LogTemp, Display, TEXT("RIDE night fill %s"), bWantFill ? TEXT("on") : TEXT("off"));
+	}
 	FString Named;
 	const bool bBoardView = !FParse::Value(FCommandLine::Get(), TEXT("RideBackdropIn="), Named);
 	if (bBackdrop != bOnBackdrop)
@@ -7210,19 +7217,22 @@ void ARidePawn::ApplyWeather()
 	    Veloverse::CloudCoverFor(bOwn ? 0 : Profile.TimeOfDay, Profile.Weather, W.Lux, W.Elevation);
 	const float Thick = FMath::Pow(Cloud, 1.5f);
 	const float Noon = bNight ? 0.f : ClearNoon(W.Elevation, Cloud);
-	const FVector RiderPos =
-	    Track ? Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f) : GetActorLocation();
+	const FVector RiderPos = Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f);
 	CurrentClearNight = bNight ? Veloverse::ClearNightSkyFactor(Profile.TimeOfDay, Cloud) : 0.f;
 	CurrentAurora = CurrentClearNight * AuroraRegion;
 	// Vael's high wooded pass is in deep terrain shadow. Restore diffuse light
 	// smoothly with altitude, without raising the headlight exposure on pacers.
-	const float Pass = CurrentClearNight > 0.f
+	const float Pass = bNight
 	    ? Veloverse::VaelMistWeight(RiderPos.X, RiderPos.Y, CurrentMap().Id)
 	          * FMath::SmoothStep(150.f, 350.f, static_cast<float>(RiderPos.Z * 0.01))
 	    : 0.f;
 	if (bNight)
 	{
-		NightFill->SetIntensity(FMath::Lerp(65000.f, 450000.f, Pass));
+		// Clouds dim the moon but open exposure. Keep the pass fill in weather,
+		// scaled down accordingly. Lift the shadowed navy jersey against snow.
+		const float Base = FMath::Lerp(65000.f, 165000.f, AuroraRegion);
+		const float Peak = FMath::Lerp(450000.f, 300000.f, Cloud);
+		NightFill->SetIntensity(FMath::Lerp(Base, Peak, Pass));
 	}
 	// The authored daytime cloud layer still catches the moon on a clear night.
 	// Hide only a visible layer, and restore it when entering weather or returning to day.
@@ -7246,7 +7256,6 @@ void ARidePawn::ApplyWeather()
 	if (bNight != bNightLighting)
 	{
 		bNightLighting = bNight;
-		NightFill->SetVisibility(bNight);
 		if (auto* Collection = LoadObject<UMaterialParameterCollection>(
 		        nullptr, TEXT("/Game/Coast/Materials/MPC_Night.MPC_Night")))
 		{

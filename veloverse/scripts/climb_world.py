@@ -2093,6 +2093,9 @@ def _feature_shop_glass(folder):
     lit warm, and pale blinds part-way down some, per storey of 3.5 m in world height. A plain
     dark glossy pane read as a flat beige mirror of the sunlit street (v166 feat_city_avenue's
     shopfronts, Gemini: "blank flat beige rectangles")."""
+    # Bootstrap before touching the existing graph: a clean world build must not
+    # depend on having run the standalone materials commandlet.
+    night_collection = sibling("rebuild_night_mats").ensure_night_materials()
     g = _feature_graph("M_FeatureWarmGlass", folder)
 
     def unary(cls, a):
@@ -2128,18 +2131,28 @@ def _feature_shop_glass(folder):
     glow = g.mul(g.mul(g.const((1.0, 0.72, 0.45)), g.param("Room glow", 0.08)), lit)
     # Lamps also come on in daytime storms and at dawn/dusk. Gate only the extra
     # window emission on explicit Night, leaving the original graph at all other times.
-    night_path = "/Game/Coast/Materials/MPC_Night"
-    if unreal.EditorAssetLibrary.does_asset_exist(night_path):
-        night = g.node(
-            unreal.MaterialExpressionCollectionParameter,
-            collection=unreal.load_asset(night_path),
-            parameter_name="Night",
-        )
-        night_glow = g.mul(
-            g.mul(g.const((1.0, 0.70, 0.36)), g.param("Night room glow", 1.85)),
-            g.mul(lit, g.node(unreal.MaterialExpressionEyeAdaptationInverse)),
-        )
-        glow = g.add(glow, g.mul(night_glow, night))
+    night = g.node(
+        unreal.MaterialExpressionCollectionParameter,
+        collection=night_collection,
+        parameter_name="Night",
+    )
+    # One dimmer and lamp colour per three-bay shop. Key it by the building
+    # instance and integer bay group, not world pixels or a storey plane that
+    # can cut right through a shopfront. Keep a little bay-to-bay variation.
+    building = g.node(unreal.MaterialExpressionPerInstanceRandom)
+    shop = unary(unreal.MaterialExpressionFloor, g.mul(bay, 1.0 / 3.0))
+    key = g.add(g.mul(building, 0.87), g.mul(shop, 0.381966))
+    level = unary(unreal.MaterialExpressionFrac, g.add(key, 0.27))
+    warmth = unary(unreal.MaterialExpressionFrac, g.mul(key, 2.37))
+    tint = g.lerp(g.const((1.0, 0.46, 0.19)), g.const((1.0, 0.77, 0.51)), warmth)
+    dimmer = g.add(g.mul(g.mul(level, level), 0.88), 0.12)
+    bay_level = unary(unreal.MaterialExpressionFrac, g.add(building, g.mul(bay, 0.618034)))
+    pane = g.add(g.mul(bay_level, 0.18), 0.82)
+    intensity = g.mul(g.mul(dimmer, pane), g.param("Night room glow", 0.42))
+    night_glow = g.mul(
+        g.mul(tint, intensity), g.node(unreal.MaterialExpressionEyeAdaptationInverse)
+    )
+    glow = g.add(glow, g.mul(night_glow, night))
     glow = g.mul(glow, g.add(g.mul(g.op(unreal.MaterialExpressionMax, blind, mull), -1.0), 1.0))
     rough = g.lerp(g.lerp(g.const(0.04), g.const(0.28), blind), g.const(0.4), mull)
     g.output(colour, rough=rough, specular=g.param("Glass specular", 0.85), emissive=glow)

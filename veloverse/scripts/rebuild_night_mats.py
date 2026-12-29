@@ -9,7 +9,6 @@ import os
 import sys
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
-import climb_world
 import ue_lib
 import unreal
 
@@ -152,7 +151,8 @@ def night_aurora_material():
     )
 
 
-def main():
+def ensure_night_materials(*, rebuild=False):
+    """World builds may precede the standalone refresh on a clean Content tree."""
     assets = unreal.EditorAssetLibrary
     if not assets.does_asset_exist(f"{MATS}/MPC_Night"):
         mpc = unreal.AssetToolsHelpers.get_asset_tools().create_asset(
@@ -167,8 +167,24 @@ def main():
         mpc.set_editor_property("scalar_parameters", [param])
         if not assets.save_loaded_asset(mpc, only_if_is_dirty=False):
             raise RuntimeError("Could not save MPC_Night")
-    night_stars_material()
-    night_aurora_material()
+    else:
+        mpc = unreal.load_asset(f"{MATS}/MPC_Night")
+    if not mpc or not any(
+        str(p.get_editor_property("parameter_name")) == "Night"
+        for p in mpc.get_editor_property("scalar_parameters")
+    ):
+        raise RuntimeError("MPC_Night is missing its Night scalar")
+    if rebuild or not assets.does_asset_exist(f"{MATS}/M_NightStars"):
+        night_stars_material()
+    if rebuild or not assets.does_asset_exist(f"{MATS}/M_NightAurora"):
+        night_aurora_material()
+    return mpc
+
+
+def main():
+    import climb_world
+
+    ensure_night_materials(rebuild=os.environ.get("OC_GLASS_ONLY") != "1")
     if os.environ.get("OC_SKY_ONLY") == "1":
         unreal.log("NIGHT_MATS sky only")
     elif unreal.EditorAssetLibrary.does_asset_exist(f"{WORLD_FEATURES}/M_FeatureWarmGlass"):
