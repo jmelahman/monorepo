@@ -136,16 +136,13 @@ private:
 		FVector HubLocalCm = FVector::ZeroVector;
 		double UnscaledRadiusM = 0.35;
 		double MeshYawDeg = 0.0;
-		bool bHubCentred = false;
 	};
 
 	struct FCarArchetype
 	{
 		FName Name;
 		double Scale = 1.0;
-		double WheelMinZLocalCm = 0.0;
 		bool bTintBody = false;
-		bool bLegacyAxes = false;
 		TArray<TObjectPtr<UStaticMesh>> BodyMeshes;
 		TArray<FCarWheelSpec> Wheels;
 	};
@@ -191,7 +188,6 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> CarTailMid;
 	float LastCarHeadStrength = -1.f;
 	float LastCarTailStrength = -1.f;
-	bool bLegacyCars = false;
 	int32 ForcedCarType = INDEX_NONE;
 	Veloverse::Lakefront::FSimulation LakefrontSim;
 	Veloverse::Traffic::FSimulation TrafficSim;

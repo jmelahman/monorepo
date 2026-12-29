@@ -28,10 +28,7 @@ PROPS = {
     "lamp_post_light": f"{FAB}/lamp_post_light/scene.gltf",
     "old_street_lamp": f"{FAB}/old_street_lamp/old_street_lamp.fbx",
     "bus_stop": f"{FAB}/bus_stop_with_lods/Bus_stop.fbx",
-    "sedan_classic": f"{FAB}/free_american_sedans_taxi_police_classic/Assets/Car.fbx",
-    "taxi_classic": f"{FAB}/free_american_sedans_taxi_police_classic/Assets/Taxi.fbx",
     "police_classic": f"{FAB}/free_american_sedans_taxi_police_classic/Assets/Police.fbx",
-    "sedan_modern": f"{FAB}/sedan_car/source/sedan_car_1/sedan_car_1.fbx",
 }
 
 
@@ -184,33 +181,20 @@ def _make_car_mi(mat_dir, name, parent, tex, tint=(0.75, 0.75, 0.75), rough=0.30
 
 
 def bind_car_materials():
-    """Fixes FBX-imported parked cars that lacked embedded textures (v183 matte-white cars)."""
+    """Fixes FBX-imported classic police car textures (HarbourCars use import_cars.py)."""
     lib = unreal.EditorAssetLibrary
     mat_dir = f"{ROOT}/Materials"
     classic_tex = f"{FAB}/free_american_sedans_taxi_police_classic/Texture"
-    modern_tex = f"{FAB}/sedan_car/source/sedan_car_1"
     master = _ensure_car_master(mat_dir)
     glass = _ensure_solid_mat(mat_dir, "M_CityCarGlass", (0.04, 0.05, 0.07), 0.08, 0.20)
     rubber = _ensure_solid_mat(mat_dir, "M_CityCarRubber", (0.05, 0.05, 0.055), 0.75, 0.02)
 
-    t_car = _import_tex(f"{classic_tex}/Car_color.png", mat_dir, "T_Car_color")
-    t_taxi = _import_tex(f"{classic_tex}/Car_Taxi.png", mat_dir, "T_Car_Taxi")
     t_police = _import_tex(f"{classic_tex}/Car_Police.png", mat_dir, "T_Car_Police")
     t_det = _import_tex(f"{classic_tex}/Car_details.png", mat_dir, "T_Car_details")
-    t_mod = _import_tex(f"{modern_tex}/sedan_car_diffuse.png", mat_dir, "T_Sedan_modern")
 
     car_mis = {
-        "sedan_classic": _make_car_mi(
-            mat_dir, "MI_CityCar_Sedan", master, t_car, (0.65, 0.68, 0.72), 0.28, 0.30
-        ),
-        "taxi_classic": _make_car_mi(
-            mat_dir, "MI_CityCar_Taxi", master, t_taxi, (0.78, 0.72, 0.55), 0.30, 0.22
-        ),
         "police_classic": _make_car_mi(
             mat_dir, "MI_CityCar_Police", master, t_police, (0.72, 0.74, 0.76), 0.28, 0.28
-        ),
-        "sedan_modern": _make_car_mi(
-            mat_dir, "MI_CityCar_Modern", master, t_mod, (0.60, 0.64, 0.70), 0.26, 0.35
         ),
     }
     mi_det = _make_car_mi(

@@ -1,7 +1,7 @@
 // Sparse moving car traffic along Harbour Isle's city avenues (22 m wide, parked cars at +-9.8 m).
 // Discovered dynamically from DA_RideTrack's city grid axis (J606_N -> URB_E) and streamed parked
-// car instances (sedan_modern, sedan_classic, taxi_classic, police_classic) — no hardcoded world
-// coordinates. Reuses LakefrontLife's FCorridor, FWorldPose, FSample and deterministic hash utils.
+// HarbourCars instances (Saloon, Hatch, Estate, Taxi, Van) — no hardcoded world coordinates.
+// Reuses LakefrontLife's FCorridor, FWorldPose, FSample and deterministic hash utils.
 // Plain C++20 with no engine types, in metres, tested by tests/harbour_traffic_test.cpp.
 #pragma once
 
@@ -58,8 +58,8 @@ inline double AvenueSlabTopZ(bool bHitLeft, double LeftGroundZ, bool bHitCenter,
 inline constexpr double LaneOffsetM = 4.20;
 inline constexpr double LaneMinAbsM = 2.40;
 inline constexpr double LaneMaxAbsM = 7.40;
-inline constexpr double CarHalfLengthM = 2.43; // max half-length of sedan_modern/classic/taxi scaled
-inline constexpr double CarHalfWidthM = 1.10;  // max half-width (sedan_modern: 2.82 * 0.78 / 2)
+inline constexpr double CarHalfLengthM = 2.43; // max half-length of HarbourCars fleet (Estate 2.34 m + margin)
+inline constexpr double CarHalfWidthM = 1.10;  // max half-width of HarbourCars fleet (1.08 m + margin)
 
 inline constexpr double EndMarginM = 14.0;      // trim inward from outer parked car positions
 inline constexpr double MaxCarGapM = 70.0;      // split an avenue run across wider unpaved gaps
