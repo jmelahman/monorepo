@@ -1,6 +1,7 @@
 {
   imports = [
     ./hardware-configuration.nix
+    ../../modules/amber-cache-client.nix
     ../../modules/desktop.nix
   ];
 

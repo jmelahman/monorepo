@@ -1,4 +1,9 @@
-{ config, lib, pkgs, ... }:
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
 
 let
   # Remove the pin once nixpkgs ships >= 2.1.354.
@@ -35,7 +40,10 @@ in
 
   services.tailscale = {
     enable = true;
-    extraSetFlags = [ "--ssh" "--operator=jamison" ];
+    extraSetFlags = [
+      "--ssh"
+      "--operator=jamison"
+    ];
   };
   networking.firewall.trustedInterfaces = [ "tailscale0" ];
   networking.networkmanager.enable = true;
@@ -67,7 +75,10 @@ in
     shell = pkgs.zsh;
     isNormalUser = true;
     description = "Jamison Lahman";
-    extraGroups = [ "networkmanager" "wheel" ];
+    extraGroups = [
+      "networkmanager"
+      "wheel"
+    ];
     packages = with pkgs; [ ];
     openssh.authorizedKeys.keys = [
       "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEzyyOKdPjqCHLaVPqaUoUwrB6x6roZqjLrIwFwWSlfY jamison@kyoko"
@@ -144,15 +155,23 @@ in
     allowReboot = false;
   };
 
-  nix.settings.experimental-features = [
-    "nix-command"
-    "flakes"
-  ];
+  nix.settings = {
+    experimental-features = [
+      "nix-command"
+      "flakes"
+    ];
+    # If the store filesystem drops below 15 GiB free, GC tries to reach 30 GiB.
+    min-free = 15 * 1024 * 1024 * 1024;
+    max-free = 30 * 1024 * 1024 * 1024;
+  };
 
   nix.gc = {
     automatic = true;
     dates = "weekly";
     options = "--delete-older-than 14d";
   };
-  nix.settings.auto-optimise-store = true;
+  nix.optimise = {
+    automatic = true;
+    dates = [ "Sun 04:30" ]; # Weekly, separate from the GC timer.
+  };
 }

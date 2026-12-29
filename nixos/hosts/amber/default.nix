@@ -8,6 +8,13 @@
     ../../modules/zwift.nix
   ];
 
+  # Serve the local Nix store to the tailnet. See ../../README.md for setup.
+  services.harmonia.cache = {
+    enable = true;
+    signKeyPaths = [ "/etc/nix/harmonia.pem" ];
+    settings.bind = "[::]:5000";
+  };
+
   # The NixOS release amber was first installed with. Don't change it.
   system.stateVersion = "26.11";
 }
