@@ -28,7 +28,7 @@ impl StudioWindow {
     fn report_load_failure(self: &Rc<Self>, api: &ApiClient, route: &'static str, reason: &str) {
         let api = api.clone();
         let reason = reason.to_string();
-        let _ = self.tokio.spawn(async move {
+        self.tokio.spawn(async move {
             api.report_page_load_failure(route, &reason).await;
         });
     }

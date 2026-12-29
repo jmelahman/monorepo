@@ -88,7 +88,6 @@ impl StudioWindow {
             Some(0),
         );
 
-
         // One composite filter button holds the project, label and reporter
         // pickers, so the top bar stays uncrowded at narrow widths.
         let project_filter_dropdown = studio_dropdown(&["All projects"]);
