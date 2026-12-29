@@ -11,7 +11,7 @@ int main()
 	assert(Settings.RenderScale == 70);
 	assert(Settings.ForwardCm == 0.f && Settings.UpCm == 0.f);
 	assert(Settings.BikeDamping == 0.22f);
-	assert(Settings.bHorizonLock && Settings.bShowHud && Settings.Vignette == 0.f);
+	assert(!Settings.bHorizonLock && Settings.bShowHud && Settings.Vignette == 0.f);
 
 	Settings = {25, 80.f, -200.f, 0.01f, false, 2.f, false};
 	Settings.Clamp();

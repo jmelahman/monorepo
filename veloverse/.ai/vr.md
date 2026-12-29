@@ -130,9 +130,8 @@ The bike and head rig already shared smoothed yaw. The remaining relative
 motion came from raw pitch and tyre-grounding correction on the bike
 while the rig stayed level on the road. Step 2 damps bike pitch and tyre
 height with a 0.22-second default time constant (live range 0.05–0.60 s).
-The bike and eyes share the filtered vertical anchor. The rig defaults to a
-level horizon; the optional follow mode eases in a fraction of road pitch,
-with no bank. Turn vignette defaults off; when raised, it fades in with bike
+The bike and eyes share the filtered vertical anchor. The rig defaults to gentle road pitch,
+easing in a fraction of road pitch with no bank; the optional level mode locks the horizon. Turn vignette defaults off; when raised, it fades in with bike
 turn rate, not head movement. Tyre contact can briefly look softer at abrupt
 grade changes. This does not filter head tracking, cancel turns or mask
 long frames; the old headset frame rate itself can make the bike look jerky.

@@ -30,7 +30,8 @@ struct FSettings
 	float ForwardCm = 0.f;
 	float UpCm = 0.f;
 	float BikeDamping = DefaultBikeDamping;
-	bool bHorizonLock = true;
+	// Gentle road pitch by default; true locks the horizon flat.
+	bool bHorizonLock = false;
 	float Vignette = 0.f;
 	bool bShowHud = true;
 

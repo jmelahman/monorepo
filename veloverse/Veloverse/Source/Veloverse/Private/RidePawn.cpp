@@ -4423,15 +4423,37 @@ void ARidePawn::Place()
 	{
 		Headlight->SetVisibility(HeadlightAlpha > 0.01f);
 	}
+	if (VRCamera)
+	{
+		Bike->SetCastShadow(false);
+		for (UStaticMeshComponent* Part : BikeParts)
+		{
+			if (Part)
+			{
+				Part->SetCastShadow(false);
+			}
+		}
+		if (BottleCage) BottleCage->SetCastShadow(false);
+		if (Bottle) Bottle->SetCastShadow(false);
+		if (Cockpit) Cockpit->SetCastShadow(false);
+	}
 	if (RiderBody)
 	{
 		// Over the bars the camera is in the rider's back: the body only throws its shadow there.
 		RiderBody->SetVisibility(!VRCamera && Seen == ERideView::Chase);
-		RiderBody->SetCastHiddenShadow(Seen == ERideView::Cockpit && bParts);
+		RiderBody->SetCastHiddenShadow(!VRCamera && Seen == ERideView::Cockpit && bParts);
+		if (VRCamera)
+		{
+			RiderBody->SetCastShadow(false);
+		}
 	}
 	if (RiderArms)
 	{
 		RiderArms->SetVisibility(Seen == ERideView::Cockpit && bParts && ArmsTilt >= 0.f);
+		if (VRCamera)
+		{
+			RiderArms->SetCastShadow(false);
+		}
 	}
 	if (bDrone && !VRCamera)
 	{
@@ -5103,6 +5125,12 @@ void ARidePawn::UseLook(bool bLiveRepoint)
 	{
 		RiderBody->SetSkeletalMesh(Mesh);
 		RiderArms->SetSkeletalMesh(Mesh);
+		if (VRCamera)
+		{
+			RiderBody->SetCastShadow(false);
+			RiderBody->SetCastHiddenShadow(false);
+			RiderArms->SetCastShadow(false);
+		}
 		ApplyRideVRHeadMask();
 		RiderPedal = Plays[1];
 		bArmsCockpit = CockpitTake != nullptr;
@@ -5137,6 +5165,11 @@ void ARidePawn::UseLook(bool bLiveRepoint)
 	{
 		BikeParts[Part]->SetStaticMesh(
 			MeshAt(*FString::Printf(TEXT("%s/SM_Bike_%s.SM_Bike_%s"), *LookBikeFolder, BikePartNames[Part], BikePartNames[Part])));
+		if (VRCamera)
+		{
+			BikeParts[Part]->SetCastShadow(false);
+			BikeParts[Part]->bCastContactShadow = false;
+		}
 		if (StudioParts.IsValidIndex(Part) && StudioParts[Part])
 		{
 			StudioParts[Part]->SetStaticMesh(BikeParts[Part]->GetStaticMesh());
@@ -5151,6 +5184,11 @@ void ARidePawn::UseLook(bool bLiveRepoint)
 
 void ARidePawn::MakeBikeParts()
 {
+	if (VRCamera)
+	{
+		Bike->SetCastShadow(false);
+		if (Cockpit) Cockpit->SetCastShadow(false);
+	}
 	TArray<UStaticMesh*> Meshes;
 	for (const TCHAR* Name : BikePartNames)
 	{
@@ -5166,7 +5204,11 @@ void ARidePawn::MakeBikeParts()
 		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this, *FString::Printf(TEXT("Bike%s"), BikePartNames[Part]));
 		C->SetMobility(EComponentMobility::Movable);
 		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		C->bCastContactShadow = true;
+		C->bCastContactShadow = !VRCamera;
+		if (VRCamera)
+		{
+			C->SetCastShadow(false);
+		}
 		C->SetStaticMesh(Meshes[Part]);
 		C->SetupAttachment(Bike);
 		C->SetRelativeLocation(PartsOrigin);
@@ -5185,7 +5227,11 @@ void ARidePawn::MakeBikeParts()
 		UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this, Name);
 		C->SetMobility(EComponentMobility::Movable);
 		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		C->bCastContactShadow = true;
+		C->bCastContactShadow = !VRCamera;
+		if (VRCamera)
+		{
+			C->SetCastShadow(false);
+		}
 		C->SetStaticMesh(Mesh);
 		C->SetupAttachment(Bike);
 		C->SetVisibility(false);
@@ -5365,6 +5411,11 @@ void ARidePawn::MakeRider()
 	RiderBody->SetupAttachment(Bike);
 	RiderBody->SetRelativeLocation(PartsOrigin); // its origin is the bike's: the ground under the BB
 	RiderBody->SetVisibility(false);
+	if (VRCamera)
+	{
+		RiderBody->SetCastShadow(false);
+		RiderBody->SetCastHiddenShadow(false);
+	}
 	Animate(RiderBody, Takes, Arms);
 	// Hidden over the bars, it still poses for its shadow and for RiderArms' grip.
 	RiderBody->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
@@ -5388,6 +5439,21 @@ void ARidePawn::MakeRider()
 		RiderArms->HideBoneByName(Bone, EPhysBodyOp::PBO_None); // and all below it
 	}
 	ApplyRideVRHeadMask();
+	if (VRCamera)
+	{
+		int32 BikeShadowParts = 0;
+		for (const UStaticMeshComponent* Part : BikeParts)
+		{
+			BikeShadowParts += Part && Part->CastShadow ? 1 : 0;
+		}
+		UE_LOG(LogTemp, Display,
+		       TEXT("RideVR: shadows disabled (rider %d/%d, arms %d, bike %d, cockpit %d, bottle %d/%d, partsCast %d/%d)"),
+		       RiderBody->CastShadow ? 1 : 0, RiderBody->bCastHiddenShadow ? 1 : 0,
+		       RiderArms->CastShadow ? 1 : 0, Bike && Bike->CastShadow ? 1 : 0,
+		       Cockpit && Cockpit->CastShadow ? 1 : 0,
+		       BottleCage && BottleCage->CastShadow ? 1 : 0, Bottle && Bottle->CastShadow ? 1 : 0,
+		       BikeShadowParts, BikeParts.Num());
+	}
 	UE_LOG(LogTemp, Display, TEXT("RIDE rider: %d bones, %d takes, Pedal %.3f s, arms %s, tilt %.0f"),
 	       Mesh->GetRefSkeleton().GetNum(), Takes.Num(), Loop->GetPlayLength(),
 	       bArmsCockpit ? TEXT("Cockpit") : TEXT("Pedal"), ArmsTilt);

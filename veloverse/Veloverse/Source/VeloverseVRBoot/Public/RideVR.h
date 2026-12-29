@@ -41,7 +41,7 @@ constexpr int ParseRenderScale(const char* Value, int Fallback = DefaultRenderSc
 // Eye at the seated rider's head, relative to the ground under the bottom bracket.
 // Tracking offsets, IPD and the two projections come from OpenXR, not from the bike.
 constexpr float WorldUnitsPerMetre = 100.f;
-constexpr float SeatEyeHeight = 150.f;
+constexpr float SeatEyeHeight = 120.f;
 constexpr float SeatEyeBack = -7.f;
 
 // Smooth only the bike and comfort rig, not the tracked head pose.
