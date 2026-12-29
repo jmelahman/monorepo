@@ -25,6 +25,9 @@ nix profile add github:jmelahman/agentic-kanban
 
 The package is built for `x86_64-linux`.
 
+On the Amber NixOS host, see the [dedicated account and cutover guide](/dedicated-user)
+for the separate opt-in system service.
+
 ### As a home-manager service
 
 The flake's `homeManagerModules.default` runs `kanban serve` as a systemd user service, like `deploy/systemd/kanban.service` below. Add the flake as an input and import the module:

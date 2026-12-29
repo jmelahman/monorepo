@@ -1,5 +1,8 @@
 {
-  imports = [ ./common.nix ];
+  imports = [
+    ./common.nix
+    ./kanban-user.nix
+  ];
 
   # Allow unprivileged processes to bind the DNS port.
   boot.kernel.sysctl."net.ipv4.ip_unprivileged_port_start" = 53;
