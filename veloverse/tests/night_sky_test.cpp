@@ -40,8 +40,8 @@ int main()
 	Near(CloudCoverFor(TimeOfDayMorning, 1, 35000.f, 10.f), 0.5f, 1e-4f, "morning lux ratio");
 	Near(CloudCoverFor(TimeOfDayEvening, 3, 900.f, 6.5f), 1.f - 900.f / 70000.f, 1e-4f,
 	     "evening rain ratio unchanged");
-	Near(CloudCoverFor(TimeOfDayNight, 0, 180.f, 24.f), 0.f, 1e-4f, "auto-weather night is clear");
-	Near(CloudCoverFor(TimeOfDayNight, 1, 180.f, 24.f), 0.f, 1e-4f, "clear night cloud 0");
+	Near(CloudCoverFor(TimeOfDayNight, 0, 85.f, 24.f), 0.f, 1e-4f, "auto-weather night is clear");
+	Near(CloudCoverFor(TimeOfDayNight, 1, 85.f, 24.f), 0.f, 1e-4f, "clear night cloud 0");
 	Near(CloudCoverFor(TimeOfDayNight, 2, 42.f, 24.f), 0.80f, 1e-4f, "overcast night cloud 0.80");
 	Near(CloudCoverFor(TimeOfDayNight, 3, 30.f, 24.f), 1.0f, 1e-4f, "rain night cloud 1.0");
 
@@ -50,7 +50,10 @@ int main()
 	const FNightLight AuroraNight = NightLightFor(1, 1.f);
 	const FNightLight OvercastNight = NightLightFor(2, 1.f);
 	const FNightLight RainNight = NightLightFor(3, 1.f);
-	Check(ClearNight.MoonLux > 0.f && ClearNight.MoonLux < 500.f, "moonlight dimmer than sun");
+	Check(ClearNight.MoonLux > OvercastNight.MoonLux && ClearNight.MoonLux <= 120.f,
+	      "clear moonlight brighter than overcast and suitably dim");
+	Check(OvercastNight.MoonLux > RainNight.MoonLux && RainNight.MoonLux > 0.f,
+	      "moonlight dims across overcast and rain");
 	Check(ClearNight.SkyIntensity < 0.1f, "night sky dim");
 	for (const auto& L : {ClearNight, RainNight, OvercastNight})
 	{

@@ -39,7 +39,7 @@ inline float NightSmoothStep(float Edge0, float Edge1, float X)
 
 // Effective cloud cover [0, 1].
 // Morning/Midday/Evening/Auto use the exact existing lux-ratio formula; Night resolves directly
-// from Weather because moonlight (~180 lux) would otherwise read as 99.7% cloud cover against
+// from Weather because moonlight (~85 lux) would otherwise read as 99.9% cloud cover against
 // daytime ClearLux (58,000-70,000 lux), crushing Rayleigh sky, opening auto-exposure, and hiding
 // stars and northern lights on clear nights.
 inline float CloudCoverFor(int TimeOfDay, int Weather, float Lux, float Elevation)
@@ -64,7 +64,7 @@ struct FNightLight
 {
 	float MoonElevationDeg = 24.f;
 	float AzimuthTurnDeg = 145.f;
-	float MoonLux = 180.f;
+	float MoonLux = 85.f;
 	float SkyIntensity = 0.030f;
 	// SkyIntensity meters the scene. The captured night sky is itself very dim;
 	// amplify its diffuse contribution independently to keep shaded bends readable.
@@ -143,7 +143,7 @@ inline FNightLight NightLightFor(int Weather, float AuroraStrength = 0.f)
 	return L;
 }
 
-// Balanced night headlight intensity (candelas) so the road beam reads crisply against 180 lux
+// Balanced night headlight intensity (candelas) so the road beam reads crisply against 85 lux
 // moonlight / 1,480 lux street lamps without burning pacer riders white ahead of the bike.
 inline float NightHeadlightCandelas(int Weather)
 {
