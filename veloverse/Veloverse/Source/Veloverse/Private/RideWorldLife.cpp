@@ -36,8 +36,8 @@ namespace
 {
 using namespace Veloverse::Lakefront;
 
-// Muted everyday car paint tints applied to M_CityCar's Tint parameter on sedan_modern/classic.
-const FLinearColor CarPaints[] = {
+// Legacy Fab car paint tints (multiplied onto M_CityCar's Albedo under -RideOldCars).
+const FLinearColor LegacyCarPaints[] = {
 	FLinearColor(0.28f, 0.34f, 0.42f, 1.f), // slate blue
 	FLinearColor(0.16f, 0.17f, 0.19f, 1.f), // charcoal
 	FLinearColor(0.68f, 0.70f, 0.72f, 1.f), // silver
@@ -46,6 +46,20 @@ const FLinearColor CarPaints[] = {
 	FLinearColor(0.62f, 0.58f, 0.50f, 1.f), // warm pewter
 	FLinearColor(0.14f, 0.20f, 0.34f, 1.f), // deep navy
 	FLinearColor(0.84f, 0.83f, 0.80f, 1.f), // pearl white
+};
+
+// Linear PBR paint tints for HarbourCars M_Car_Paint (calibrated to stats.json; yellow reserved for Taxi).
+const FLinearColor CarPaints[] = {
+	FLinearColor(0.068f, 0.184f, 0.249f, 1.f), // harbour slate blue
+	FLinearColor(0.055f, 0.060f, 0.070f, 1.f), // charcoal graphite
+	FLinearColor(0.480f, 0.510f, 0.540f, 1.f), // metallic silver
+	FLinearColor(0.420f, 0.045f, 0.030f, 1.f), // burgundy
+	FLinearColor(0.035f, 0.172f, 0.123f, 1.f), // forest green
+	FLinearColor(0.320f, 0.280f, 0.220f, 1.f), // warm pewter
+	FLinearColor(0.032f, 0.065f, 0.180f, 1.f), // deep navy
+	FLinearColor(0.680f, 0.700f, 0.680f, 1.f), // pearl white
+	FLinearColor(0.540f, 0.055f, 0.025f, 1.f), // cherry red
+	FLinearColor(0.140f, 0.160f, 0.180f, 1.f), // gunmetal grey
 };
 
 UStaticMesh* LoadCityMesh(const TCHAR* RelPath)
@@ -411,6 +425,19 @@ void URideWorldLife::Init(UWorld* World, ARidePawn* Owner, const FVector& Initia
 	int32 TrafficEnabled = 1;
 	FParse::Value(FCommandLine::Get(), TEXT("RideTraffic="), TrafficEnabled);
 	bTrafficEnabled = TrafficEnabled != 0;
+	int32 OldCarsFlag = 0;
+	bLegacyCars = FParse::Param(FCommandLine::Get(), TEXT("RideOldCars")) ||
+	              (FParse::Value(FCommandLine::Get(), TEXT("RideOldCars="), OldCarsFlag) && OldCarsFlag != 0);
+	ForcedCarType = INDEX_NONE;
+	FString CarTypeArg;
+	if (FParse::Value(FCommandLine::Get(), TEXT("RideCarType="), CarTypeArg))
+	{
+		if (CarTypeArg.Equals(TEXT("Saloon"), ESearchCase::IgnoreCase)) ForcedCarType = static_cast<int32>(Veloverse::Traffic::ECarType::Saloon);
+		else if (CarTypeArg.Equals(TEXT("Hatch"), ESearchCase::IgnoreCase)) ForcedCarType = static_cast<int32>(Veloverse::Traffic::ECarType::Hatch);
+		else if (CarTypeArg.Equals(TEXT("Estate"), ESearchCase::IgnoreCase)) ForcedCarType = static_cast<int32>(Veloverse::Traffic::ECarType::Estate);
+		else if (CarTypeArg.Equals(TEXT("Taxi"), ESearchCase::IgnoreCase)) ForcedCarType = static_cast<int32>(Veloverse::Traffic::ECarType::Taxi);
+		else if (CarTypeArg.Equals(TEXT("Van"), ESearchCase::IgnoreCase)) ForcedCarType = static_cast<int32>(Veloverse::Traffic::ECarType::Van);
+	}
 	int32 RoadRidersEnabled = 1;
 	FParse::Value(FCommandLine::Get(), TEXT("RideRoadRiders="), RoadRidersEnabled);
 	bRoadRidersEnabled = RoadRidersEnabled != 0;
@@ -975,73 +1002,145 @@ void URideWorldLife::InitTraffic(ARidePawn* Owner)
 	}
 
 	CarArchetypes.Reset();
-	auto LoadArchetype = [&](const TCHAR* Name, double Scale, bool bTint,
-	                         std::initializer_list<const TCHAR*> BodyPaths,
-	                         std::initializer_list<const TCHAR*> WheelPaths)
-	{
-		FCarArchetype Arch;
-		Arch.Name = Name;
-		Arch.Scale = Scale;
-		Arch.bTintBody = bTint;
-		for (const TCHAR* P : BodyPaths)
-		{
-			if (UStaticMesh* M = LoadCityMesh(P))
-			{
-				Arch.BodyMeshes.Add(M);
-			}
-		}
-		bool bHaveMinZ = false;
-		double MinZCm = 0.0;
-		for (const TCHAR* P : WheelPaths)
-		{
-			if (UStaticMesh* M = LoadCityMesh(P))
-			{
-				const FBox Box = M->GetBoundingBox();
-				FCarWheelSpec W;
-				W.Mesh = M;
-				W.HubLocalCm = Box.GetCenter();
-				W.UnscaledRadiusM = FMath::Max(0.10, static_cast<double>(Box.GetExtent().Z) / 100.0);
-				if (!bHaveMinZ || Box.Min.Z < MinZCm)
-				{
-					MinZCm = Box.Min.Z;
-					bHaveMinZ = true;
-				}
-				Arch.Wheels.Add(MoveTemp(W));
-			}
-		}
-		Arch.WheelMinZLocalCm = bHaveMinZ ? MinZCm : 0.0;
-		if (Arch.BodyMeshes.Num() > 0 && Arch.Wheels.Num() > 0)
-		{
-			CarArchetypes.Add(MoveTemp(Arch));
-		}
-		else
-		{
-			UE_LOG(LogTemp, Warning, TEXT("RIDE traffic: missing meshes for %s (bodies=%d wheels=%d)"), Name,
-			       Arch.BodyMeshes.Num(), Arch.Wheels.Num());
-		}
-	};
+	CarHeadMid = nullptr;
+	CarTailMid = nullptr;
+	LastCarHeadStrength = -1.f;
+	LastCarTailStrength = -1.f;
 
-	LoadArchetype(TEXT("sedan_modern"), 0.78, true, {TEXT("sedan_modern/sedan_car_body")},
-	              {TEXT("sedan_modern/sedan_car_wheel_lb"), TEXT("sedan_modern/sedan_car_wheel_lf"),
-	               TEXT("sedan_modern/sedan_car_wheel_rb"), TEXT("sedan_modern/sedan_car_wheel_rf")});
-	LoadArchetype(TEXT("sedan_classic"), 0.90, true,
-	              {TEXT("sedan_classic/Base_Car"), TEXT("sedan_classic/Car_hood"),
-	               TEXT("sedan_classic/Car_trunk"), TEXT("sedan_classic/CDoor_BL"),
-	               TEXT("sedan_classic/CDoor_BR"), TEXT("sedan_classic/CDoor_FL"),
-	               TEXT("sedan_classic/CDoor_FR")},
-	              {TEXT("sedan_classic/C_WheelFL"), TEXT("sedan_classic/C_WheelFR"),
-	               TEXT("sedan_classic/C_Wheels_B")});
-	LoadArchetype(TEXT("taxi_classic"), 0.90, false,
-	              {TEXT("taxi_classic/Taxi_base"), TEXT("taxi_classic/Taxi_Decal"),
-	               TEXT("taxi_classic/Taxi_Hood"), TEXT("taxi_classic/Taxi_trunk"),
-	               TEXT("taxi_classic/TDoor_BL"), TEXT("taxi_classic/TDoor_BR"),
-	               TEXT("taxi_classic/TDoor_FL"), TEXT("taxi_classic/TDoor_FR")},
-	              {TEXT("taxi_classic/T_WheelFL"), TEXT("taxi_classic/T_WheelFR"),
-	               TEXT("taxi_classic/T_Wheels_B")});
+	if (bLegacyCars)
+	{
+		auto LoadLegacyArchetype = [&](const TCHAR* Name, double Scale, bool bTint,
+		                               std::initializer_list<const TCHAR*> BodyPaths,
+		                               std::initializer_list<const TCHAR*> WheelPaths)
+		{
+			FCarArchetype Arch;
+			Arch.Name = Name;
+			Arch.Scale = Scale;
+			Arch.bTintBody = bTint;
+			Arch.bLegacyAxes = true;
+			for (const TCHAR* P : BodyPaths)
+			{
+				if (UStaticMesh* M = LoadCityMesh(P))
+				{
+					Arch.BodyMeshes.Add(M);
+				}
+			}
+			bool bHaveMinZ = false;
+			double MinZCm = 0.0;
+			for (const TCHAR* P : WheelPaths)
+			{
+				if (UStaticMesh* M = LoadCityMesh(P))
+				{
+					const FBox Box = M->GetBoundingBox();
+					FCarWheelSpec W;
+					W.Mesh = M;
+					W.HubLocalCm = Box.GetCenter();
+					W.UnscaledRadiusM = FMath::Max(0.10, static_cast<double>(Box.GetExtent().Z) / 100.0);
+					W.MeshYawDeg = 0.0;
+					W.bHubCentred = false;
+					if (!bHaveMinZ || Box.Min.Z < MinZCm)
+					{
+						MinZCm = Box.Min.Z;
+						bHaveMinZ = true;
+					}
+					Arch.Wheels.Add(MoveTemp(W));
+				}
+			}
+			Arch.WheelMinZLocalCm = bHaveMinZ ? MinZCm : 0.0;
+			if (Arch.BodyMeshes.Num() > 0 && Arch.Wheels.Num() > 0)
+			{
+				CarArchetypes.Add(MoveTemp(Arch));
+			}
+			else
+			{
+				UE_LOG(LogTemp, Warning, TEXT("RIDE traffic: missing legacy meshes for %s (bodies=%d wheels=%d)"),
+				       Name, Arch.BodyMeshes.Num(), Arch.Wheels.Num());
+			}
+		};
+
+		LoadLegacyArchetype(TEXT("sedan_modern"), 0.78, true, {TEXT("sedan_modern/sedan_car_body")},
+		                    {TEXT("sedan_modern/sedan_car_wheel_lb"), TEXT("sedan_modern/sedan_car_wheel_lf"),
+		                     TEXT("sedan_modern/sedan_car_wheel_rb"), TEXT("sedan_modern/sedan_car_wheel_rf")});
+		LoadLegacyArchetype(TEXT("sedan_classic"), 0.90, true,
+		                    {TEXT("sedan_classic/Base_Car"), TEXT("sedan_classic/Car_hood"),
+		                     TEXT("sedan_classic/Car_trunk"), TEXT("sedan_classic/CDoor_BL"),
+		                     TEXT("sedan_classic/CDoor_BR"), TEXT("sedan_classic/CDoor_FL"),
+		                     TEXT("sedan_classic/CDoor_FR")},
+		                    {TEXT("sedan_classic/C_WheelFL"), TEXT("sedan_classic/C_WheelFR"),
+		                     TEXT("sedan_classic/C_Wheels_B")});
+		LoadLegacyArchetype(TEXT("taxi_classic"), 0.90, false,
+		                    {TEXT("taxi_classic/Taxi_base"), TEXT("taxi_classic/Taxi_Decal"),
+		                     TEXT("taxi_classic/Taxi_Hood"), TEXT("taxi_classic/Taxi_trunk"),
+		                     TEXT("taxi_classic/TDoor_BL"), TEXT("taxi_classic/TDoor_BR"),
+		                     TEXT("taxi_classic/TDoor_FL"), TEXT("taxi_classic/TDoor_FR")},
+		                    {TEXT("taxi_classic/T_WheelFL"), TEXT("taxi_classic/T_WheelFR"),
+		                     TEXT("taxi_classic/T_Wheels_B")});
+	}
+	else
+	{
+		if (UMaterialInterface* HeadMat = Cast<UMaterialInterface>(
+		        FSoftObjectPath(TEXT("/Game/World/CityProps/HarbourCars/M_Car_Head.M_Car_Head")).TryLoad()))
+		{
+			CarHeadMid = UMaterialInstanceDynamic::Create(HeadMat, this);
+		}
+		if (UMaterialInterface* TailMat = Cast<UMaterialInterface>(
+		        FSoftObjectPath(TEXT("/Game/World/CityProps/HarbourCars/M_Car_Tail.M_Car_Tail")).TryLoad()))
+		{
+			CarTailMid = UMaterialInstanceDynamic::Create(TailMat, this);
+		}
+
+		auto LoadArchetype = [&](Veloverse::Traffic::ECarType Type, const TCHAR* Name, const TCHAR* WheelName)
+		{
+			FCarArchetype Arch;
+			Arch.Name = Name;
+			Arch.Scale = 1.0;
+			Arch.WheelMinZLocalCm = 0.0;
+			Arch.bTintBody = Veloverse::Traffic::CarUsesCustomPaint(static_cast<int>(Type));
+			Arch.bLegacyAxes = false;
+
+			const FString BodyRel = FString::Printf(TEXT("HarbourCars/%s"), Name);
+			const FString WheelRel = FString::Printf(TEXT("HarbourCars/%s"), WheelName);
+			if (UStaticMesh* BodyMesh = LoadCityMesh(*BodyRel))
+			{
+				Arch.BodyMeshes.Add(BodyMesh);
+			}
+			if (UStaticMesh* WheelMesh = LoadCityMesh(*WheelRel))
+			{
+				const std::array<Veloverse::Traffic::FWheelHubPlacement, 4> Hubs =
+				    Veloverse::Traffic::WheelHubsForType(Type);
+				for (const Veloverse::Traffic::FWheelHubPlacement& Hub : Hubs)
+				{
+					FCarWheelSpec W;
+					W.Mesh = WheelMesh;
+					W.HubLocalCm = FVector(Hub.XCm, Hub.YCm, Hub.ZCm);
+					W.UnscaledRadiusM = Hub.RadiusM;
+					W.MeshYawDeg = Hub.MeshYawDeg;
+					W.bHubCentred = true;
+					Arch.Wheels.Add(MoveTemp(W));
+				}
+			}
+			if (Arch.BodyMeshes.Num() > 0 && Arch.Wheels.Num() == 4)
+			{
+				CarArchetypes.Add(MoveTemp(Arch));
+			}
+			else
+			{
+				UE_LOG(LogTemp, Warning, TEXT("RIDE traffic: missing HarbourCars meshes for %s (bodies=%d wheels=%d)"),
+				       Name, Arch.BodyMeshes.Num(), Arch.Wheels.Num());
+			}
+		};
+
+		// Order must match Veloverse::Traffic::ECarType: Saloon, Hatch, Estate, Taxi, Van.
+		LoadArchetype(Veloverse::Traffic::ECarType::Saloon, TEXT("Saloon"), TEXT("SaloonWheel"));
+		LoadArchetype(Veloverse::Traffic::ECarType::Hatch, TEXT("Hatch"), TEXT("HatchWheel"));
+		LoadArchetype(Veloverse::Traffic::ECarType::Estate, TEXT("Estate"), TEXT("EstateWheel"));
+		LoadArchetype(Veloverse::Traffic::ECarType::Taxi, TEXT("Taxi"), TEXT("SaloonWheel"));
+		LoadArchetype(Veloverse::Traffic::ECarType::Van, TEXT("Van"), TEXT("VanWheel"));
+	}
 
 	BuildCarPool(Owner, Cfg);
-	UE_LOG(LogTemp, Display, TEXT("RIDE traffic: loaded %d car archetypes, quality=%d (pool %d cars)"),
-	       CarArchetypes.Num(), QualityTier, CarPool.Num());
+	UE_LOG(LogTemp, Display, TEXT("RIDE traffic: loaded %d %s car archetypes, quality=%d (pool %d cars)"),
+	       CarArchetypes.Num(), bLegacyCars ? TEXT("legacy") : TEXT("HarbourCars"), QualityTier, CarPool.Num());
 }
 
 void URideWorldLife::BuildCarPool(ARidePawn* Owner, const Veloverse::Traffic::FQualityConfig& Cfg)
@@ -1073,12 +1172,15 @@ void URideWorldLife::BuildCarPool(ARidePawn* Owner, const Veloverse::Traffic::FQ
 	{
 		return;
 	}
-	// Mix silhouettes even on Low (modern, classic, taxi).
-	static constexpr int32 SlotOrder[] = {0, 1, 2, 0, 1, 0, 2, 1, 0, 1, 2, 0};
+	static constexpr int32 LegacySlotOrder[] = {0, 1, 2, 0, 1, 0, 2, 1, 0, 1, 2, 0};
 	CarPool.Reserve(Cfg.MaxVisibleCars);
 	for (int32 I = 0; I < Cfg.MaxVisibleCars; ++I)
 	{
-		const int32 ArchIdx = SlotOrder[I % UE_ARRAY_COUNT(SlotOrder)] % CarArchetypes.Num();
+		const int32 ArchIdx =
+		    (!bLegacyCars && ForcedCarType >= 0 && ForcedCarType < CarArchetypes.Num())
+		        ? ForcedCarType
+		        : (bLegacyCars ? (LegacySlotOrder[I % UE_ARRAY_COUNT(LegacySlotOrder)] % CarArchetypes.Num())
+		                       : Veloverse::Traffic::PoolSlotArchetype(I, CarArchetypes.Num()));
 		const FCarArchetype& Arch = CarArchetypes[ArchIdx];
 		USceneComponent* Root = NewObject<USceneComponent>(Owner);
 		Root->SetMobility(EComponentMobility::Movable);
@@ -1100,18 +1202,41 @@ void URideWorldLife::BuildCarPool(ARidePawn* Owner, const Veloverse::Traffic::FQ
 			Comp->SetVisibility(false, true);
 			Comp->SetupAttachment(Root);
 			Comp->RegisterComponent();
-			if (Arch.bTintBody)
+			const TArray<FName> SlotNames = Comp->GetMaterialSlotNames();
+			for (int32 MatIdx = 0; MatIdx < Comp->GetNumMaterials(); ++MatIdx)
 			{
-				for (int32 MatIdx = 0; MatIdx < Comp->GetNumMaterials(); ++MatIdx)
+				UMaterialInterface* Mat = Comp->GetMaterial(MatIdx);
+				if (!Mat)
 				{
-					UMaterialInterface* Mat = Comp->GetMaterial(MatIdx);
-					FLinearColor Unused;
-					if (Mat && Mat->GetVectorParameterValue(FMaterialParameterInfo(TEXT("Tint")), Unused))
+					continue;
+				}
+				const FName SlotName = SlotNames.IsValidIndex(MatIdx) ? SlotNames[MatIdx] : NAME_None;
+				if (!Arch.bLegacyAxes && SlotName == TEXT("Head") && CarHeadMid)
+				{
+					Comp->SetMaterial(MatIdx, CarHeadMid);
+					continue;
+				}
+				if (!Arch.bLegacyAxes && SlotName == TEXT("Tail") && CarTailMid)
+				{
+					Comp->SetMaterial(MatIdx, CarTailMid);
+					continue;
+				}
+				FLinearColor UnusedColor;
+				if (Arch.bTintBody && Mat->GetVectorParameterValue(FMaterialParameterInfo(TEXT("Tint")), UnusedColor))
+				{
+					if (UMaterialInstanceDynamic* Mid = Comp->CreateDynamicMaterialInstance(MatIdx, Mat))
 					{
-						if (UMaterialInstanceDynamic* Mid = Comp->CreateDynamicMaterialInstance(MatIdx, Mat))
-						{
-							Slot.BodyMids.Add(Mid);
-						}
+						Slot.BodyMids.Add(Mid);
+					}
+					continue;
+				}
+				float UnusedScalar = 0.f;
+				if (!Arch.bLegacyAxes &&
+				    Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("PlateIndex")), UnusedScalar))
+				{
+					if (UMaterialInstanceDynamic* Mid = Comp->CreateDynamicMaterialInstance(MatIdx, Mat))
+					{
+						Slot.TrimMids.Add(Mid);
 					}
 				}
 			}
@@ -1131,7 +1256,15 @@ void URideWorldLife::BuildCarPool(ARidePawn* Owner, const Veloverse::Traffic::FQ
 			WComp->SetMobility(EComponentMobility::Movable);
 			WComp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 			WComp->SetStaticMesh(Spec.Mesh);
-			WComp->SetRelativeLocation(-Spec.HubLocalCm);
+			if (Spec.bHubCentred)
+			{
+				WComp->SetRelativeLocation(FVector::ZeroVector);
+				WComp->SetRelativeRotation(FRotator(0.0, Spec.MeshYawDeg, 0.0));
+			}
+			else
+			{
+				WComp->SetRelativeLocation(-Spec.HubLocalCm);
+			}
 			WComp->SetCastShadow(false);
 			WComp->SetVisibility(false, true);
 			WComp->SetupAttachment(Pivot);
@@ -1175,6 +1308,10 @@ void URideWorldLife::ClearTraffic()
 	}
 	CarPool.Reset();
 	CarArchetypes.Reset();
+	CarHeadMid = nullptr;
+	CarTailMid = nullptr;
+	LastCarHeadStrength = -1.f;
+	LastCarTailStrength = -1.f;
 	TrafficSim.Reset();
 	TrafficProbeCursor = 0;
 	LastTrafficMs = 0.0;
@@ -3107,6 +3244,27 @@ void URideWorldLife::TickTraffic(UWorld* World, ARidePawn* Owner, float Dt, cons
 	}
 	TrafficSim.Tick(Dt, RiderM, PacersM);
 
+	// Scale moving car headlamps, tail lamps, and taxi roof sign with exposure and dusk lamps.
+	if (!bLegacyCars && (CarHeadMid || CarTailMid) && Owner)
+	{
+		const float Lamps = Owner->CurrentLampsAlpha();
+		const float InvExp = Owner->CurrentExposureInverse();
+		const float HeadStrength = FMath::Lerp(0.55f, 4.5f, Lamps) * InvExp;
+		const float TailStrength = FMath::Lerp(0.20f, 3.0f, Lamps) * InvExp;
+		if (CarHeadMid && (LastCarHeadStrength < 0.f ||
+		                   FMath::Abs(HeadStrength - LastCarHeadStrength) > 0.02f * FMath::Max(1.f, LastCarHeadStrength)))
+		{
+			CarHeadMid->SetScalarParameterValue(TEXT("Strength"), HeadStrength);
+			LastCarHeadStrength = HeadStrength;
+		}
+		if (CarTailMid && (LastCarTailStrength < 0.f ||
+		                   FMath::Abs(TailStrength - LastCarTailStrength) > 0.02f * FMath::Max(1.f, LastCarTailStrength)))
+		{
+			CarTailMid->SetScalarParameterValue(TEXT("Strength"), TailStrength);
+			LastCarTailStrength = TailStrength;
+		}
+	}
+
 	int32 VisibleCars = 0;
 	const auto& Cars = TrafficSim.GetCars();
 	if (CarPool.Num() > 0 && !Cars.empty())
@@ -3160,7 +3318,10 @@ void URideWorldLife::TickTraffic(UWorld* World, ARidePawn* Owner, float Dt, cons
 		for (int32 Idx : Unassigned)
 		{
 			const Veloverse::Traffic::FCar& C = Cars[Idx];
-			const int32 WantArch = C.ArchetypeIdx % FMath::Max(1, CarArchetypes.Num());
+			const int32 WantArch =
+			    (!bLegacyCars && ForcedCarType >= 0 && ForcedCarType < CarArchetypes.Num())
+			        ? ForcedCarType
+			        : (C.ArchetypeIdx % FMath::Max(1, CarArchetypes.Num()));
 			int32 Pick = INDEX_NONE;
 			for (int32 S = 0; S < CarPool.Num(); ++S)
 			{
@@ -3190,13 +3351,26 @@ void URideWorldLife::TickTraffic(UWorld* World, ARidePawn* Owner, float Dt, cons
 				if (Slot.StyleSeed != C.StyleSeed)
 				{
 					Slot.StyleSeed = C.StyleSeed;
+					const FCarArchetype& Arch = CarArchetypes[Slot.ArchetypeIdx];
 					const FLinearColor Paint =
-					    CarPaints[HashU32(static_cast<uint32>(C.StyleSeed) + 7U) % UE_ARRAY_COUNT(CarPaints)];
+					    Arch.bLegacyAxes
+					        ? LegacyCarPaints[Veloverse::Traffic::SelectPaintIndex(
+					              C.StyleSeed, UE_ARRAY_COUNT(LegacyCarPaints))]
+					        : CarPaints[Veloverse::Traffic::SelectPaintIndex(
+					              C.StyleSeed, UE_ARRAY_COUNT(CarPaints))];
 					for (UMaterialInstanceDynamic* Mid : Slot.BodyMids)
 					{
 						if (Mid)
 						{
 							Mid->SetVectorParameterValue(TEXT("Tint"), Paint);
+						}
+					}
+					const float PlateIdx = static_cast<float>(Veloverse::Traffic::SelectPlateIndex(C.StyleSeed));
+					for (UMaterialInstanceDynamic* Mid : Slot.TrimMids)
+					{
+						if (Mid)
+						{
+							Mid->SetScalarParameterValue(TEXT("PlateIndex"), PlateIdx);
 						}
 					}
 				}
@@ -3210,7 +3384,8 @@ void URideWorldLife::TickTraffic(UWorld* World, ARidePawn* Owner, float Dt, cons
 		{
 			IdToIdx.Add(Cars[Idx].Id, Idx);
 		}
-		const FQuat MeshToActor(-FVector::UpVector, HALF_PI); // local +Y forward -> actor +X forward
+		const FQuat LegacyMeshToActor(-FVector::UpVector, HALF_PI);  // local +Y forward -> actor +X forward
+		const FQuat HarbourMeshToActor(FVector::UpVector, HALF_PI);  // local -Y forward -> actor +X forward
 		for (FCarSlot& Slot : CarPool)
 		{
 			if (!Slot.bVisible || !Slot.Root)
@@ -3233,17 +3408,20 @@ void URideWorldLife::TickTraffic(UWorld* World, ARidePawn* Owner, float Dt, cons
 				SetCarSlotActive(World, Slot.Root, Slot.AllMeshes, true, bWantShadow);
 			}
 			const FCarArchetype& Arch = CarArchetypes[Slot.ArchetypeIdx];
-			const double ZCm = Pose.Pos.Z * 100.0 - Arch.WheelMinZLocalCm * Arch.Scale;
+			const double ZCm =
+			    Arch.bLegacyAxes ? (Pose.Pos.Z * 100.0 - Arch.WheelMinZLocalCm * Arch.Scale) : (Pose.Pos.Z * 100.0);
+			const FQuat MeshToActor = Arch.bLegacyAxes ? LegacyMeshToActor : HarbourMeshToActor;
 			const FQuat WorldRot = FRotator(Pose.PitchDeg, Pose.YawDeg, 0.0).Quaternion() * MeshToActor;
 			Slot.Root->SetWorldLocationAndRotation(FVector(Pose.Pos.X * 100.0, Pose.Pos.Y * 100.0, ZCm), WorldRot);
 
-			// Spin wheels forward around local -X (left-handed UE: +angle sends top +Z toward nose +Y).
+			// Spin wheels forward around local +X for HarbourCars (-Y nose) or -X for legacy (+Y nose).
+			const FVector SpinAxis = Arch.bLegacyAxes ? FVector(-1.0, 0.0, 0.0) : FVector(1.0, 0.0, 0.0);
 			for (const FCarWheelRig& W : Slot.Wheels)
 			{
 				if (W.Pivot)
 				{
 					const double AngleRad = C.DistanceM / W.ScaledRadiusM;
-					W.Pivot->SetRelativeRotation(FQuat(FVector(-1.0, 0.0, 0.0), AngleRad));
+					W.Pivot->SetRelativeRotation(FQuat(SpinAxis, AngleRad));
 				}
 			}
 		}
@@ -3253,6 +3431,40 @@ void URideWorldLife::TickTraffic(UWorld* World, ARidePawn* Owner, float Dt, cons
 	if (bLogLife)
 	{
 		LastTrafficMs = (FPlatformTime::Seconds() - StartSec) * 1000.0;
+		if (VisibleCars > 0 && FrameCounter % 30 == 0 && Owner)
+		{
+			const FVector RiderFwd = Owner->GetActorForwardVector().GetSafeNormal2D();
+			FString Near;
+			for (const FCarSlot& Slot : CarPool)
+			{
+				if (!Slot.bVisible || !Slot.Root)
+				{
+					continue;
+				}
+				const FVector CarLoc = Slot.Root->GetComponentLocation();
+				const double DistM = FVector::Dist2D(CarLoc, RiderLoc) / 100.0;
+				if (DistM > 90.0)
+				{
+					continue;
+				}
+				const FVector ToCar = (CarLoc - RiderLoc).GetSafeNormal2D();
+				const double AheadDot = FVector::DotProduct(ToCar, RiderFwd);
+				const FVector CarFwd = Slot.Root->GetComponentTransform().TransformVectorNoScale(
+				    CarArchetypes[Slot.ArchetypeIdx].bLegacyAxes ? FVector(0.0, 1.0, 0.0) : FVector(0.0, -1.0, 0.0));
+				const double DirDot = FVector::DotProduct(CarFwd.GetSafeNormal2D(), RiderFwd);
+				if (!Near.IsEmpty())
+				{
+					Near += TEXT(", ");
+				}
+				Near += FString::Printf(TEXT("%s#%d@%.0fm(ahead=%.2f,dir=%.2f)"),
+				                        *CarArchetypes[Slot.ArchetypeIdx].Name.ToString(), Slot.CarId, DistM, AheadDot,
+				                        DirDot);
+			}
+			if (!Near.IsEmpty())
+			{
+				UE_LOG(LogTemp, Display, TEXT("RIDE traffic near t=%.1f: %s"), Clock, *Near);
+			}
+		}
 	}
 }
 

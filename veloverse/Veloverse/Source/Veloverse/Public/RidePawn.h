@@ -208,6 +208,8 @@ public:
 	{
 		return RoadGraphSource ? RoadGraphSource.Get() : (Routes.IsValidIndex(0) ? Routes[0].Get() : nullptr);
 	}
+	float CurrentLampsAlpha() const { return FMath::Clamp(LampsSet, 0.f, 1.f); }
+	float CurrentExposureInverse() const;
 	// The level's routes, its default track first; Track is one of them.
 	UPROPERTY(Transient) TArray<TObjectPtr<URideTrack>> Routes;
 	// Rides Routes[Index] from its start (optionally reversed). Mid-ride the ride carries on there:

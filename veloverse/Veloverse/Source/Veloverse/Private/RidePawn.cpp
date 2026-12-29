@@ -7432,6 +7432,19 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	}
 }
 
+float ARidePawn::CurrentExposureInverse() const
+{
+	if (ExposureWatch.IsValid())
+	{
+		const float Exposure = ExposureWatch->Get();
+		if (Exposure > 1e-6f)
+		{
+			return FMath::Clamp(1.f / Exposure, 1.f, 1.0e6f);
+		}
+	}
+	return FMath::Clamp(BikeScreenGain / 0.7f, 1.f, 1.0e6f);
+}
+
 void ARidePawn::UpdateLampLights(float Dt)
 {
 	// The lamps' bulbs: the trail's swan necks (M_TrailGlow) and the city's iron lamps

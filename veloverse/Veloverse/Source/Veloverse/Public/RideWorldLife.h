@@ -135,6 +135,8 @@ private:
 		UPROPERTY(Transient) TObjectPtr<UStaticMesh> Mesh;
 		FVector HubLocalCm = FVector::ZeroVector;
 		double UnscaledRadiusM = 0.35;
+		double MeshYawDeg = 0.0;
+		bool bHubCentred = false;
 	};
 
 	struct FCarArchetype
@@ -143,6 +145,7 @@ private:
 		double Scale = 1.0;
 		double WheelMinZLocalCm = 0.0;
 		bool bTintBody = false;
+		bool bLegacyAxes = false;
 		TArray<TObjectPtr<UStaticMesh>> BodyMeshes;
 		TArray<FCarWheelSpec> Wheels;
 	};
@@ -159,6 +162,7 @@ private:
 		UPROPERTY(Transient) TObjectPtr<USceneComponent> Root;
 		TArray<TObjectPtr<UStaticMeshComponent>> AllMeshes;
 		TArray<TObjectPtr<UMaterialInstanceDynamic>> BodyMids;
+		TArray<TObjectPtr<UMaterialInstanceDynamic>> TrimMids;
 		TArray<FCarWheelRig> Wheels;
 		int32 ArchetypeIdx = 0;
 		int32 CarId = INDEX_NONE;
@@ -182,6 +186,12 @@ private:
 	double RoadTickMs = 0.0;
 	TArray<FCarArchetype> CarArchetypes;
 	TArray<FCarSlot> CarPool;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> CarHeadMid;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> CarTailMid;
+	float LastCarHeadStrength = -1.f;
+	float LastCarTailStrength = -1.f;
+	bool bLegacyCars = false;
+	int32 ForcedCarType = INDEX_NONE;
 	Veloverse::Lakefront::FSimulation LakefrontSim;
 	Veloverse::Traffic::FSimulation TrafficSim;
 	bool bLakefrontEnabled = true;

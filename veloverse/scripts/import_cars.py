@@ -125,6 +125,7 @@ def import_stage(src, fleet):
 
 def master(slot, atlas):
     g = lib.Graph("M_Car_" + slot, FOLDER)
+    g.material.set_editor_property("used_with_instanced_static_meshes", True)
     if slot == "Paint":
         g.output(colour=g.param("Tint", (0.1, 0.18, 0.22)), metallic=0.58, rough=0.248)
     elif slot == "Glass":
@@ -210,9 +211,13 @@ if __name__ == "__main__":
         lib = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(lib)
         stage = os.environ["OC_STAGE"]
-        if stage == "import":
-            import_stage(src, fleet)
-        elif stage == "assign":
-            assign_stage(src, fleet)
-        else:
-            raise ValueError(f"Unknown OC_STAGE {stage}")
+        try:
+            if stage == "import":
+                import_stage(src, fleet)
+            elif stage == "assign":
+                assign_stage(src, fleet)
+            else:
+                raise ValueError(f"Unknown OC_STAGE {stage}")
+        finally:
+            if os.environ.get("OC_EDITOR"):
+                unreal.SystemLibrary.quit_editor()

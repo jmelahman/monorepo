@@ -310,6 +310,197 @@ void TestCrossSlopeUsesUpperCurbHeight()
 		assert(std::abs(S.SurfaceZ - 10.6) < 0.02);
 	}
 }
+
+void TestFiveCarTypesAndWeights()
+{
+	int Counts[CarTypeCount] = {};
+	constexpr int Samples = 5500;
+	for (uint32_t Seed = 0; Seed < Samples; ++Seed)
+	{
+		const int T = SelectCarType(Seed * 2654435761U + 17U);
+		assert(T >= 0 && T < CarTypeCount);
+		++Counts[T];
+	}
+	const int Saloon = Counts[static_cast<int>(ECarType::Saloon)];
+	const int Hatch = Counts[static_cast<int>(ECarType::Hatch)];
+	const int Estate = Counts[static_cast<int>(ECarType::Estate)];
+	const int Taxi = Counts[static_cast<int>(ECarType::Taxi)];
+	const int Van = Counts[static_cast<int>(ECarType::Van)];
+	// Common types (~27.3% each) are roughly 3x rarer Taxi and Van (~9.1% each).
+	assert(Saloon > 1300 && Saloon < 1700);
+	assert(Hatch > 1300 && Hatch < 1700);
+	assert(Estate > 1300 && Estate < 1700);
+	assert(Taxi > 350 && Taxi < 650);
+	assert(Van > 350 && Van < 650);
+	assert(Saloon > 2 * Taxi && Hatch > 2 * Taxi && Estate > 2 * Taxi);
+	assert(Saloon > 2 * Van && Hatch > 2 * Van && Estate > 2 * Van);
+
+	// PoolSlotArchetype: Medium (8 slots) covers all 5 types with common types twice as frequent.
+	int MedCounts[CarTypeCount] = {};
+	for (int Slot = 0; Slot < QualityConfig(1).MaxVisibleCars; ++Slot)
+	{
+		const int T = PoolSlotArchetype(Slot);
+		assert(T >= 0 && T < CarTypeCount);
+		++MedCounts[T];
+	}
+	assert(MedCounts[static_cast<int>(ECarType::Saloon)] == 2);
+	assert(MedCounts[static_cast<int>(ECarType::Hatch)] == 2);
+	assert(MedCounts[static_cast<int>(ECarType::Estate)] == 2);
+	assert(MedCounts[static_cast<int>(ECarType::Taxi)] == 1);
+	assert(MedCounts[static_cast<int>(ECarType::Van)] == 1);
+
+	// Low (3 slots) gets the three common silhouettes.
+	assert(PoolSlotArchetype(0) == static_cast<int>(ECarType::Saloon));
+	assert(PoolSlotArchetype(1) == static_cast<int>(ECarType::Hatch));
+	assert(PoolSlotArchetype(2) == static_cast<int>(ECarType::Estate));
+}
+
+void TestPaintAndPlateVariationAndPersistence()
+{
+	// Taxi always stays yellow; the other four types use custom paint tints.
+	assert(CarUsesCustomPaint(static_cast<int>(ECarType::Saloon)));
+	assert(CarUsesCustomPaint(static_cast<int>(ECarType::Hatch)));
+	assert(CarUsesCustomPaint(static_cast<int>(ECarType::Estate)));
+	assert(!CarUsesCustomPaint(static_cast<int>(ECarType::Taxi)));
+	assert(CarUsesCustomPaint(static_cast<int>(ECarType::Van)));
+
+	constexpr int PaletteSize = 10;
+	bool SawPaint[PaletteSize] = {};
+	bool SawPlate[PlateAtlasCount] = {};
+	int DistinctPlatesForPaint0 = 0;
+	bool SawPlateForPaint0[PlateAtlasCount] = {};
+	for (int Seed = 0; Seed < 400; ++Seed)
+	{
+		const int P = SelectPaintIndex(Seed, PaletteSize);
+		const int R = SelectPlateIndex(Seed);
+		assert(P >= 0 && P < PaletteSize);
+		assert(R >= 0 && R < PlateAtlasCount);
+		// Deterministic per car seed.
+		assert(SelectPaintIndex(Seed, PaletteSize) == P);
+		assert(SelectPlateIndex(Seed) == R);
+		SawPaint[P] = true;
+		SawPlate[R] = true;
+		if (P == 0 && !SawPlateForPaint0[R])
+		{
+			SawPlateForPaint0[R] = true;
+			++DistinctPlatesForPaint0;
+		}
+	}
+	for (bool B : SawPaint)
+	{
+		assert(B);
+	}
+	for (bool B : SawPlate)
+	{
+		assert(B);
+	}
+	// Plates vary independently of paint colour.
+	assert(DistinctPlatesForPaint0 >= 6);
+
+	// A car's archetype, paint and plate persist for its whole life across ticks and wraps.
+	std::vector<FPoint3> Line;
+	for (int I = 0; I <= 240; ++I)
+	{
+		Line.push_back({static_cast<double>(I) * 2.5, 0.0, 3.0});
+	}
+	Lakefront::FCorridor Corr;
+	assert(Corr.Build(Line, 4.0));
+	FSimulation Sim;
+	assert(Sim.InitWithCorridor(Corr, QualityConfig(1)));
+	assert(!Sim.GetCars().empty());
+	std::vector<int> OrigId, OrigType, OrigSeed;
+	for (const FCar& C : Sim.GetCars())
+	{
+		assert(C.ArchetypeIdx >= 0 && C.ArchetypeIdx < CarTypeCount);
+		OrigId.push_back(C.Id);
+		OrigType.push_back(C.ArchetypeIdx);
+		OrigSeed.push_back(C.StyleSeed);
+	}
+	const FPoint3 FarAway{300.0, 400.0, 3.0};
+	for (int Step = 0; Step < 400; ++Step)
+	{
+		Sim.Tick(0.1, FarAway);
+	}
+	assert(Sim.GetCars().size() == OrigId.size());
+	for (size_t I = 0; I < OrigId.size(); ++I)
+	{
+		const FCar& C = Sim.GetCars()[I];
+		assert(C.Id == OrigId[I]);
+		assert(C.ArchetypeIdx == OrigType[I]);
+		assert(C.StyleSeed == OrigSeed[I]);
+	}
+}
+
+void TestWheelHubPlacementFromStats()
+{
+	// Blender (+X right, +Y forward, +Z up, m) -> UE (+X right, -Y forward, +Z up, cm).
+	const FWheelHubPlacement LeftFront = MakeWheelHubFromStatsM(-0.792, 1.380, 0.343);
+	assert(std::abs(LeftFront.XCm - (-79.2)) < 1e-6);
+	assert(std::abs(LeftFront.YCm - (-138.0)) < 1e-6);
+	assert(std::abs(LeftFront.ZCm - 34.3) < 1e-6);
+	assert(std::abs(LeftFront.RadiusM - 0.343) < 1e-6);
+	assert(std::abs(LeftFront.MeshYawDeg - 180.0) < 1e-6);
+
+	const FWheelHubPlacement RightRear = MakeWheelHubFromStatsM(0.792, -1.468, 0.343);
+	assert(std::abs(RightRear.XCm - 79.2) < 1e-6);
+	assert(std::abs(RightRear.YCm - 146.8) < 1e-6);
+	assert(std::abs(RightRear.ZCm - 34.3) < 1e-6);
+	assert(std::abs(RightRear.MeshYawDeg - 0.0) < 1e-6);
+
+	const ECarType AllTypes[CarTypeCount] = {
+		ECarType::Saloon, ECarType::Hatch, ECarType::Estate, ECarType::Taxi, ECarType::Van,
+	};
+	for (ECarType Type : AllTypes)
+	{
+		const auto Hubs = WheelHubsForType(Type);
+		int LeftCount = 0;
+		int RightCount = 0;
+		int FrontCount = 0;
+		int RearCount = 0;
+		for (size_t I = 0; I < Hubs.size(); ++I)
+		{
+			const FWheelHubPlacement& H = Hubs[I];
+			// Tyre meets Z = 0 road origin with no extra wheel-height correction.
+			assert(std::abs(H.ZCm - H.RadiusM * 100.0) < 1e-6);
+			if (H.XCm < 0.0)
+			{
+				assert(std::abs(H.MeshYawDeg - 180.0) < 1e-6);
+				++LeftCount;
+			}
+			else
+			{
+				assert(std::abs(H.MeshYawDeg - 0.0) < 1e-6);
+				++RightCount;
+			}
+			if (H.YCm < 0.0)
+			{
+				++FrontCount;
+			}
+			else
+			{
+				++RearCount;
+			}
+			for (size_t J = I + 1; J < Hubs.size(); ++J)
+			{
+				const double Dist = std::hypot(H.XCm - Hubs[J].XCm, H.YCm - Hubs[J].YCm);
+				assert(Dist > 100.0);
+			}
+		}
+		assert(LeftCount == 2 && RightCount == 2 && FrontCount == 2 && RearCount == 2);
+	}
+
+	// Hatch uses smaller wheels and narrower/shorter wheelbase.
+	const auto HatchHubs = WheelHubsForType(ECarType::Hatch);
+	assert(std::abs(std::abs(HatchHubs[0].XCm) - 75.24) < 1e-6);
+	assert(std::abs(HatchHubs[0].YCm - 115.0) < 1e-6);
+	assert(std::abs(HatchHubs[1].YCm - (-115.0)) < 1e-6);
+	assert(std::abs(HatchHubs[0].RadiusM - 0.31556) < 1e-6);
+
+	// Estate has longer rear axle offset (+146.8 cm) than front (-138.0 cm) in UE space.
+	const auto EstateHubs = WheelHubsForType(ECarType::Estate);
+	assert(std::abs(EstateHubs[0].YCm - 146.8) < 1e-6);
+	assert(std::abs(EstateHubs[1].YCm - (-138.0)) < 1e-6);
+}
 } // namespace
 
 int main()
@@ -322,6 +513,9 @@ int main()
 	TestOutOfSightWrapOnly();
 	TestQualityTiers();
 	TestCrossSlopeUsesUpperCurbHeight();
+	TestFiveCarTypesAndWeights();
+	TestPaintAndPlateVariationAndPersistence();
+	TestWheelHubPlacementFromStats();
 	std::cout << "harbour_traffic_test: all passed\n";
 	return 0;
 }

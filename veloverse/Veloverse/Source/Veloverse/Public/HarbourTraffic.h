@@ -8,6 +8,7 @@
 #include "LakefrontLife.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -59,6 +60,140 @@ inline constexpr double ObsStopExtraM = 2.0;    // extra longitudinal hold gap a
 inline constexpr double RowClusterTolM = 3.0;
 inline constexpr double PairGapMinM = 17.5; // 2 * 9.80 m = 19.6 m between opposing parked-car rows
 inline constexpr double PairGapMaxM = 21.5;
+
+// Five HarbourCars fleet archetypes (/Game/World/CityProps/HarbourCars).
+enum class ECarType : int
+{
+	Saloon = 0,
+	Hatch = 1,
+	Estate = 2,
+	Taxi = 3,
+	Van = 4,
+	Count = 5,
+};
+inline constexpr int CarTypeCount = static_cast<int>(ECarType::Count);
+inline constexpr int PlateAtlasCount = 8; // Registrations.png holds 8 vertical plates (0..7)
+
+// Weighted archetype selection: Saloon, Hatch, Estate common (3 each); Taxi and Van rarer (1 each).
+inline int SelectCarType(uint32_t Seed)
+{
+	static constexpr ECarType Weighted[] = {
+		ECarType::Saloon, ECarType::Saloon, ECarType::Saloon,
+		ECarType::Hatch,  ECarType::Hatch,  ECarType::Hatch,
+		ECarType::Estate, ECarType::Estate, ECarType::Estate,
+		ECarType::Taxi,   ECarType::Van,
+	};
+	return static_cast<int>(Weighted[HashU32(Seed) % (sizeof(Weighted) / sizeof(Weighted[0]))]);
+}
+
+// Pool slot archetype order synchronized with SelectCarType:
+// Low (3) gets Saloon/Hatch/Estate; Medium (8) covers all 5 types (2:2:2:1:1); High (12) adds common + Taxi.
+inline constexpr int CarSlotOrder[12] = {
+	static_cast<int>(ECarType::Saloon),
+	static_cast<int>(ECarType::Hatch),
+	static_cast<int>(ECarType::Estate),
+	static_cast<int>(ECarType::Taxi),
+	static_cast<int>(ECarType::Van),
+	static_cast<int>(ECarType::Saloon),
+	static_cast<int>(ECarType::Hatch),
+	static_cast<int>(ECarType::Estate),
+	static_cast<int>(ECarType::Saloon),
+	static_cast<int>(ECarType::Hatch),
+	static_cast<int>(ECarType::Estate),
+	static_cast<int>(ECarType::Taxi),
+};
+
+inline int PoolSlotArchetype(int SlotIdx, int ArchetypeCount = CarTypeCount)
+{
+	if (ArchetypeCount <= 0)
+	{
+		return 0;
+	}
+	const size_t Count = sizeof(CarSlotOrder) / sizeof(CarSlotOrder[0]);
+	const size_t Idx = static_cast<size_t>(SlotIdx >= 0 ? SlotIdx : 0) % Count;
+	return CarSlotOrder[Idx] % ArchetypeCount;
+}
+
+// Taxi always keeps its yellow paint; all other types vary across the paint palette.
+inline bool CarUsesCustomPaint(int ArchetypeIdx)
+{
+	return ArchetypeIdx != static_cast<int>(ECarType::Taxi);
+}
+
+inline int SelectPaintIndex(int StyleSeed, int PaletteSize)
+{
+	if (PaletteSize <= 0)
+	{
+		return 0;
+	}
+	return static_cast<int>(HashU32(static_cast<uint32_t>(StyleSeed) + 7U) % static_cast<uint32_t>(PaletteSize));
+}
+
+// Independent hash salt from SelectPaintIndex so number plate varies independently of paint colour.
+inline int SelectPlateIndex(int StyleSeed)
+{
+	return static_cast<int>(HashU32(static_cast<uint32_t>(StyleSeed) ^ 0x9E3779B9U) %
+	                        static_cast<uint32_t>(PlateAtlasCount));
+}
+
+// Wheel placement in Unreal StaticMesh local space (cm, +X right, -Y forward, +Z up, Z=0 road).
+struct FWheelHubPlacement
+{
+	double XCm = 0.0;
+	double YCm = 0.0;
+	double ZCm = 0.0;
+	double RadiusM = 0.343;
+	double MeshYawDeg = 0.0; // 0 on +X side, 180 on -X side under the spin pivot
+};
+
+// Converts one stats.json hub_m entry (Blender +X right, +Y forward, +Z up, metres) into Unreal
+// StaticMesh local space (cm, +X right, -Y forward, +Z up) because FBX import negates Y.
+inline FWheelHubPlacement MakeWheelHubFromStatsM(double BlenderXM, double BlenderYM, double BlenderZM)
+{
+	return {
+		BlenderXM * 100.0,
+		-BlenderYM * 100.0,
+		BlenderZM * 100.0,
+		BlenderZM,
+		BlenderXM < 0.0 ? 180.0 : 0.0,
+	};
+}
+
+struct FCarTypeHubs
+{
+	double TrackM = 0.792;
+	double RearAxleM = -1.380;
+	double FrontAxleM = 1.380;
+	double RadiusM = 0.343;
+};
+
+// Exact hub_m dimensions from fleet/final/<Type>/stats.json (scale 1, road origin Z=0).
+inline FCarTypeHubs CarHubsForType(ECarType Type)
+{
+	switch (Type)
+	{
+	case ECarType::Hatch:
+		return {0.7524, -1.150, 1.150, 0.31556};
+	case ECarType::Estate:
+		return {0.792, -1.468, 1.380, 0.343};
+	case ECarType::Saloon:
+	case ECarType::Taxi:
+	case ECarType::Van:
+	default:
+		return {0.792, -1.380, 1.380, 0.343};
+	}
+}
+
+inline std::array<FWheelHubPlacement, 4> WheelHubsForType(ECarType Type)
+{
+	const FCarTypeHubs H = CarHubsForType(Type);
+	return {
+		MakeWheelHubFromStatsM(-H.TrackM, H.RearAxleM, H.RadiusM),
+		MakeWheelHubFromStatsM(-H.TrackM, H.FrontAxleM, H.RadiusM),
+		MakeWheelHubFromStatsM(H.TrackM, H.RearAxleM, H.RadiusM),
+		MakeWheelHubFromStatsM(H.TrackM, H.FrontAxleM, H.RadiusM),
+	};
+}
 
 struct FQualityConfig
 {
@@ -188,7 +323,7 @@ struct FCar
 	int Id = 0;
 	int AvenueIdx = 0;
 	int64_t AvenueKey = 0;
-	int ArchetypeIdx = 0; // 0 sedan_modern, 1 sedan_classic, 2 taxi_classic
+	int ArchetypeIdx = 0; // ECarType: 0 Saloon, 1 Hatch, 2 Estate, 3 Taxi, 4 Van
 	int StyleSeed = 0;
 	int Dir = 1; // +1 along +S, -1 along -S
 
@@ -1071,8 +1206,8 @@ private:
 			C.Id = NextCarId++;
 			C.AvenueIdx = AveIdx;
 			C.AvenueKey = Ave.Key;
-			C.ArchetypeIdx = static_cast<int>(HashU32(Seed + 11) % 3U); // 0 modern, 1 classic, 2 taxi
-			C.StyleSeed = static_cast<int>(HashU32(Seed + 23));
+			C.ArchetypeIdx = SelectCarType(Seed + 11U);
+			C.StyleSeed = static_cast<int>(HashU32(Seed + 23U));
 			C.Dir = Dir;
 			C.S = CandS;
 			C.LaneOffsetM = (Dir >= 0 ? 1.0 : -1.0) * LaneOffsetM;
