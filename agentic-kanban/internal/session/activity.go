@@ -425,8 +425,7 @@ func IsSpinnerOrStatusLine(line string) bool {
 	if inner == "" || isBareOrPlaceholderPrompt(inner) {
 		return true
 	}
-	if codexWorkingStatusRe.MatchString(inner) || codexBulletStatusRe.MatchString(inner) ||
-		codexInterruptFooterRe.MatchString(inner) {
+	if codexBusyLine(inner) {
 		return true
 	}
 	if isOpencodeTurnCompleteLine(inner) || opencodeStatusModelRe.MatchString(inner) {
@@ -755,20 +754,62 @@ func renderedIdlePromptIndex(harnessID string, lines []string) int {
 	return -1
 }
 
-// codexWorkingStatusRe matches Codex's live status line, such as
-// "• Working (12s • esc to interrupt)", anchored at the start of the line so
-// ordinary transcript text that merely says "working (tests pass)" doesn't
-// keep an idle screen classified as working.
-var codexWorkingStatusRe = regexp.MustCompile(`(?i)^(?:[•●◦○*]\s*)?working\s*\([^)]*(?:interrupt|\d+\s*[smh])[^)]*\)`)
+// codexWorkingStatusRe matches Codex's live working status line, such as
+// "• Working (12s • esc to interrupt)" or "◦ Working (4m 12s)", anchored at
+// the start of the line so ordinary transcript text that merely says
+// "working (tests pass)" doesn't keep an idle screen classified as working.
+var codexWorkingStatusRe = regexp.MustCompile(`(?i)^(?:[•●◦○*·]\s*|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷]\s*)?working\s*\([^)]*(?:interrupt|\d+\s*[smh])[^)]*\)`)
 
-// codexBulletStatusRe matches other bulleted Codex live status lines such as
-// "• Thinking (3s • esc to interrupt)" or "• Running command (esc to
-// interrupt)", while an unbulleted transcript line like "Press Ctrl+C to
-// interrupt" is left to the transcript.
-var codexBulletStatusRe = regexp.MustCompile(`(?i)^[•●◦○*]\s*[^()]{1,40}\([^)]*\b(?:esc|ctrl\+c|twice)\s+to\s+interrupt\b[^)]*\)`)
+// codexBulletStatusRe matches other bulleted or spinner-prefixed Codex live
+// status lines of any length (including command arguments or parenthesized
+// details like "• Running kanban job wait 962 --timeout 15m (4m 12s • esc to
+// interrupt)" or "• Reviewing frames (f_00000.png) (18s • esc to interrupt)"),
+// while an unbulleted transcript line like "Tip: Press Ctrl+C to interrupt"
+// is left to the transcript.
+var codexBulletStatusRe = regexp.MustCompile(`(?i)^(?:[•●◦○*·]|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷])\s*.*\((?:[^)]*[•·]\s*)?\b(?:esc|ctrl\+c|twice)\s+to\s+interrupt\b[^)]*\)`)
 
-// codexInterruptFooterRe matches a standalone interrupt footer hint.
-var codexInterruptFooterRe = regexp.MustCompile(`(?i)^(?:esc|ctrl\+c|twice)\s+to\s+interrupt\b`)
+// codexElapsedStatusRe matches bulleted or spinner-prefixed Codex active
+// status lines whose elapsed timer is visible even if "esc to interrupt"
+// wrapped or was truncated, such as "• Waiting for background terminal (4m 12s)"
+// or "• Running kanban job wait 962 (42s)".
+var codexElapsedStatusRe = regexp.MustCompile(`(?i)^(?:[•●◦○*·]|[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷])\s*(?:working|thinking|running|waiting(?:\s+for\b)?|planning|exploring|calling|executing|inspecting|reviewing|rendering|polling|building|testing)\b.*\(\s*(?:\d+\s*[hdms]\s*)*\d+\s*[smh](?:\s*[•·][^)]*)?\)`)
+
+// codexInterruptFooterRe matches a standalone or wrapped interrupt footer
+// fragment such as "esc to interrupt", "• esc to interrupt", or
+// "(4m 12s • esc to interrupt)".
+var codexInterruptFooterRe = regexp.MustCompile(`(?i)^(?:\(?\s*(?:\d+\s*[hdms]\s*)+[•·]\s*|[•·]\s*|\(\s*)?(?:esc|ctrl\+c|twice)\s+to\s+interrupt\b`)
+
+// codexBackgroundRe matches Codex's live background-terminal count segment,
+// such as "1 background terminal running" or "? for shortcuts · 2 background
+// terminals running", anchored to line start or a status separator so
+// transcript prose quoting the phrase does not match.
+var codexBackgroundRe = regexp.MustCompile(`(?i)(?:^|[•●◦○*·│┃|])\s*[1-9][0-9]*\s+background\s+terminals?\s+running\b`)
+
+// codexQueueHintRe matches Codex's active-turn composer hints ("tab to queue
+// message" / "enter to steer"), anchored to line start or a status separator.
+var codexQueueHintRe = regexp.MustCompile(`(?i)(?:^|[•·│┃|])\s*(?:tab\s+to\s+queue(?:\s+message)?|enter\s+to\s+steer)\b`)
+
+func codexBusyLine(line string) bool {
+	return codexWorkingStatusRe.MatchString(line) ||
+		codexBulletStatusRe.MatchString(line) ||
+		codexElapsedStatusRe.MatchString(line) ||
+		codexInterruptFooterRe.MatchString(line) ||
+		codexBackgroundRe.MatchString(line) ||
+		codexQueueHintRe.MatchString(line)
+}
+
+func hasLeadingSpinner(line string) bool {
+	for _, r := range line {
+		return strings.ContainsRune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏⣾⣽⣻⢿⡿⣟⣯⣷", r)
+	}
+	return false
+}
+
+// CodexScreenBusy reports whether the live rendered Codex screen shows an
+// active turn status, spinner, background terminal, or interrupt/queue footer.
+func CodexScreenBusy(raw []byte, cols, rows int) bool {
+	return codexBusy(renderedTailLines(raw, cols, rows))
+}
 
 // codexBusy reports whether Codex's live status/footer still shows a turn in
 // progress, even if its input placeholder remains visible. Matches are
@@ -777,13 +818,12 @@ var codexInterruptFooterRe = regexp.MustCompile(`(?i)^(?:esc|ctrl\+c|twice)\s+to
 func codexBusy(lines []string) bool {
 	limit := min(len(lines), renderedPromptLines)
 	for i, line := range lines[:limit] {
-		if codexWorkingStatusRe.MatchString(line) || codexBulletStatusRe.MatchString(line) ||
-			codexInterruptFooterRe.MatchString(line) {
+		if codexBusyLine(line) {
 			return true
 		}
-		// A spinner belongs to the live bottom status, not stale scrollback
-		// a few lines above the idle prompt.
-		if i < 3 && strings.ContainsAny(line, "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏") {
+		// A live spinner sits in the bottom status area (below or just above
+		// the composer), not deep in finished scrollback.
+		if (i < 5 && hasSpinner(line)) || hasLeadingSpinner(line) {
 			return true
 		}
 	}

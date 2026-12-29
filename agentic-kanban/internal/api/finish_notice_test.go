@@ -26,6 +26,7 @@ import (
 	"github.com/jmelahman/kanban/internal/sandbox"
 	"github.com/jmelahman/kanban/internal/session"
 	"github.com/jmelahman/kanban/internal/testenv"
+	"github.com/jmelahman/kanban/internal/usage"
 
 	_ "modernc.org/sqlite"
 )
@@ -87,6 +88,7 @@ func newFinishHarness(t *testing.T, waitLimit time.Duration) *finishHarness {
 	t.Setenv("KANBAN_AGENTS_BIN", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CODEX_HOME", "")
 
 	store, err := db.Open(":memory:")
 	if err != nil {
@@ -972,6 +974,265 @@ func TestAgyUsageLimitDoesNotSwallowRealFinish(t *testing.T) {
 		}
 		if col := f.ticketColumn(); col != "Doing" {
 			t.Fatalf("ticket column = %q, want Doing", col)
+		}
+	})
+}
+
+func TestCodexInterimReviewAndJobWaitRefreshDoNotFalseFinish(t *testing.T) {
+	t.Run("transient interim image-review frames followed by working do not emit false finish", func(t *testing.T) {
+		f := newFinishHarness(t, 15*time.Minute)
+		if err := f.store.UpdateSessionHarness(t.Context(), f.sess.ID, "codex"); err != nil {
+			t.Fatal(err)
+		}
+		f.h.deferredFinishPoll = 80 * time.Millisecond
+		step2 := filepath.Join(t.TempDir(), "step2")
+		finishNow := filepath.Join(t.TempDir(), "finish")
+
+		// Synthetic Codex PTY:
+		// 1. Prints interim review table #1 (f_00000.png) with Ask Codex
+		//    placeholder and no busy line, then resumes working after 120ms.
+		// 2. On step2, prints interim review table #2 (Avenue4.png) with a
+		//    long parenthesized busy status line.
+		// 3. On finishNow, settles cleanly at the idle prompt with no closing note.
+		script := fmt.Sprintf(`
+printf '\033[2J\033[H| Frame       | Sky | Notes |\r\n| f_00000.png | ok  | warm  |\r\n\r\n› Ask Codex to do anything\r\n? for shortcuts\r\n'
+sleep 0.12
+printf '\033[2J\033[H| Frame       | Sky | Notes |\r\n| f_00000.png | ok  | warm  |\r\n\r\n• Working (14s • esc to interrupt)\r\n› Ask Codex to do anything\r\n? for shortcuts\r\n'
+%s
+printf '\033[2J\033[H| Frame       | Sky | Notes |\r\n| Avenue4.png | ok  | crisp |\r\n\r\n• Reviewing rendered frames (Avenue4.png) (22s • esc to interrupt)\r\n› Ask Codex to do anything\r\n? for shortcuts\r\n'
+%s
+printf '\033[2J\033[HAll rendered frames verified.\r\n\r\n› Ask Codex to do anything\r\n? for shortcuts\r\n'
+sleep 30
+`, testenv.WaitForFileShell(step2), testenv.WaitForFileShell(finishNow))
+
+		f.startAgent("codex", script)
+		f.waitFor(3*time.Second, "first interim review frame", func() bool {
+			raw, err := f.sessions.AgentScreen(f.sess.ID)
+			return err == nil && strings.Contains(string(raw), "f_00000.png")
+		})
+
+		// Reconciling right during the transient f_00000.png frame must not
+		// emit a false finish notice while working resumes.
+		f.h.reconcileSessionActivity(t.Context(), f.sess.ID)
+		if got := f.sessionStatus(); got != db.SessionStatusWorking {
+			t.Fatalf("status after interim f_00000.png frame = %q, want working", got)
+		}
+		if got := f.ticketColumn(); got != "Doing" {
+			t.Fatalf("column after interim f_00000.png frame = %q, want Doing", got)
+		}
+		if notices := f.sink.workerNotices(); len(notices) != 0 {
+			t.Fatalf("false notices after f_00000.png frame: %v", notices)
+		}
+
+		// Advance to the second interim review table (Avenue4.png) with busy status.
+		if err := os.WriteFile(step2, []byte("go\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f.waitFor(3*time.Second, "second interim review frame", func() bool {
+			raw, err := f.sessions.AgentScreen(f.sess.ID)
+			return err == nil && strings.Contains(string(raw), "Avenue4.png")
+		})
+		f.h.reconcileSessionActivity(t.Context(), f.sess.ID)
+		if got := f.sessionStatus(); got != db.SessionStatusWorking {
+			t.Fatalf("status after interim Avenue4.png frame = %q, want working", got)
+		}
+		if got := f.ticketColumn(); got != "Doing" {
+			t.Fatalf("column after interim Avenue4.png frame = %q, want Doing", got)
+		}
+		if notices := f.sink.workerNotices(); len(notices) != 0 {
+			t.Fatalf("false notices after Avenue4.png frame: %v", notices)
+		}
+
+		// True turn completion with no closing note must still finish cleanly
+		// and never duplicate on a follow-up reconcile.
+		if err := os.WriteFile(finishNow, []byte("done\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f.waitFor(3*time.Second, "settled true finish frame", func() bool {
+			raw, err := f.sessions.AgentScreen(f.sess.ID)
+			return err == nil && strings.Contains(string(raw), "All rendered frames verified.")
+		})
+		f.h.reconcileSessionActivity(t.Context(), f.sess.ID)
+		f.waitFor(5*time.Second, "true no-note finish notice", func() bool {
+			return len(f.sink.workerNotices()) == 1
+		})
+		want := fmt.Sprintf("[kanban] session %d (%s) finished: All rendered frames verified. (no closing note)", f.sess.ID, f.ticket.Slug)
+		if got := f.sink.workerNotices()[0]; got != want {
+			t.Fatalf("notice = %q, want %q", got, want)
+		}
+		if got := f.sessionStatus(); got != db.SessionStatusIdle {
+			t.Fatalf("status after true finish = %q, want idle", got)
+		}
+		if got := f.ticketColumn(); got != "Review" {
+			t.Fatalf("column after true finish = %q, want Review", got)
+		}
+
+		f.h.reconcileSessionActivity(t.Context(), f.sess.ID)
+		time.Sleep(150 * time.Millisecond)
+		if notices := f.sink.workerNotices(); len(notices) != 1 {
+			t.Fatalf("notices after repeat reconcile = %v, want 1", notices)
+		}
+	})
+
+	t.Run("tool-wait refresh during job wait 962 stays working and defers premature finish", func(t *testing.T) {
+		f := newFinishHarness(t, 15*time.Minute)
+		if err := f.store.UpdateSessionHarness(t.Context(), f.sess.ID, "codex"); err != nil {
+			t.Fatal(err)
+		}
+		f.h.deferredFinishPoll = 80 * time.Millisecond
+		settled := filepath.Join(t.TempDir(), "settled")
+
+		script := fmt.Sprintf(`
+printf '\033[2J\033[H• Waited for background terminal\r\n  └ job 962 still running (exit 75)\r\n\r\n› Ask Codex to do anything\r\n? for shortcuts\r\n'
+sleep 0.12
+printf '\033[2J\033[H• Running kanban job wait 962 --timeout 15m (4m 12s • esc to interrupt)\r\n› Ask Codex to do anything\r\n? for shortcuts · 1 background terminal running\r\n'
+%s
+printf '\033[2J\033[H› Ask Codex to do anything\r\n? for shortcuts\r\n'
+sleep 30
+`, testenv.WaitForFileShell(settled))
+
+		marker := f.startAgent("codex", script)
+		f.waitFor(3*time.Second, "job wait refresh frame", func() bool {
+			raw, err := f.sessions.AgentScreen(f.sess.ID)
+			return err == nil && strings.Contains(string(raw), "job 962")
+		})
+
+		// Reconcile during transient refresh must not emit a no-note finish.
+		f.h.reconcileSessionActivity(t.Context(), f.sess.ID)
+		if got := f.sessionStatus(); got != db.SessionStatusWorking {
+			t.Fatalf("status during job wait refresh = %q, want working", got)
+		}
+		if notices := f.sink.workerNotices(); len(notices) != 0 {
+			t.Fatalf("false notices during job wait refresh: %v", notices)
+		}
+
+		// Wait until the busy job-wait line is rendered, then post a premature
+		// finished report: Codex busy-screen deferral must hold it in working.
+		f.waitFor(3*time.Second, "job wait busy status line", func() bool {
+			raw, err := f.sessions.AgentScreen(f.sess.ID)
+			return err == nil && strings.Contains(string(raw), "4m 12s")
+		})
+		f.postActivity("?state=finished&pty_id="+marker, map[string]any{})
+		time.Sleep(300 * time.Millisecond)
+		if got := f.sessionStatus(); got != db.SessionStatusWorking {
+			t.Fatalf("status while job 962 busy on screen = %q, want working", got)
+		}
+		if got := f.ticketColumn(); got != "Doing" {
+			t.Fatalf("column while job 962 busy on screen = %q, want Doing", got)
+		}
+		if notices := f.sink.workerNotices(); len(notices) != 0 {
+			t.Fatalf("false notices while job 962 busy on screen: %v", notices)
+		}
+
+		// Once job 962 finishes and the screen settles at the idle prompt with
+		// no closing note, the deferred finish lands cleanly.
+		if err := os.WriteFile(settled, []byte("done\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f.waitFor(5*time.Second, "deferred no-note finish after job 962 settles", func() bool {
+			return len(f.sink.workerNotices()) == 1
+		})
+		want := fmt.Sprintf("[kanban] session %d (%s) finished: no closing note", f.sess.ID, f.ticket.Slug)
+		if got := f.sink.workerNotices()[0]; got != want {
+			t.Fatalf("notice = %q, want %q", got, want)
+		}
+		if got := f.ticketColumn(); got != "Review" {
+			t.Fatalf("column after settled finish = %q, want Review", got)
+		}
+	})
+
+	t.Run("open Codex rollout turn blocks premature reconcile and finishes once on task_complete", func(t *testing.T) {
+		f := newFinishHarness(t, 15*time.Minute)
+		if err := f.store.UpdateSessionHarness(t.Context(), f.sess.ID, "codex"); err != nil {
+			t.Fatal(err)
+		}
+		f.sessions.SetActivityNotifier(f.h.reportAgentActivity)
+		finishRollout := filepath.Join(t.TempDir(), "finish-rollout")
+
+		// Screen sits completely quiet on an interim table with Ask Codex
+		// placeholder while the rollout has an open task_started turn.
+		script := fmt.Sprintf(`
+d="$HOME/.codex/sessions/$(date -u +%%Y/%%m/%%d)"
+mkdir -p "$d"
+f="$d/rollout-2026-12-29T00-00-00-open-turn.jsonl"
+printf '{"type":"session_meta","payload":{"id":"open-turn","cwd":"%%s"}}\n' "$PWD" > "$f"
+printf '{"type":"event_msg","payload":{"type":"task_started"}}\n' >> "$f"
+printf '\033[2J\033[H| f_00000.png | interim |\r\n\r\n› Ask Codex to do anything\r\n? for shortcuts\r\n'
+%s
+printf '{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Finished review."}}\n' >> "$f"
+sleep 30
+`, testenv.WaitForFileShell(finishRollout))
+
+		f.startAgent("codex", script)
+		f.waitFor(5*time.Second, "open rollout turn tracked", func() bool {
+			return f.sessions.CodexRolloutTurnActive(f.sess.ID)
+		})
+
+		// Even though the screen is quiet at Ask Codex, the open rollout turn
+		// must keep reconcile from emitting a false finish.
+		f.h.reconcileSessionActivity(t.Context(), f.sess.ID)
+		if got := f.sessionStatus(); got != db.SessionStatusWorking {
+			t.Fatalf("status with open rollout turn = %q, want working", got)
+		}
+		if got := f.ticketColumn(); got != "Doing" {
+			t.Fatalf("column with open rollout turn = %q, want Doing", got)
+		}
+		if notices := f.sink.workerNotices(); len(notices) != 0 {
+			t.Fatalf("false notices with open rollout turn: %v", notices)
+		}
+
+		// Once task_complete is written, the watcher emits exactly one finish
+		// notice and a subsequent reconcile stays silent.
+		if err := os.WriteFile(finishRollout, []byte("done\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		f.waitFor(5*time.Second, "rollout task_complete notice", func() bool {
+			return len(f.sink.workerNotices()) == 1
+		})
+		want := fmt.Sprintf("[kanban] session %d (%s) finished: Finished review. (no closing note)", f.sess.ID, f.ticket.Slug)
+		if got := f.sink.workerNotices()[0]; got != want {
+			t.Fatalf("notice = %q, want %q", got, want)
+		}
+		f.h.reconcileSessionActivity(t.Context(), f.sess.ID)
+		time.Sleep(150 * time.Millisecond)
+		if notices := f.sink.workerNotices(); len(notices) != 1 {
+			t.Fatalf("notices after post-completion reconcile = %v, want 1", notices)
+		}
+	})
+
+	t.Run("Codex permission dialog still reports waiting and quota screen still parses", func(t *testing.T) {
+		f := newFinishHarness(t, 15*time.Minute)
+		if err := f.store.UpdateSessionHarness(t.Context(), f.sess.ID, "codex"); err != nil {
+			t.Fatal(err)
+		}
+		const dialog = "Would you like to run the following command?\r\n$ ls\r\n\r\n" +
+			"1. Yes, proceed (y)\r\n2. No, and tell Codex what to do differently (esc)\r\n\r\n" +
+			"Press enter to confirm or esc to cancel\r\n\r\n" +
+			"› Ask Codex to do anything\r\n? for shortcuts\r\n"
+		f.startAgent("codex", fmt.Sprintf(`printf '%%b' %q; sleep 30`, dialog))
+		f.waitFor(3*time.Second, "codex permission dialog", func() bool {
+			raw, err := f.sessions.AgentScreen(f.sess.ID)
+			return err == nil && strings.Contains(string(raw), "Press enter to confirm")
+		})
+		f.h.reconcileSessionActivity(t.Context(), f.sess.ID)
+		if got := f.sessionStatus(); got != db.SessionStatusAwaitingPerm {
+			t.Fatalf("status on Codex permission dialog = %q, want awaiting_perm", got)
+		}
+		f.waitFor(5*time.Second, "codex waiting notice", func() bool {
+			return len(f.sink.workerNotices()) == 1
+		})
+		if got := f.sink.workerNotices()[0]; !strings.Contains(got, "waiting:") {
+			t.Fatalf("notice = %q, want waiting notice", got)
+		}
+		if got := f.ticketColumn(); got != "Doing" {
+			t.Fatalf("column on permission dialog = %q, want Doing", got)
+		}
+
+		// Quota banner parsing stays intact on a Codex screen.
+		now := time.Date(2026, 12, 29, 13, 0, 0, 0, time.UTC)
+		limits := usage.ParseCodexScreen("You've hit your usage limit. Upgrade to Pro or try again at 3:32 PM.\n› Ask Codex to do anything\n", now)
+		if len(limits) != 1 || limits[0].ResetText != "3:32 PM" {
+			t.Fatalf("ParseCodexScreen = %+v, want 1 limit at 3:32 PM", limits)
 		}
 	})
 }

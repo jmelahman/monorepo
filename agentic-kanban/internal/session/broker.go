@@ -196,6 +196,12 @@ type sessionPTY struct {
 	// submittedAt is when input last entered or cancelled the prompt.
 	submittedAt time.Time
 	typingLen   int
+	// codexRolloutPath and codexRolloutState track the Codex rollout file
+	// followed by watchCodexRollout and the last lifecycle state it delivered
+	// ("working" or "finished"), so reconciliation does not finish an open
+	// Codex turn on a transient screen frame.
+	codexRolloutPath  string
+	codexRolloutState string
 }
 
 // brokerKey identifies a broker by session id and kind ("agent", "shell"),
@@ -509,6 +515,7 @@ func (b *sessionPTY) startCodexWatcher(kind, harnessID string, onActivity Activi
 	if rejoined {
 		codexHome = harness.CodexStateHome(spec.StateHome, spec.Env)
 		if path, offset := harness.CodexLatestRollout(codexHome, workDir); path != "" {
+			b.setCodexRollout(path, "")
 			go b.watchCodexRolloutFrom(onActivity, onTurns, path, offset, codexHome, nil, time.Time{}, workDir)
 			return
 		}
@@ -571,6 +578,7 @@ func (s *brokerSet) attachExisting(key brokerKey, proc ptyProc, harnessID, marke
 	if key.kind == "agent" && harnessID == "codex" && (onActivity != nil || onTurns != nil) {
 		codexHome := harness.CodexStateHome(spec.StateHome, spec.Env)
 		if path, offset := harness.CodexLatestRollout(codexHome, workDir); path != "" {
+			b.setCodexRollout(path, "")
 			go b.watchCodexRolloutFrom(onActivity, onTurns, path, offset, codexHome, nil, time.Time{}, workDir)
 		} else {
 			go b.watchCodexRollout(onActivity, onTurns, codexHome, nil, time.Now().Add(-2*time.Second), workDir)

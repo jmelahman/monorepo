@@ -229,3 +229,59 @@ func TestCodexDirectorHistory(t *testing.T) {
 		t.Fatalf("tail %v, %v", got, err)
 	}
 }
+
+func TestCodexRolloutTurnState(t *testing.T) {
+	cases := []struct {
+		name      string
+		content   string
+		wantState string
+		wantOK    bool
+	}{
+		{
+			name:    "empty",
+			content: "",
+		},
+		{
+			name:      "open turn after interim agent message",
+			content:   `{"type":"event_msg","payload":{"type":"task_started"}}` + "\n" + `{"type":"event_msg","payload":{"type":"agent_message","message":"| f_00000.png | ok |"}}` + "\n",
+			wantState: "working",
+			wantOK:    true,
+		},
+		{
+			name:      "completed turn",
+			content:   `{"type":"event_msg","payload":{"type":"task_started"}}` + "\n" + `{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"done"}}` + "\n",
+			wantState: "finished",
+			wantOK:    true,
+		},
+		{
+			name:      "aborted turn",
+			content:   `{"type":"event_msg","payload":{"type":"task_started"}}` + "\n" + `{"type":"event_msg","payload":{"type":"turn_aborted"}}` + "\n",
+			wantState: "aborted",
+			wantOK:    true,
+		},
+		{
+			name:      "next turn started after completion",
+			content:   `{"type":"event_msg","payload":{"type":"task_complete"}}` + "\n" + `{"type":"event_msg","payload":{"type":"task_started"}}` + "\n",
+			wantState: "working",
+			wantOK:    true,
+		},
+		{
+			name:      "ignores trailing partial line",
+			content:   `{"type":"event_msg","payload":{"type":"task_started"}}` + "\n" + `{"type":"event_msg","payload":{"type":"task_complete"}}`,
+			wantState: "working",
+			wantOK:    true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "rollout.jsonl")
+			if err := os.WriteFile(path, []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, ok := CodexRolloutTurnState(path)
+			if got != tc.wantState || ok != tc.wantOK {
+				t.Fatalf("CodexRolloutTurnState = (%q, %v), want (%q, %v)", got, ok, tc.wantState, tc.wantOK)
+			}
+		})
+	}
+}

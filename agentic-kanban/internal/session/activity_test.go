@@ -425,6 +425,120 @@ func TestClassifyActivity(t *testing.T) {
 				"  ? for shortcuts · accept-edits · Gemini Helium · high · 1 task(s) · /tasks\r\n",
 			wantState: ActivityWorking,
 		},
+		{
+			name:      "Codex interim image-review table with long parenthesized status stays working",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "codex",
+			startedAt: now.Add(-10 * time.Minute),
+			lastOut:   now.Add(-1 * time.Second),
+			screen: "| Frame       | Sky | Notes |\r\n" +
+				"| f_00000.png | ok  | warm  |\r\n" +
+				"| Avenue4.png | ok  | crisp |\r\n\r\n" +
+				"• Reviewing rendered frames (f_00000.png, Avenue4.png) (18s • esc to interrupt)\r\n" +
+				"› Ask Codex to do anything\r\n" +
+				"? for shortcuts · 84% context left\r\n",
+			wantState: ActivityWorking,
+		},
+		{
+			name:      "Codex long job-wait command status above Ask Codex stays working",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "codex",
+			startedAt: now.Add(-10 * time.Minute),
+			lastOut:   now.Add(-1 * time.Second),
+			screen: "• Running kanban job wait 962 --timeout 15m (4m 12s • esc to interrupt)\r\n" +
+				"› Ask Codex to do anything\r\n" +
+				"? for shortcuts · 91% context left\r\n",
+			wantState: ActivityWorking,
+		},
+		{
+			name:      "Codex wrapped interrupt status line during job wait stays working",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "codex",
+			startedAt: now.Add(-10 * time.Minute),
+			lastOut:   now.Add(-1 * time.Second),
+			screen: "• Waiting for background terminal (kanban job wait 962)\r\n" +
+				"(4m 12s • esc to interrupt)\r\n" +
+				"› Ask Codex to do anything\r\n" +
+				"? for shortcuts · 91% context left\r\n",
+			wantState: ActivityWorking,
+		},
+		{
+			name:      "Codex elapsed status header without esc hint stays working",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "codex",
+			startedAt: now.Add(-10 * time.Minute),
+			lastOut:   now.Add(-1 * time.Second),
+			screen: "• Waiting for background terminal (4m 12s)\r\n" +
+				"› Ask Codex to do anything\r\n" +
+				"? for shortcuts · 91% context left\r\n",
+			wantState: ActivityWorking,
+		},
+		{
+			name:      "Codex background terminal footer count stays working",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "codex",
+			startedAt: now.Add(-10 * time.Minute),
+			lastOut:   now.Add(-1 * time.Second),
+			screen: "• Waited for background terminal\r\n" +
+				"› Ask Codex to do anything\r\n" +
+				"? for shortcuts · 1 background terminal running\r\n",
+			wantState: ActivityWorking,
+		},
+		{
+			name:      "Codex active queue hint below composer stays working",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "codex",
+			startedAt: now.Add(-10 * time.Minute),
+			lastOut:   now.Add(-1 * time.Second),
+			screen: "| Avenue4.png | ok |\r\n" +
+				"› Ask Codex to do anything\r\n" +
+				"tab to queue message · 82% context left\r\n",
+			wantState: ActivityWorking,
+		},
+		{
+			name:      "Codex spinner above bordered composer stays working",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "codex",
+			startedAt: now.Add(-10 * time.Minute),
+			lastOut:   now.Add(-1 * time.Second),
+			screen: "⠹ Waiting for job 962\r\n" +
+				"────────────────────\r\n" +
+				"› Ask Codex to do anything\r\n" +
+				"────────────────────\r\n" +
+				"? for shortcuts · 91% context left\r\n",
+			wantState: ActivityWorking,
+		},
+		{
+			name:      "idle Codex turn quoting background terminal and queue hint is waiting-for-input",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "codex",
+			startedAt: now.Add(-10 * time.Minute),
+			lastOut:   now.Add(-1 * time.Second),
+			screen: "Fixed handling of \"1 background terminal running\" and \"tab to queue message\".\r\n" +
+				"› Ask Codex to do anything\r\n" +
+				"? for shortcuts · 84% context left\r\n",
+			wantState: ActivityWaitingForInput,
+		},
+		{
+			name:      "idle Codex turn with usage limit banner is waiting-for-input",
+			running:   true,
+			dbStatus:  "working",
+			harness:   "codex",
+			startedAt: now.Add(-10 * time.Minute),
+			lastOut:   now.Add(-1 * time.Second),
+			screen: "You've hit your usage limit. Upgrade to Pro or try again at 3:32 PM.\r\n" +
+				"› Ask Codex to do anything\r\n" +
+				"? for shortcuts · 84% context left\r\n",
+			wantState: ActivityWaitingForInput,
+		},
 	}
 
 	for _, tc := range tests {
@@ -561,6 +675,11 @@ func TestIsSpinnerOrStatusLineRejectsPromptsAndBoxes(t *testing.T) {
 		"  ● [08:53:11] bash tests/run.sh running",
 		"  ● [08:50:23] timeout 1560 kanban job wait 291 --timeout 25m running",
 		"  ? for shortcuts · accept-edits · Gemini Helium · high · 2 task(s) · /tasks",
+		"• Running kanban job wait 962 --timeout 15m (4m 12s • esc to interrupt)",
+		"(4m 12s • esc to interrupt)",
+		"• Waiting for background terminal (4m 12s)",
+		"? for shortcuts · 1 background terminal running",
+		"tab to queue message · 82% context left",
 	} {
 		if !IsSpinnerOrStatusLine(line) {
 			t.Errorf("IsSpinnerOrStatusLine(%q) = false, want true", line)

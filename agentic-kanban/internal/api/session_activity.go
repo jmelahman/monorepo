@@ -655,10 +655,12 @@ func (h *handlers) clearWaitingCheck(sessionID int64, w *waitingCheck) bool {
 }
 
 func (h *handlers) watchWaitingIdle(ctx context.Context, sessionID int64, w *waitingCheck) {
-	ticker := time.NewTicker(deferredFinishPoll)
+	ticker := time.NewTicker(h.deferredPollInterval())
 	defer ticker.Stop()
 	defer w.cancel()
 	settled := 0
+	var prevOut *time.Time
+	hasPrevOut := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -683,6 +685,23 @@ func (h *handlers) watchWaitingIdle(ctx context.Context, sessionID int64, w *wai
 		info := h.sessions.SessionActivity(sessionID, db.SessionStatusAwaitingPerm)
 		switch info.State {
 		case session.ActivityWaitingForInput:
+			if info.Harness == "codex" {
+				if h.sessions.CodexRolloutTurnActive(sessionID) {
+					settled = 0
+					prevOut = info.LastOutputAt
+					hasPrevOut = true
+					h.activityMu.Unlock()
+					continue
+				}
+				if hasPrevOut && !sameTimePtr(prevOut, info.LastOutputAt) {
+					settled = 0
+					prevOut = info.LastOutputAt
+					h.activityMu.Unlock()
+					continue
+				}
+				prevOut = info.LastOutputAt
+				hasPrevOut = true
+			}
 			settled++
 			if settled < waitingSettleChecks {
 				h.activityMu.Unlock()
@@ -714,6 +733,8 @@ func (h *handlers) watchWaitingIdle(ctx context.Context, sessionID int64, w *wai
 			return
 		default:
 			settled = 0
+			prevOut = info.LastOutputAt
+			hasPrevOut = true
 		}
 		h.activityMu.Unlock()
 	}
@@ -899,7 +920,7 @@ func (h *handlers) workerBackgroundBusy(sessionID int64, req sessionActivityReq)
 			return harnessID, runID, "", false, false
 		}
 	}
-	if h.sessions == nil || (harnessID != "claude" && harnessID != "agy" && harnessID != "opencode") {
+	if h.sessions == nil || (harnessID != "claude" && harnessID != "agy" && harnessID != "opencode" && harnessID != "codex") {
 		return harnessID, runID, "", false, false
 	}
 	raw, cols, rows, err := h.sessions.AgentScreenSize(sessionID)
@@ -917,6 +938,10 @@ func (h *handlers) workerBackgroundBusy(sessionID int64, req sessionActivityReq)
 		}
 	case "opencode":
 		if session.OpenCodeScreenBusy(raw, int(cols), int(rows)) {
+			return harnessID, runID, "background work still running", false, true
+		}
+	case "codex":
+		if session.CodexScreenBusy(raw, int(cols), int(rows)) {
 			return harnessID, runID, "background work still running", false, true
 		}
 	}

@@ -3,12 +3,77 @@ package api
 import (
 	"context"
 	"log"
+	"time"
 
 	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/session"
 )
 
-const permissionPromptSummary = "Waiting for permission: a prompt is on its screen"
+const (
+	permissionPromptSummary = "Waiting for permission: a prompt is on its screen"
+	// reconcileSettleChecks is how many consecutive quiet polls a live Codex
+	// screen must remain at its idle prompt before reconciliation converts a
+	// working/waiting session to finished. Debouncing prevents transient
+	// mid-turn redraws (interim review tables, tool-wait refreshes) from
+	// emitting false finish notices while preserving offline-finish recovery.
+	reconcileSettleChecks = 3
+	reconcileSettleMax    = 6
+)
+
+func sameTimePtr(a, b *time.Time) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.Equal(*b)
+}
+
+func (h *handlers) confirmCodexReconcileFinish(ctx context.Context, sess *db.Session, initial session.ActivityInfo) bool {
+	if h.sessions.CodexRolloutTurnActive(sess.ID) {
+		return false
+	}
+	initialRunID, running := h.sessions.AgentMarker(sess.ID)
+	if !running {
+		return false
+	}
+	poll := h.deferredPollInterval()
+	timer := time.NewTimer(poll)
+	defer timer.Stop()
+
+	prevOut := initial.LastOutputAt
+	settled := 0
+	for range reconcileSettleMax {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+		}
+		if h.sessions.CodexRolloutTurnActive(sess.ID) {
+			return false
+		}
+		curRunID, running := h.sessions.AgentMarker(sess.ID)
+		if !running || (initialRunID != "" && curRunID != initialRunID) {
+			return false
+		}
+		cur := h.sessions.SessionActivity(sess.ID, sess.Status)
+		if cur.State != session.ActivityWaitingForInput {
+			return false
+		}
+		if !sameTimePtr(prevOut, cur.LastOutputAt) {
+			prevOut = cur.LastOutputAt
+			settled = 0
+		} else {
+			settled++
+			if settled >= reconcileSettleChecks {
+				return true
+			}
+		}
+		timer.Reset(poll)
+	}
+	return false
+}
 
 // reconcileSessionActivity re-derives live activity for a running worker from
 // its rendered screen and session row. A sessionID of 0 reconciles every
@@ -80,6 +145,11 @@ func (h *handlers) reconcileOneSessionActivity(ctx context.Context, sess *db.Ses
 	}
 	if sess.Status == wantStatus {
 		return
+	}
+	if info.Harness == "codex" && info.State == session.ActivityWaitingForInput {
+		if !h.confirmCodexReconcileFinish(ctx, sess, info) {
+			return
+		}
 	}
 	h.activityMu.Lock()
 	fresh, err := h.store.GetSession(ctx, sess.ID)

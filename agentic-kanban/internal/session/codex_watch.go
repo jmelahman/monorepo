@@ -72,6 +72,49 @@ func (b *sessionPTY) watchCodexRolloutFrom(notify ActivityNotifier, record TurnN
 	b.watchCodexRolloutWithTiming(notify, record, path, offset, codexHome, before, since, workDir, defaultCodexWatchTiming)
 }
 
+func (b *sessionPTY) setCodexRollout(path, state string) {
+	b.mu.Lock()
+	if path != "" {
+		b.codexRolloutPath = path
+	}
+	b.codexRolloutState = state
+	b.mu.Unlock()
+}
+
+// CodexRolloutTurnActive reports whether a running Codex session's tracked
+// rollout JSONL still shows an open turn (task_started without a subsequent
+// task_complete or turn_aborted), or a newly completed turn whose watcher has
+// not finished delivering its task_complete report yet. It returns false when
+// no rollout file is tracked, when the turn ended while the server was down
+// (recovered at EOF with delivered state empty), or when the turn aborted.
+func (m *Manager) CodexRolloutTurnActive(sessionID int64) bool {
+	if m == nil {
+		return false
+	}
+	b := m.brokers.get(sessionID, "agent")
+	if b == nil || b.harness != "codex" {
+		return false
+	}
+	b.mu.Lock()
+	path := b.codexRolloutPath
+	delivered := b.codexRolloutState
+	b.mu.Unlock()
+	if path == "" {
+		return false
+	}
+	diskState, ok := harness.CodexRolloutTurnState(path)
+	if !ok {
+		return false
+	}
+	if diskState == "working" {
+		return true
+	}
+	// If the live watcher already delivered task_started and has not yet
+	// delivered task_complete, let watchCodexRollout deliver the real finished
+	// report (with last_agent_message) instead of racing it from reconcile.
+	return diskState == "finished" && delivered == "working"
+}
+
 func (b *sessionPTY) watchCodexRolloutWithTiming(notify ActivityNotifier, record TurnNotifier, path string, offset int64, codexHome string, before map[string]bool, since time.Time, workDir string, timing codexWatchTiming) {
 	if timing.min <= 0 {
 		timing.min = codexRolloutPollMin
@@ -83,6 +126,9 @@ func (b *sessionPTY) watchCodexRolloutWithTiming(notify ActivityNotifier, record
 		timing.timeout = codexRolloutTimeout
 	}
 	start := time.Now()
+	if path != "" {
+		b.setCodexRollout(path, "")
+	}
 	delay := timing.min
 	first := delay
 	if path == "" && first > timing.timeout {
@@ -122,6 +168,7 @@ func (b *sessionPTY) watchCodexRolloutWithTiming(notify ActivityNotifier, record
 				continue
 			}
 			delay = timing.min
+			b.setCodexRollout(path, lastState)
 		}
 		// The turn reader starts at the beginning of the discovered rollout
 		// even when recovery skipped to the latest offset for activity: turn
@@ -165,6 +212,7 @@ func (b *sessionPTY) watchCodexRolloutWithTiming(notify ActivityNotifier, record
 			case "working":
 				if lastState != "working" {
 					lastState = "working"
+					b.setCodexRollout(path, lastState)
 					if notify != nil {
 						notify(b.key.sessionID, "working", "")
 					}
@@ -177,6 +225,7 @@ func (b *sessionPTY) watchCodexRolloutWithTiming(notify ActivityNotifier, record
 				if notify != nil {
 					notify(b.key.sessionID, "finished", ev.Summary)
 				}
+				b.setCodexRollout(path, lastState)
 			}
 		}
 		timer.Reset(delay)

@@ -285,6 +285,68 @@ func parseCodexEvent(line []byte) (CodexEvent, bool) {
 	return CodexEvent{}, false
 }
 
+// CodexRolloutTurnState returns the latest turn-lifecycle state recorded in a
+// Codex rollout JSONL ("working" for task_started, "finished" for
+// task_complete, or "aborted" for turn_aborted). It scans from the tail with a
+// widening window so active-turn checks stay cheap on large rollouts.
+func CodexRolloutTurnState(path string) (string, bool) {
+	if strings.TrimSpace(path) == "" {
+		return "", false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", false
+	}
+	for window := int64(tailWindow); ; window *= 4 {
+		start := max(info.Size()-window, 0)
+		if _, err := f.Seek(start, io.SeekStart); err != nil {
+			return "", false
+		}
+		r := bufio.NewReader(f)
+		if start > 0 {
+			_, _ = r.ReadBytes('\n')
+		}
+		state := ""
+		for {
+			line, err := r.ReadBytes('\n')
+			if err != nil {
+				break
+			}
+			if !bytes.Contains(line, []byte(`"event_msg"`)) {
+				continue
+			}
+			var rec struct {
+				Type    string `json:"type"`
+				Payload struct {
+					Type string `json:"type"`
+				} `json:"payload"`
+			}
+			if json.Unmarshal(line, &rec) != nil || rec.Type != "event_msg" {
+				continue
+			}
+			switch strings.ToLower(strings.TrimSpace(rec.Payload.Type)) {
+			case "task_started":
+				state = "working"
+			case "task_complete":
+				state = "finished"
+			case "turn_aborted":
+				state = "aborted"
+			}
+		}
+		if state != "" {
+			return state, true
+		}
+		if start == 0 {
+			return "", false
+		}
+	}
+}
+
 // CodexSessionID reads the rollout header. A director needs a positive cwd
 // match before persisting an ID, even if worker activity can tolerate less.
 func CodexSessionID(path, cwd string) string {
