@@ -2740,7 +2740,7 @@ void URideMenu::PaintPause(FPaintContext& C) const
 	const bool bFinished = Pawn && Pawn->bFinished;
 	const bool bShowEnv = !bFinished && Pawn;
 	const bool bRampActive = !bFinished && Pawn && Pawn->Workout.Active() && !Pawn->Workout.Done() && Pawn->Workout.Workout().bRampTest;
-	const float Wd = 580.f, X = (C.W - Wd) * 0.5f;
+	const float Wd = 640.f, X = (C.W - Wd) * 0.5f;
 	const int32 Buttons = bFinished ? 5 : (bRampActive ? 7 : 6);
 	const int32 Offer = Pawn ? Pawn->GraphicsOffer : -1; // the graphics suggestion, still unanswered
 	// World settings (weather, time of day) sit in a strip of their own below the card, or with
@@ -2783,7 +2783,7 @@ void URideMenu::PaintPause(FPaintContext& C) const
 		}
 	};
 	const TArray<FString> WeatherOpts = {TEXT("Auto"), TEXT("Clear"), TEXT("Overcast"), TEXT("Rain")};
-	const TArray<FString> TimeOpts = {TEXT("Auto"), TEXT("Morning"), TEXT("Midday"), TEXT("Evening")};
+	const TArray<FString> TimeOpts = {TEXT("Auto"), TEXT("Morning"), TEXT("Midday"), TEXT("Evening"), TEXT("Night")};
 	auto WeatherPick = [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.Weather = I; }); };
 	auto TimePick = [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.TimeOfDay = I; }); };
 	if (bEnvTop)

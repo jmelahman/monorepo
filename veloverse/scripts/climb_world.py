@@ -2126,6 +2126,15 @@ def _feature_shop_glass(folder):
     colour = g.lerp(room, g.mask(g.param("Blind colour", (0.055, 0.052, 0.048)), "rgb"), blind)
     colour = g.lerp(colour, g.const((0.025, 0.025, 0.028)), mull)
     glow = g.mul(g.mul(g.const((1.0, 0.72, 0.45)), g.param("Room glow", 0.08)), lit)
+    # At dusk/night (MPC_Grass "Lamps" -> 1), boost lit bays via EyeAdaptationInverse so city
+    # windows glow warmly amber while keeping the exact subtle 0.08 daytime glow when Lamps == 0.
+    lamps = _lamps(g)
+    if lamps is not None:
+        night_glow = g.mul(
+            g.mul(g.const((1.0, 0.70, 0.36)), g.param("Night room glow", 1.85)),
+            g.mul(lit, g.node(unreal.MaterialExpressionEyeAdaptationInverse)),
+        )
+        glow = g.add(glow, g.mul(night_glow, lamps))
     glow = g.mul(glow, g.add(g.mul(g.op(unreal.MaterialExpressionMax, blind, mull), -1.0), 1.0))
     rough = g.lerp(g.lerp(g.const(0.04), g.const(0.28), blind), g.const(0.4), mull)
     g.output(colour, rough=rough, specular=g.param("Glass specular", 0.85), emissive=glow)

@@ -1181,10 +1181,10 @@ void URideOverlay::PaintDock(const FPainter& P, const Veloverse::FDockLayout& L,
 	const TArray<ERideView> Views = Pawn->Views();
 	const TCHAR* ViewNames[] = {TEXT("Eyes"), TEXT("Over the bars"), TEXT("Behind"), TEXT("Dolly")};
 	const TCHAR* MotionNames[] = {TEXT("Off"), TEXT("Low"), TEXT("Medium"), TEXT("High")};
-	const TCHAR* TimeNames[] = {TEXT("Auto"), TEXT("Morning"), TEXT("Midday"), TEXT("Evening")};
+	const TCHAR* TimeNames[] = {TEXT("Auto"), TEXT("Morning"), TEXT("Midday"), TEXT("Evening"), TEXT("Night")};
 	const TCHAR* WeatherNames[] = {TEXT("Auto"), TEXT("Clear"), TEXT("Overcast"), TEXT("Rain")};
 	const int32 MotionLvl = Pawn->Profile.MotionLevel();
-	const int32 TimeIdx = FMath::Clamp(Pawn->Profile.TimeOfDay, 0, 3);
+	const int32 TimeIdx = FMath::Clamp(Pawn->Profile.TimeOfDay, 0, 4);
 	const int32 WeatherIdx = FMath::Clamp(ARidePawn::Automated() ? 0 : Pawn->Profile.Weather, 0, 3);
 	const bool bRain = WeatherIdx == 3 || (WeatherIdx == 0 && Pawn->CurrentRain > 0.3f);
 	struct FButton

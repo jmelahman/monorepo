@@ -96,6 +96,8 @@ public:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UCameraComponent> Camera;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Rain;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<class UProceduralMeshComponent> RainParticles;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<class UProceduralMeshComponent> NightStarsMesh;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<class UProceduralMeshComponent> AuroraMesh;
 	FRideRainField RainField;
 	bool bUseRainParticles = false;
 	// The bike seen from behind, on the road under the rider, and its bars seen from the saddle,
@@ -140,6 +142,9 @@ public:
 	static constexpr float BikeScreenDpi = 2.f; // the screen's render target over its layout size
 	void LightBikeScreen(float Dt);
 	void UpdateHeadlight(float Dt, const FString& StretchName);
+	void UpdateNightSky(float Dt);
+	void BuildNightStars();
+	void BuildAuroraCurtains();
 	// The street lamps' light: a few spotlights moved to the lit lamps nearest the rider, so a lamp
 	// throws a warm pool on the trail and not only a glowing bulb (h9za's evening storm).
 	void UpdateLampLights(float Dt);
@@ -626,7 +631,19 @@ private:
 	FRotator SunAim = FRotator(1000.f, 0.f, 0.f); // where the sun was last turned, none yet
 	float LampsSet = -1.f; // MPC_Grass "Lamps" as last set, none yet
 	float SunHigh = 40.f;  // the sun's elevation as last applied, degrees (for the birds)
-	int32 DayPart = 0;     // the time of day as last applied: 0 the route's own, 1 morning, 2 midday, 3 evening
+	int32 DayPart = 0;     // the time of day as last applied: 0 auto, 1 morning, 2 midday, 3 evening, 4 night
+	float CurrentClearNight = 0.f; // [0, 1] clear-night star visibility from ApplyWeather
+	float CurrentAurora = 0.f;     // [0, 1] Frostholm northern lights visibility from ApplyWeather
+	float NightSkyClock = 0.f;
+	float StarsAlphaSet = -1.f;
+	float AuroraAlphaSet = -1.f;
+	bool bNightStarsBuilt = false;
+	bool bAuroraBuilt = false;
+	bool bNightStarsWarned = false;
+	bool bAuroraWarned = false;
+	bool bHeadlightNightApplied = false;
+	UPROPERTY(Transient) TObjectPtr<class UMaterialInstanceDynamic> StarsMid;
+	UPROPERTY(Transient) TObjectPtr<class UMaterialInstanceDynamic> AuroraMid;
 	UPROPERTY(Transient) TArray<TObjectPtr<USpotLightComponent>> LampLights;
 	TArray<int32> LampLightOf;  // each light's lamp in LampBulbs, INDEX_NONE for none
 	TArray<float> LampLightAlpha;

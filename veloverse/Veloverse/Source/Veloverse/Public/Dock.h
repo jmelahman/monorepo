@@ -15,7 +15,7 @@ enum class EDock : int
 	Motion, // M: camera & bike motion level (Off, Low, Medium, High)
 	Graphs,  // G: power and heart rate across the foot of the screen
 	Hud,     // H: the panels on or off
-	Time,    // T: daytime (Auto, Morning, Midday, Evening)
+	Time,    // T: daytime (Auto, Morning, Midday, Evening, Night)
 	Weather, // C: weather (Auto, Clear, Overcast, Rain)
 	Route,   // R: ride on along another route
 	Look,   // Tab: the mouse turns the head freely, the cursor and dock away; Tab again for them

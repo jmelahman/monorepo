@@ -80,6 +80,7 @@
 #include "Misc/Paths.h"
 #include "RidePlayerController.h"
 #include "RideSky.h"
+#include "NightSky.h"
 #include "ValleyMist.h"
 #include "RideSurf.h"
 #include "RiderAnim.h"
@@ -253,6 +254,18 @@ UStaticMesh* MeshAt(const TCHAR* Path)
 // clear sun, the overcast before its shower, and the shower itself.
 void Overrule(FRideWeather& W, float& Azimuth, int32 Weather, int32 TimeOfDay)
 {
+	if (Veloverse::IsNight(TimeOfDay))
+	{
+		const Veloverse::FNightLight NL = Veloverse::NightLightFor(Weather, 0.f);
+		W.Elevation = NL.MoonElevationDeg;
+		Azimuth += NL.AzimuthTurnDeg;
+		W.Lux = NL.MoonLux;
+		W.Sky = NL.SkyIntensity;
+		W.Fog = NL.FogDensity;
+		W.Rain = NL.Rain;
+		W.Wet = NL.Wet;
+		return;
+	}
 	if (TimeOfDay >= 1 && TimeOfDay <= 3)
 	{
 		// Morning, Midday, Evening. Morning and evening differ in the air and colour too
@@ -340,6 +353,12 @@ FDaylight DaylightFor(int32 TimeOfDay, float Elevation)
 		// Later, warmer golden-hour evening (1 Dec): 3900 K amber sun at 6.5 deg paired with cool
 		// dusk sky fill (0.86, 0.90, 1.0) so sunlit faces glow golden while shadows stay cool blue.
 		return {3900.f, FLinearColor(0.86f, 0.90f, 1.0f), 3.0f, 1.5f, FColor(255, 224, 192), 0.f};
+	}
+	if (Veloverse::IsNight(TimeOfDay))
+	{
+		const Veloverse::FNightLight NL = Veloverse::NightLightFor(0, 0.f);
+		return {NL.TemperatureK, FLinearColor(NL.SkyTint[0], NL.SkyTint[1], NL.SkyTint[2]), NL.Shafts, NL.Haze,
+		        FColor(NL.FogTint[0], NL.FogTint[1], NL.FogTint[2]), 0.f};
 	}
 	// The route's own sky and midday: by the sun's height, as before.
 	const bool bLow = Elevation <= 16.f;
@@ -467,6 +486,26 @@ ARidePawn::ARidePawn()
 	RainParticles->SetCastShadow(false);
 	Rain->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Rain->SetMobility(EComponentMobility::Movable);
+
+	NightStarsMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("NightStarsMesh"));
+	NightStarsMesh->SetupAttachment(Camera);
+	NightStarsMesh->SetUsingAbsoluteLocation(true);
+	NightStarsMesh->SetUsingAbsoluteRotation(true);
+	NightStarsMesh->SetUsingAbsoluteScale(true);
+	NightStarsMesh->SetCastShadow(false);
+	NightStarsMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	NightStarsMesh->SetMobility(EComponentMobility::Movable);
+	NightStarsMesh->SetVisibility(false);
+
+	AuroraMesh = CreateDefaultSubobject<UProceduralMeshComponent>(TEXT("AuroraMesh"));
+	AuroraMesh->SetupAttachment(Camera);
+	AuroraMesh->SetUsingAbsoluteLocation(true);
+	AuroraMesh->SetUsingAbsoluteRotation(true);
+	AuroraMesh->SetUsingAbsoluteScale(true);
+	AuroraMesh->SetCastShadow(false);
+	AuroraMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	AuroraMesh->SetMobility(EComponentMobility::Movable);
+	AuroraMesh->SetVisibility(false);
 
 	// The bike stands on the road, wherever the camera has swung to, so it keeps its own transform.
 	Bike = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Bike"));
@@ -4013,7 +4052,7 @@ void ARidePawn::Place()
 			// heath and the mountains hear fewer, and snow country one call every few minutes,
 			// with no dawn chorus.
 			{
-				const float Up = FMath::SmoothStep(-2.f, 4.f, SunHigh);
+				const float Up = (DayPart == Veloverse::TimeOfDayNight) ? 0.f : FMath::SmoothStep(-2.f, 4.f, SunHigh);
 				const bool bSnow = HereFlags.bSnow;
 				const float ByTime = DayPart == 1 ? (bSnow ? 1.f : 1.5f) : DayPart == 3 ? 0.5f : 1.f;
 				const float Town = AState.bHarbour ? (DayPart == 1 ? 0.35f : 0.f) : 1.f;
@@ -4025,6 +4064,7 @@ void ARidePawn::Place()
 
 			UpdateHeadlight(Dt, StretchName);
 			UpdateLampLights(Dt);
+			UpdateNightSky(Dt);
 			if (!WorldLife)
 			{
 				WorldLife = NewObject<URideWorldLife>(this);
@@ -6830,7 +6870,7 @@ void ARidePawn::SaveProfile() const
 
 void ARidePawn::NextTimeOfDay()
 {
-	Profile.TimeOfDay = (Profile.TimeOfDay + 1) % 4;
+	Profile.TimeOfDay = (Profile.TimeOfDay + 1) % Veloverse::TimeOfDayCount;
 	Profile.Save();
 	ApplyWeather();
 }
@@ -7141,17 +7181,36 @@ void ARidePawn::ApplyWeather()
 	CurrentWet = EffWet;
 	// Legacy rain shells only draw if 3D RainParticles is not active.
 	Rain->SetVisibility(!bUseRainParticles && W.Rain > 0.001f);
-	const float ClearLux = W.Elevation <= 18.f ? 70000.f : 58000.f;
-	const float Cloud = FMath::Clamp(1.f - W.Lux / ClearLux, 0.f, 1.f);
+	const bool bNight = !bOwn && Veloverse::IsNight(Profile.TimeOfDay);
+	const float Cloud =
+	    Veloverse::CloudCoverFor(bOwn ? 0 : Profile.TimeOfDay, Profile.Weather, W.Lux, W.Elevation);
 	const float Thick = FMath::Pow(Cloud, 1.5f);
-	const float Noon = ClearNoon(W.Elevation, Cloud);
+	const float Noon = bNight ? 0.f : ClearNoon(W.Elevation, Cloud);
+	const FVector RiderPos =
+	    Track ? Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f) : GetActorLocation();
+	static float AuroraOverride = -1.f;
+	static const bool bAuroraOverride = FParse::Value(FCommandLine::Get(), TEXT("RideAurora="), AuroraOverride);
+	CurrentClearNight = bNight ? Veloverse::ClearNightSkyFactor(Profile.TimeOfDay, Cloud) : 0.f;
+	CurrentAurora = bNight
+	                    ? (bAuroraOverride && AuroraOverride >= 0.f
+	                           ? FMath::Clamp(AuroraOverride, 0.f, 1.f)
+	                           : Veloverse::AuroraVisibility(RiderPos.X, RiderPos.Y, CurrentMap().Id,
+	                                                         Profile.TimeOfDay, Cloud))
+	                    : 0.f;
+	const Veloverse::FNightLight NightL = Veloverse::NightLightFor(Profile.Weather, CurrentAurora);
+	const FDaylight EffD = bNight
+	                           ? FDaylight{NightL.TemperatureK,
+	                                       FLinearColor(NightL.SkyTint[0], NightL.SkyTint[1], NightL.SkyTint[2]),
+	                                       NightL.Shafts, NightL.Haze,
+	                                       FColor(NightL.FogTint[0], NightL.FogTint[1], NightL.FogTint[2]), 0.f}
+	                           : D;
 	if (Sun.IsValid())
 	{
 		Sun->SetIntensity(W.Lux);
 		SunLux = W.Lux;
-		Sun->SetVolumetricScatteringIntensity(D.Shafts);
+		Sun->SetVolumetricScatteringIntensity(EffD.Shafts);
 		Sun->SetUseTemperature(true);
-		Sun->SetTemperature(D.Temperature);
+		Sun->SetTemperature(EffD.Temperature);
 		// Cloud hides the sun's disc and spreads its light: widen the source as the light falls
 		// below a clear day's, so a rain sky's shadows go soft and faint instead of sharp.
 		if (SunAngle < 0.f)
@@ -7175,11 +7234,10 @@ void ARidePawn::ApplyWeather()
 	}
 	// The street and trail lamps (MPC_Grass "Lamps", climb_world's lamp glass): lit while the sun
 	// is low, so on a morning (10 degrees) and an evening (13) but not at midday (40), and half lit
-	// under a thick cloud. The user (30 Nov): "Can we turn the lamp lights on in morning and
-	// evening times."
+	// under a thick cloud. Always full on at night.
 	{
 		const float Low = 1.f - FMath::SmoothStep(16.f, 24.f, W.Elevation);
-		const float Lamps = FMath::Max(Low, 0.5f * Thick);
+		const float Lamps = bNight ? 1.f : FMath::Max(Low, 0.5f * Thick);
 		if (!FMath::IsNearlyEqual(Lamps, LampsSet, 0.01f))
 		{
 			if (UMaterialParameterCollection* Collection = LoadObject<UMaterialParameterCollection>(nullptr, GrassCollection))
@@ -7199,7 +7257,7 @@ void ARidePawn::ApplyWeather()
 	{
 		// Only on a change: this runs five times a second and each set re-sends the atmosphere.
 		const float R = Rayleigh * FMath::Lerp(1.f, 0.05f, Thick); // 0.15 left a violet cast (out/qa/cloudy7)
-		const float M = Mie * D.Haze * FMath::Lerp(1.f, 2.5f, Thick);
+		const float M = Mie * EffD.Haze * FMath::Lerp(1.f, 2.5f, Thick);
 		if (!FMath::IsNearlyEqual(R, Atmosphere->RayleighScatteringScale, 1e-5f)
 			|| !FMath::IsNearlyEqual(M, Atmosphere->MieScatteringScale, 1e-5f))
 		{
@@ -7207,7 +7265,10 @@ void ARidePawn::ApplyWeather()
 			Atmosphere->SetMieScatteringScale(M);
 			Atmosphere->SetOtherAbsorptionScale(Absorption * FMath::Lerp(1.f, 0.05f, Thick));
 		}
-		const FLinearColor SkyLum = FMath::Lerp(FLinearColor(0.72f, 0.72f, 0.75f, 1.f), FLinearColor(1.f, 1.f, 1.f, 1.f), Thick);
+		const FLinearColor SkyLum =
+		    bNight
+		        ? FLinearColor(NightL.SkyLuminance[0], NightL.SkyLuminance[1], NightL.SkyLuminance[2], 1.f)
+		        : FMath::Lerp(FLinearColor(0.72f, 0.72f, 0.75f, 1.f), FLinearColor(1.f, 1.f, 1.f, 1.f), Thick);
 		if (!Atmosphere->SkyLuminanceFactor.Equals(SkyLum, 1e-4f))
 		{
 			Atmosphere->SetSkyLuminanceFactor(SkyLum);
@@ -7215,16 +7276,24 @@ void ARidePawn::ApplyWeather()
 	}
 	if (SkyLight.IsValid())
 	{
-		// At low sun (morning/evening, <=18 deg) under clear sky, the sky dome is dimmer while the
-		// 72k lux sun holds auto-exposure high, crushing deep forest shade to near-black. Boost sky
-		// fill smoothly at low sun so shaded riders and woods stay readable without flattening midday.
-		const float LowSunClear = (1.f - Cloud) * (1.f - FMath::SmoothStep(10.f, 22.f, W.Elevation));
-		const float LowSunTarget = EffectiveDayPart == 1 ? 2.65f : 2.15f;
 		float SkyMul = 1.f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideSkyMul="), SkyMul);
-		SkyLight->SetIntensity(W.Sky * FMath::Lerp(1.f, LowSunTarget, LowSunClear)
-			* FMath::Lerp(1.f, NoonSkyFill, Noon) * SkyMul);
-		SkyLight->SetLightColor(D.SkyTint);
+		if (bNight)
+		{
+			SkyLight->SetIntensity(NightL.SkyIntensity * SkyMul);
+			SkyLight->SetLightColor(EffD.SkyTint);
+		}
+		else
+		{
+			// At low sun (morning/evening, <=18 deg) under clear sky, the sky dome is dimmer while the
+			// 72k lux sun holds auto-exposure high, crushing deep forest shade to near-black. Boost sky
+			// fill smoothly at low sun so shaded riders and woods stay readable without flattening midday.
+			const float LowSunClear = (1.f - Cloud) * (1.f - FMath::SmoothStep(10.f, 22.f, W.Elevation));
+			const float LowSunTarget = EffectiveDayPart == 1 ? 2.65f : 2.15f;
+			SkyLight->SetIntensity(W.Sky * FMath::Lerp(1.f, LowSunTarget, LowSunClear)
+				* FMath::Lerp(1.f, NoonSkyFill, Noon) * SkyMul);
+			SkyLight->SetLightColor(EffD.SkyTint);
+		}
 	}
 	// For captures: thin (or thicken) the haze and the low mist, e.g. so peaks against a low sun
 	// keep their shape (the teaser's bridge, 5 Dec). -RideValleyMist=0 keeps sea-level mist
@@ -7237,17 +7306,15 @@ void ARidePawn::ApplyWeather()
 	(void)bValleyMistOpt;
 	if (Fog.IsValid())
 	{
-		Fog->SetFogDensity(W.Fog * FogMul);
+		Fog->SetFogDensity((bNight ? NightL.FogDensity : W.Fog) * FogMul);
 		Fog->SetVolumetricFog(true);
 		Fog->SetStartDistance(0.f);
 		Fog->SetFogHeightFalloff(0.02f);
-		Fog->SetVolumetricFogAlbedo(D.FogTint);
+		Fog->SetVolumetricFogAlbedo(EffD.FogTint);
 		// Region-aware second fog layer: sea-level mist on the coast/harbour, valley mist in Vael
 		// on clear mornings, smoothly blended across the bridge and high pass (ValleyMist.h).
-		const FVector RiderPos =
-		    Track ? Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f) : GetActorLocation();
 		const Veloverse::FHeightFogLayer MistLayer =
-		    Veloverse::MistLayerFor(RiderPos.X, RiderPos.Y, CurrentMap().Id, D.Mist, Cloud, ValleyMistOpt != 0);
+		    Veloverse::MistLayerFor(RiderPos.X, RiderPos.Y, CurrentMap().Id, EffD.Mist, Cloud, ValleyMistOpt != 0);
 		// The second fog's height is from the fog actor's.
 		const float MistDensity = MistLayer.Density * FogMul;
 		const float MistOffset = MistLayer.BaseCm - Fog->GetComponentLocation().Z;
@@ -7267,7 +7334,7 @@ void ARidePawn::ApplyWeather()
 			{
 				UE_LOG(LogTemp, Display,
 					TEXT("WEATHER daylight %d: sun %.0f K, haze %.2f, mist %.3f falloff %.3f base %.0f cm (fog at Z %.0f cm)"),
-					Profile.TimeOfDay, D.Temperature, D.Haze, MistDensity, MistLayer.HeightFalloff,
+					Profile.TimeOfDay, EffD.Temperature, EffD.Haze, MistDensity, MistLayer.HeightFalloff,
 					MistLayer.BaseCm, Fog->GetComponentLocation().Z);
 			}
 		}
@@ -7279,11 +7346,19 @@ void ARidePawn::ApplyWeather()
 		const float Ev = FMath::Log2((W.Lux + 8000.f * W.Sky) / 2.5f);
 		Post->Settings.bOverride_AutoExposureMinBrightness = true;
 		Post->Settings.bOverride_AutoExposureMaxBrightness = true;
-		// Under cloud the sky term over-reads the light by stops (8000 lux a unit of a grey sky), and
-		// the floor held a rain morning near black with the headlight on (Gemini, 27 Nov): let the
-		// exposure open up to three stops further as the cloud thickens.
-		Post->Settings.AutoExposureMinBrightness = Ev - 2.6f - 4.5f * Thick;
-		Post->Settings.AutoExposureMaxBrightness = Ev + 0.5f;
+		if (bNight)
+		{
+			Post->Settings.AutoExposureMinBrightness = Ev - NightL.ExposureMinBelowEv;
+			Post->Settings.AutoExposureMaxBrightness = Ev + NightL.ExposureMaxAboveEv;
+		}
+		else
+		{
+			// Under cloud the sky term over-reads the light by stops (8000 lux a unit of a grey sky), and
+			// the floor held a rain morning near black with the headlight on (Gemini, 27 Nov): let the
+			// exposure open up to three stops further as the cloud thickens.
+			Post->Settings.AutoExposureMinBrightness = Ev - 2.6f - 4.5f * Thick;
+			Post->Settings.AutoExposureMaxBrightness = Ev + 0.5f;
+		}
 	}
 	// A cloud sky is a white dome filling the top of the frame, and the histogram exposed for it left
 	// the land dim. Open up under cloud, most at midday and least at a low sun, so an overcast noon
@@ -7297,19 +7372,24 @@ void ARidePawn::ApplyWeather()
 		FParse::Value(FCommandLine::Get(), TEXT("RideEveningLift="), Eve);
 		const float LowSunFrac = 1.f - FMath::SmoothStep(10.f, 22.f, W.Elevation);
 		const bool bLowSun = !bOwn && Profile.Weather < 2 && LowSunFrac > 0.01f;
-		const float Lift = CloudNoon * ByDay * Cloud + (bLowSun ? Eve * LowSunFrac : 0.f) + NoonLift * Noon;
+		float NightBiasExtra = 0.f;
+		FParse::Value(FCommandLine::Get(), TEXT("RideNightBias="), NightBiasExtra);
+		const float Lift = bNight ? (NightL.ExposureBiasOffset + NightBiasExtra)
+		                          : (CloudNoon * ByDay * Cloud + (bLowSun ? Eve * LowSunFrac : 0.f) + NoonLift * Noon);
 		FPostProcessSettings Plain;
 		CameraLook(Plain);
-		const float Vignette = FMath::Lerp(Plain.VignetteIntensity, NoonVignette, Noon);
+		const float Vignette = bNight ? 0.28f : FMath::Lerp(Plain.VignetteIntensity, NoonVignette, Noon);
+		const float Contrast =
+		    bNight ? 1.06f : FMath::Lerp(static_cast<float>(Plain.ColorContrast.X), NoonContrast, Noon);
 		if (Camera && (!FMath::IsNearlyEqual(Lift, CloudLift, 0.01f)
-			|| !FMath::IsNearlyEqual(Vignette, Camera->PostProcessSettings.VignetteIntensity, 0.002f)))
+			|| !FMath::IsNearlyEqual(Vignette, Camera->PostProcessSettings.VignetteIntensity, 0.002f)
+			|| !FMath::IsNearlyEqual(Contrast, static_cast<float>(Camera->PostProcessSettings.ColorContrast.X), 0.002f)))
 		{
 			CloudLift = Lift;
 			Camera->PostProcessSettings.AutoExposureBias = Plain.AutoExposureBias + BackdropEv + CloudLift;
-			const float Contrast = FMath::Lerp(static_cast<float>(Plain.ColorContrast.X), NoonContrast, Noon);
 			Camera->PostProcessSettings.ColorContrast = FVector4(Contrast, Contrast, Contrast, 1.f);
 			Camera->PostProcessSettings.VignetteIntensity = Vignette;
-			UE_LOG(LogTemp, Display, TEXT("WEATHER cloud, evening and noon lift %.2f stops (cloud %.2f, sun %.0f deg)"), Lift, Cloud, W.Elevation);
+			UE_LOG(LogTemp, Display, TEXT("WEATHER cloud, evening, noon and night lift %.2f stops (cloud %.2f, sun %.0f deg, aurora %.2f)"), Lift, Cloud, W.Elevation, CurrentAurora);
 		}
 	}
 	// The bike computer's fallback brightness, by the light, until the view's exposure is known
@@ -7401,9 +7481,10 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	}
 	const float Exposure = ExposureWatch->Get();
 	const float SceneLum = Exposure > 1e-6f ? (1.f / Exposure) : (BikeScreenGain / 0.055f);
-	// Switch the bike headlight on only in genuine low light (evening, overcast/rain, or sun < 10 deg)
+	// Switch the bike headlight on only in genuine low light (evening, night, overcast/rain, or sun < 10 deg)
 	// — never in bright midday tree shade where L_World's non-physical sun has low SceneLum.
-	const bool bLowLight = (Profile.TimeOfDay == 3) || (Profile.Weather >= 2) || (SunHigh < 10.f);
+	const bool bNight = Veloverse::IsNight(Profile.TimeOfDay);
+	const bool bLowLight = (Profile.TimeOfDay == 3) || bNight || (Profile.Weather >= 2) || (SunHigh < 10.f);
 	const bool bWantLight = !bOnBackdrop && bLowLight;
 	const float TargetAlpha = bWantLight ? 1.f : 0.f;
 	if (bWantLight != bHeadlightWanted)
@@ -7413,11 +7494,23 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 		       bWantLight ? TEXT("on") : TEXT("off"), LampsSet, SunHigh, SceneLum,
 		       bOnBackdrop ? TEXT(", on the start screen") : TEXT(""));
 	}
+	if (bNight != bHeadlightNightApplied)
+	{
+		bHeadlightNightApplied = bNight;
+		// Aim slightly lower at night (StVZO-like cutoff) so the beam reads on asphalt ahead
+		// without burning pacer riders' jerseys bright white right in front of the wheel.
+		Headlight->SetRelativeRotation(FRotator(bNight ? -6.2f : -4.2f, 0.f, 0.f));
+		Headlight->SetInnerConeAngle(bNight ? 8.f : 9.f);
+		Headlight->SetOuterConeAngle(bNight ? 25.f : 28.f);
+		Headlight->SetAttenuationRadius(bNight ? 6500.f : 6000.f);
+	}
 	HeadlightAlpha = FMath::Lerp(HeadlightAlpha, TargetAlpha, 1.f - FMath::Exp(-Dt / 0.5f));
-	// Match the scene's lighting unit scale: ApplyWeather uses physical lux (~72,000 lux sun in
-	// evening, so a visible commuter road beam needs ~325,000 cd), whereas L_World's default
-	// non-physical sun (~6 lux) only needs ~280 cd to avoid blowing out foreground tarmac.
-	const float BaseCandelas = (SunLux > 1000.f) ? FMath::Clamp(SunLux * 4.5f, 120000.f, 360000.f) : 280.f;
+	// Match the scene's lighting unit scale: night uses balanced candelas relative to moonlight
+	// and street lamps; daytime evening uses physical lux scaling; L_World's default non-physical
+	// sun (~6 lux) only needs ~280 cd to avoid blowing out foreground tarmac.
+	const float BaseCandelas = bNight
+	                               ? Veloverse::NightHeadlightCandelas(Profile.Weather)
+	                               : ((SunLux > 1000.f) ? FMath::Clamp(SunLux * 4.5f, 120000.f, 360000.f) : 280.f);
 	const float PeakCandelas = FMath::Max(0.f, BaseCandelas * HeadlightGain);
 	Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
 	Headlight->SetVisibility(HeadlightAlpha > 0.01f);
@@ -7575,5 +7668,241 @@ void ARidePawn::UpdateLampLights(float Dt)
 		const float A = On * Edge * LampLightAlpha[L];
 		LampLights[L]->SetIntensity(LampCandelas * A);
 		LampLights[L]->SetVisibility(A > 0.01f);
+	}
+}
+
+void ARidePawn::BuildNightStars()
+{
+	if (bNightStarsBuilt || !NightStarsMesh)
+	{
+		return;
+	}
+	UMaterialInterface* BaseMat =
+	    LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Coast/Materials/M_NightStars.M_NightStars"));
+	if (!BaseMat)
+	{
+		BaseMat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Coast/Materials/M_RainDrop.M_RainDrop"));
+		if (!bNightStarsWarned)
+		{
+			bNightStarsWarned = true;
+			UE_LOG(LogTemp, Warning, TEXT("RIDE night stars: M_NightStars not found, falling back to M_RainDrop"));
+		}
+	}
+	if (!BaseMat)
+	{
+		return;
+	}
+	StarsMid = UMaterialInstanceDynamic::Create(BaseMat, this);
+	NightStarsMesh->SetMaterial(0, StarsMid);
+
+	const std::vector<Veloverse::FStarSpec> Stars = Veloverse::GenerateStarSky(1800, 20261228ULL);
+	constexpr float RadiusCm = 2500000.f; // 25 km sky dome, behind terrain and aurora curtains
+	TArray<FVector> Verts;
+	TArray<int32> Tris;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UVs;
+	TArray<FLinearColor> Colors;
+	Verts.Reserve(static_cast<int32>(Stars.size()) * 4);
+	Tris.Reserve(static_cast<int32>(Stars.size()) * 6);
+	Normals.Reserve(static_cast<int32>(Stars.size()) * 4);
+	UVs.Reserve(static_cast<int32>(Stars.size()) * 4);
+	Colors.Reserve(static_cast<int32>(Stars.size()) * 4);
+
+	for (int32 I = 0; I < static_cast<int32>(Stars.size()); ++I)
+	{
+		const Veloverse::FStarSpec& S = Stars[I];
+		const FVector Dir(S.Dir[0], S.Dir[1], S.Dir[2]);
+		const FVector UpRef = FMath::Abs(Dir.Z) > 0.9f ? FVector::XAxisVector : FVector::ZAxisVector;
+		const FVector Right = FVector::CrossProduct(UpRef, Dir).GetSafeNormal();
+		const FVector Up = FVector::CrossProduct(Dir, Right).GetSafeNormal();
+		const FVector Center = Dir * RadiusCm;
+		const float HalfSize = RadiusCm * S.AngularRadiusRad * 1.45f;
+		const FVector R = Right * HalfSize;
+		const FVector U = Up * HalfSize;
+		const int32 V = Verts.Num();
+		Verts.Add(Center - R - U);
+		Verts.Add(Center + R - U);
+		Verts.Add(Center + R + U);
+		Verts.Add(Center - R + U);
+		const FVector N = -Dir;
+		Normals.Add(N);
+		Normals.Add(N);
+		Normals.Add(N);
+		Normals.Add(N);
+		UVs.Add(FVector2D(0.f, 0.f));
+		UVs.Add(FVector2D(1.f, 0.f));
+		UVs.Add(FVector2D(1.f, 1.f));
+		UVs.Add(FVector2D(0.f, 1.f));
+		const FLinearColor Col(S.Color[0], S.Color[1], S.Color[2], S.TwinklePhase);
+		Colors.Add(Col);
+		Colors.Add(Col);
+		Colors.Add(Col);
+		Colors.Add(Col);
+		Tris.Add(V + 0);
+		Tris.Add(V + 1);
+		Tris.Add(V + 2);
+		Tris.Add(V + 0);
+		Tris.Add(V + 2);
+		Tris.Add(V + 3);
+	}
+	NightStarsMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors,
+	                                              TArray<FProcMeshTangent>(), false);
+	NightStarsMesh->BoundsScale = 100.f;
+	bNightStarsBuilt = true;
+	UE_LOG(LogTemp, Display, TEXT("RIDE night stars: built %d stars (%s)"), static_cast<int32>(Stars.size()),
+	       *BaseMat->GetName());
+}
+
+void ARidePawn::BuildAuroraCurtains()
+{
+	if (bAuroraBuilt || !AuroraMesh)
+	{
+		return;
+	}
+	UMaterialInterface* BaseMat =
+	    LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Coast/Materials/M_NightAurora.M_NightAurora"));
+	if (!BaseMat)
+	{
+		if (!bAuroraWarned)
+		{
+			bAuroraWarned = true;
+			UE_LOG(LogTemp, Warning, TEXT("RIDE aurora: M_NightAurora not found (run scripts/rebuild_night_mats.py)"));
+		}
+		return;
+	}
+	AuroraMid = UMaterialInstanceDynamic::Create(BaseMat, this);
+	AuroraMesh->SetMaterial(0, AuroraMid);
+
+	const auto Curtains = Veloverse::DefaultAuroraCurtains();
+	std::vector<Veloverse::FAuroraRibbonVert> SrcVerts;
+	std::vector<std::uint32_t> SrcTris;
+	for (const Veloverse::FAuroraRibbonSpec& Spec : Curtains)
+	{
+		Veloverse::AppendAuroraRibbon(Spec, SrcVerts, SrcTris);
+	}
+	TArray<FVector> Verts;
+	TArray<int32> Tris;
+	TArray<FVector> Normals;
+	TArray<FVector2D> UVs;
+	TArray<FLinearColor> Colors;
+	Verts.Reserve(static_cast<int32>(SrcVerts.size()));
+	Normals.Reserve(static_cast<int32>(SrcVerts.size()));
+	UVs.Reserve(static_cast<int32>(SrcVerts.size()));
+	Colors.Reserve(static_cast<int32>(SrcVerts.size()));
+	Tris.Reserve(static_cast<int32>(SrcTris.size()));
+
+	for (const Veloverse::FAuroraRibbonVert& V : SrcVerts)
+	{
+		Verts.Add(FVector(V.PosM[0] * 100.f, V.PosM[1] * 100.f, V.PosM[2] * 100.f));
+		Normals.Add(FVector(0.f, 1.f, 0.f));
+		UVs.Add(FVector2D(V.U, V.V));
+		Colors.Add(FLinearColor(V.Curtain, 1.f, 1.f, 1.f));
+	}
+	for (std::uint32_t Idx : SrcTris)
+	{
+		Tris.Add(static_cast<int32>(Idx));
+	}
+	AuroraMesh->CreateMeshSection_LinearColor(0, Verts, Tris, Normals, UVs, Colors,
+	                                          TArray<FProcMeshTangent>(), false);
+	AuroraMesh->BoundsScale = 100.f;
+	bAuroraBuilt = true;
+	UE_LOG(LogTemp, Display, TEXT("RIDE aurora: built %d ribbons (%d verts, %d tris)"),
+	       static_cast<int32>(Curtains.size()), Verts.Num(), Tris.Num() / 3);
+}
+
+void ARidePawn::UpdateNightSky(float Dt)
+{
+	if (!NightStarsMesh || !AuroraMesh || !Camera)
+	{
+		return;
+	}
+	static int32 DisableAurora = 0;
+	static const bool bDisableAurora = FParse::Value(FCommandLine::Get(), TEXT("RideNoAurora="), DisableAurora);
+	(void)bDisableAurora;
+	static float AuroraGain = 1.f;
+	static const bool bAuroraGain = FParse::Value(FCommandLine::Get(), TEXT("RideAuroraGain="), AuroraGain);
+	(void)bAuroraGain;
+	static float StarGain = 1.f;
+	static const bool bStarGain = FParse::Value(FCommandLine::Get(), TEXT("RideStarGain="), StarGain);
+	(void)bStarGain;
+
+	const float StarsTarget = (CurrentClearNight > 0.005f) ? CurrentClearNight * StarGain : 0.f;
+	const float AuroraTarget = (DisableAurora == 0 && CurrentAurora > 0.005f) ? CurrentAurora * AuroraGain : 0.f;
+	if (StarsTarget <= 0.005f && AuroraTarget <= 0.005f)
+	{
+		if (NightStarsMesh->IsVisible())
+		{
+			NightStarsMesh->SetVisibility(false);
+		}
+		if (AuroraMesh->IsVisible())
+		{
+			AuroraMesh->SetVisibility(false);
+		}
+		StarsAlphaSet = 0.f;
+		AuroraAlphaSet = 0.f;
+		return;
+	}
+	NightSkyClock += FMath::Clamp(Dt, 0.f, 0.08f);
+	const FVector CamLoc = Camera->GetComponentLocation();
+	if (StarsTarget > 0.005f)
+	{
+		if (!bNightStarsBuilt)
+		{
+			BuildNightStars();
+		}
+		if (bNightStarsBuilt)
+		{
+			NightStarsMesh->SetWorldLocationAndRotation(CamLoc, FRotator::ZeroRotator);
+			if (StarsMid)
+			{
+				StarsMid->SetScalarParameterValue(TEXT("Time"), NightSkyClock);
+				if (!FMath::IsNearlyEqual(StarsAlphaSet, StarsTarget, 0.005f))
+				{
+					StarsMid->SetScalarParameterValue(TEXT("Opacity"), StarsTarget);
+					StarsAlphaSet = StarsTarget;
+				}
+			}
+			if (!NightStarsMesh->IsVisible())
+			{
+				NightStarsMesh->SetVisibility(true);
+			}
+		}
+	}
+	else if (NightStarsMesh->IsVisible())
+	{
+		NightStarsMesh->SetVisibility(false);
+		StarsAlphaSet = 0.f;
+	}
+
+	if (AuroraTarget > 0.005f)
+	{
+		if (!bAuroraBuilt)
+		{
+			BuildAuroraCurtains();
+		}
+		if (bAuroraBuilt)
+		{
+			// Anchor curtains behind the northern mountains at the rider's XY and >= 0 altitude.
+			AuroraMesh->SetWorldLocationAndRotation(FVector(CamLoc.X, CamLoc.Y, FMath::Max(0.0, CamLoc.Z)),
+			                                        FRotator::ZeroRotator);
+			if (AuroraMid)
+			{
+				AuroraMid->SetScalarParameterValue(TEXT("Time"), NightSkyClock);
+				if (!FMath::IsNearlyEqual(AuroraAlphaSet, AuroraTarget, 0.005f))
+				{
+					AuroraMid->SetScalarParameterValue(TEXT("Opacity"), AuroraTarget);
+					AuroraAlphaSet = AuroraTarget;
+				}
+			}
+			if (!AuroraMesh->IsVisible())
+			{
+				AuroraMesh->SetVisibility(true);
+			}
+		}
+	}
+	else if (AuroraMesh->IsVisible())
+	{
+		AuroraMesh->SetVisibility(false);
+		AuroraAlphaSet = 0.f;
 	}
 }

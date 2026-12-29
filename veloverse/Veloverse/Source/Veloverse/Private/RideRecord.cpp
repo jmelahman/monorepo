@@ -338,7 +338,7 @@ FRideProfile FRideProfile::Load()
 		}
 		if (O->TryGetNumberField(TEXT("time_of_day"), Value))
 		{
-			Profile.TimeOfDay = FMath::Clamp(static_cast<int32>(Value), 0, 3);
+			Profile.TimeOfDay = FMath::Clamp(static_cast<int32>(Value), 0, 4);
 		}
 		if (O->TryGetNumberField(TEXT("look_speed"), Value))
 		{
