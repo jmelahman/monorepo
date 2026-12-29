@@ -22,6 +22,7 @@
 #include "RidePawn.h"
 #include "RiderKit.h"
 #include "RideTrack.h"
+#include "RideVR.h"
 #include "Scalability.h"
 
 ARidePawn* ARidePlayerController::Rider() const { return Cast<ARidePawn>(GetPawn()); }
@@ -91,9 +92,13 @@ void ARidePlayerController::OnPossess(APawn* InPawn)
 	}
 	if (ARidePawn::Automated())
 	{
-		// Tests and stills look the same whatever a player chose: Epic, without saving it, unless
-		// -RideQuality=0..4 asks for another preset (scripts/pod_bench.sh rides each; 4 is Cinematic).
-		int32 Quality = FParse::Param(FCommandLine::Get(), TEXT("RideVR")) ? 1 : 3;
+		// Use Low's shorter view/foliage distances in VR, Epic for flat captures. Do not
+		// save either preset. -RideQuality=0..4 can override the preset (4 is Cinematic).
+		const TCHAR* Line = FCommandLine::Get();
+		const bool bVR = Veloverse::VR::Requested(FParse::Param(Line, TEXT("RideVR")),
+		                                         FParse::Param(Line, TEXT("nohmd")),
+		                                         !GIsEditor && !IsRunningCommandlet() && !IsRunningDedicatedServer());
+		int32 Quality = bVR ? 0 : 3;
 		FParse::Value(FCommandLine::Get(), TEXT("RideQuality="), Quality);
 		Scalability::FQualityLevels Levels;
 		Levels.SetFromSingleQualityLevel(FMath::Clamp(Quality, 0, 4));

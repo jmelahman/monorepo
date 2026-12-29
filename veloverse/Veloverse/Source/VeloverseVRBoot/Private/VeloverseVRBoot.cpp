@@ -7,6 +7,8 @@
 #include "Misc/Parse.h"
 #include "Modules/ModuleManager.h"
 
+DEFINE_LOG_CATEGORY_STATIC(LogRideVRBoot, Log, All);
+
 class FVeloverseVRBoot final : public IModuleInterface
 {
 	void StartupModule() override
@@ -23,6 +25,10 @@ class FVeloverseVRBoot final : public IModuleInterface
 		}
 
 		// UE consults -vr during HMD preinit, before it chooses Vulkan extensions/adapter.
+		FString ScaleArg;
+		FParse::Value(Line, TEXT("-RideVRScale="), ScaleArg, false);
+		const int32 Scale = Veloverse::VR::ParseRenderScale(TCHAR_TO_UTF8(*ScaleArg));
+		const bool bEmulateLayers = FParse::Param(Line, TEXT("RideVRLayerEmulation"));
 		FCommandLine::Append(TEXT(" -vr -RideNoMenu"));
 		const auto Set = [](const TCHAR* Name, const TCHAR* Value)
 		{
@@ -31,13 +37,33 @@ class FVeloverseVRBoot final : public IModuleInterface
 		};
 		Set(TEXT("r.DynamicGlobalIlluminationMethod"), TEXT("0"));
 		Set(TEXT("r.ReflectionMethod"), TEXT("0"));
+		Set(TEXT("r.SSR.Quality"), TEXT("0"));
 		Set(TEXT("r.Shadow.Virtual.Enable"), TEXT("0"));
-		Set(TEXT("r.AntiAliasingMethod"), TEXT("2")); // TAA, not TSR
+		Set(TEXT("r.Shadow.CSM.MaxCascades"), TEXT("1"));
+		Set(TEXT("r.Shadow.MaxCSMResolution"), TEXT("512"));
+		Set(TEXT("grass.DensityScale"), TEXT("0.18"));
+		Set(TEXT("r.AntiAliasingMethod"), TEXT("2")); // TAA upsampling, not TSR
+		Set(TEXT("r.TemporalAA.Upsampling"), TEXT("1"));
+		Set(TEXT("r.TemporalAA.Quality"), TEXT("1"));
 		Set(TEXT("r.DynamicRes.OperationMode"), TEXT("0"));
 		Set(TEXT("r.DepthOfFieldQuality"), TEXT("0"));
+		Set(TEXT("r.MotionBlurQuality"), TEXT("0"));
+		Set(TEXT("r.AmbientOcclusionLevels"), TEXT("0"));
+		Set(TEXT("r.DistanceFieldAO"), TEXT("0"));
+		Set(TEXT("r.VolumetricFog"), TEXT("0"));
+		Set(TEXT("r.VolumetricCloud"), TEXT("0"));
 		Set(TEXT("r.VSync"), TEXT("0"));
 		Set(TEXT("t.MaxFPS"), TEXT("0"));
-		Set(TEXT("r.ScreenPercentage"), TEXT("100")); // no second scale on top of the runtime's eye size
+		// Scale the scene, not the OpenXR swapchain. RideVR.cpp keeps HMD pixel density at 1.
+		Set(TEXT("r.ScreenPercentage"), *FString::FromInt(Scale));
+		if (bEmulateLayers)
+		{
+			// Diagnostic: bypass native overlay swapchains, not the main projection swapchain.
+			// OpenXR caches this at BeginPlay, so setting it from the in-game console is too late.
+			Set(TEXT("xr.OpenXRForceStereoLayerEmulation"), TEXT("1"));
+		}
+		UE_LOG(LogRideVRBoot, Display, TEXT("RideVR: scene render scale %d%%; force layer emulation %s"),
+		       Scale, bEmulateLayers ? TEXT("on") : TEXT("off"));
 	}
 };
 

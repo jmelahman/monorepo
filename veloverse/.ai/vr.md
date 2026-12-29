@@ -1,4 +1,4 @@
-# Developer VR spike — Step 1
+# Developer VR spike — Step 2
 
 This is not a January release feature. It runs the PC game in the headset, not a
 standalone Quest build. Ordinary launches do not need an OpenXR runtime.
@@ -15,7 +15,26 @@ standalone Quest build. Ordinary launches do not need an OpenXR runtime.
    enable pairing. Open WiVRn on the headset, select this PC, and enter the PIN
    shown on the desktop. Wait for the dashboard to show the headset connected.
    Choose 72 Hz if the client offers it. WayVR is not required to start the ride.
-3. With no other Unreal instance running, run from `veloverse/` in this checkout:
+3. For the **native Linux Steam build** on this machine, set **Properties →
+   General → Launch Options** to:
+
+   ```text
+   PRESSURE_VESSEL_FILESYSTEMS_RW=/run/user/1000/wivrn %command% -RideVR
+   ```
+
+   Keep Steam Linux Runtime in use (not Proton), with WiVRn selected as the
+   host OpenXR runtime. Pressure Vessel needs access to WiVRn's compositor
+   socket directory; substitute your UID for `1000` if it differs. The 13:25
+   package log found the runtime but failed `xrCreateInstance` with
+   `XR_ERROR_RUNTIME_UNAVAILABLE`; with the socket exposed, the 13:27 and
+   13:28 runs initialized WiVRn v26.11 and entered stereo. A direct run of
+   this Steam binary from the NixOS host shell hits `stub-ld`: the generic
+   Linux ELF interpreter/libraries it expects are not available there. Steam
+   supplies that environment; exporting the socket path alone won't make a
+   direct host launch work. Clear the launch options to go back to flatscreen.
+
+   Alternatively, for **editor game mode**, run from `veloverse/` in this
+   checkout with no other Unreal instance running:
 
    ```bash
    wivrn_root=$(dirname "$(dirname "$(readlink -f "$(command -v wivrn-dashboard)")")")
@@ -66,12 +85,71 @@ a guarantee against the Vulkan RHI querying a registered module.
 
 The `EarliestPossible` Core-only project module runs before that phase. It
 uses UE's `-DisablePlugins=OpenXR` switch on ordinary launches, and translates
-`-RideVR` to `-vr -RideNoMenu` for the game. VR selects raster shadows, no
-Lumen/SSR, TAA, no DOF, and the runtime's recommended eye dimensions at 1.0
-pixel density. The flat graphics settings are not changed or saved by that
-override. Instanced stereo and mobile multiview are not enabled globally:
-both affect shader permutations, and a Vulkan VR-only cook has not been
-verified. The spike uses separate eye views.
+`-RideVR` to `-vr -RideNoMenu` for the game unless `-nohmd` is also present.
+
+- **Render scale:** append `-RideVRScale=70` (the default). Whole percentages
+  clamp to 50–100; missing or malformed values use 70. This sets the primary
+  scene `r.ScreenPercentage` with TAA upsampling; it does **not** resize the
+  OpenXR swapchain. `RideVR.cpp` leaves HMD pixel density at 1.0 and does not
+  use `xr.SecondaryScreenPercentage.HMDRenderTarget`. At 70%, scaled passes
+  shade about 49% as many pixels, at the cost of softer fine detail. Try 50
+  for less GPU load or 100 for sharper detail. This doesn't reduce the
+  streaming resolution or the cost of every pass. The boot log prints the
+  chosen scale.
+- **Scene budget:** VR defaults to Low instead of Medium for shorter view
+  distances and thinner foliage. The boot overrides keep a single 512 px
+  raster shadow cascade, further thin landscape grass, and disable
+  Lumen/SSR, ambient occlusion, volumetric fog/clouds, DOF and motion blur.
+  TAA replaces TSR. Expect simpler lighting, sky and vegetation. A one-off
+  `-RideQuality=0..4` changes the scalability preset, not the forced VR
+  CVars. No flat settings or player preferences are changed or saved.
+- **Instanced stereo:** leave `DefaultEngine.ini` unchanged. Linux targets
+  `SF_VULKAN_SM6`. UE's Vulkan SM6 metadata advertises instanced stereo but
+  marks multi-viewport support runtime-dependent, and
+  `FStereoShaderAspects` reads `vr.InstancedStereo` as a cached shader-platform
+  setting. A boot switch against the current cooked shaders isn't safe.
+  Test a separate VR cook with its own shader library and measure cook time,
+  disk, both eyes and frame time before enabling it; do not change the
+  shared depot's cook or turn on mobile multiview. The current build uses
+  separate eye views.
+
+### WiVRn layer submission investigation
+
+In `Veloverse-backup-2026.12.29-19.27.17.log` (13:27 local), the Vulkan
+window swapchain was recreated on frame 49; on frame 51 UE logged an XR
+image release attempt for an image it hadn't marked ready, then
+`xrEndFrame` returned `XR_ERROR_LAYER_INVALID`. The run continued and other
+recreations got the release warning without another logged ensure. The
+13:28 run also got the startup release warning but no invalid-layer error.
+This puts XR image/layer lifetime around a resize high on the list, but
+does not identify the rejected layer or prove which side is at fault.
+
+- **UE/WiVRn boundary:** `FOpenXRSwapchain::ReleaseCurrentImage_RHIThread`
+  emits the not-ready warning and skips the actual release. UE builds the
+  projection/overlay headers and WiVRn validates them at `xrEndFrame`.
+  Veloverse's VR pawn sets the camera, tracking origin and mirror mode; it
+  doesn't acquire, release or submit images. The log says WiVRn did not
+  expose `XR_KHR_composition_layer_depth`, so disabling depth submission is
+  not a fix for this run.
+- **Visibility mask:** UE abandons the mask when it can't build all the
+  runtime meshes. `vr.HiddenAreaMask=0` gates **drawing** the mask, not UE's
+  runtime query/build or layer submission. Leave it alone.
+- **Format and alpha:** the 10-bit warning is UE's Vulkan OpenXR render
+  bridge falling back to 8-bit sRGB for the XR target; the desktop Vulkan
+  window swapchain is separate. Don't force another format or change the
+  Vulkan path. `xr.OpenXRInvertAlpha` defaults off and is for supported
+  alpha-composition extensions, not swapchain image readiness.
+- **Project-side diagnostic:** the recurring stereo debug-layer warning
+  comes from UE's debug canvas, not a Veloverse overlay. Start with a fixed
+  mirror size and no `stat` overlays; compare startup and the same deliberate
+  resize with and without `-RideVRLayerEmulation`. This sets
+  `xr.OpenXRForceStereoLayerEmulation=1` before UE caches it, bypassing native
+  overlay swapchains without replacing the main projection swapchain. It
+  can change overlay composition and is opt-in, not a confirmed fix.
+  If the error persists, capture UE `-LogCmds="LogHMD VeryVerbose"` and
+  the WiVRn server log together around the resize. A reproducible layer
+  rejection with image acquire/wait/release and layer details is needed
+  for an engine/runtime fix.
 
 ## Packaging
 
@@ -83,7 +161,7 @@ OpenXR loader (do not copy a headset runtime into the depot). Linux uses
 Vulkan with WiVRn; Windows needs an OpenXR runtime compatible with the chosen
 RHI, e.g. Meta Quest Link set as the active runtime. Launch that game
 executable with `-RideVR -RideStart=900 -RideTrainer=sim -RideWatts=90`.
-These are packaging requirements, not claims of a packaged/Windows headset
+The Steam launch above was observed on Linux; it is not a Windows headset
 test. No Android/Quest package is in scope.
 
 ## Measurement target
@@ -96,7 +174,18 @@ settings can change it. At 72 fps the whole per-frame budget is 13.89 ms,
 including headroom for the runtime and streaming. A headless simulation does
 not measure the actual headset, video encoding or Wi-Fi latency.
 
-### Radeon 780M, headless Linux/Vulkan
+### Radeon 780M, packaged WiVRn baseline (before Step 2)
+
+The 13:28 Steam log measured **10.1 fps**, about **95–100 ms GPU** and
+**11 ms draw** at `r.ScreenPercentage=100`, with
+`bInstancedStereoEnabled=0`. The GPU time, not the render-thread time,
+dominates here. Even halving all GPU cost would not meet the 72 Hz budget.
+Repeat the same route and WiVRn settings at 100%, 70% and 50% on the same
+build, then compare steady-state GPU/frame times and headset clarity with
+the old build. No post-change Quest performance or layer-error fix is
+claimed without that test.
+
+### Radeon 780M, headless Linux/Vulkan (Step 1)
 
 Monado 25.1.0's simulated HMD used a private IPC socket and the null compositor,
 without a display server or WiVRn. The QA build changed the null compositor's
@@ -106,7 +195,8 @@ Distinct eye views and the first valid-pose recenter were captured in a
 
 Job 933 ran three interleaved pairs at the same Harbour start (900 m, 250 W,
 daylight, Medium scene preset, fixed 24 Hz simulation, 120 measured frames
-after 120 warm-up frames). For VR the render overrides above applied. Both
+after 120 warm-up frames). VR used the Step 1 TAA/raster-shadow overrides at
+100% scale. Both
 sides used the QA setting `r.VolumetricRenderTarget=0`. These are wall-clock
 frame and GPU times, not the fixed simulation step.
 
