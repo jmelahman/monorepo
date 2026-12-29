@@ -75,7 +75,7 @@ void ARidePawn::SetupVRPanels()
 		return Panel;
 	};
 
-	VRHud = MakePanel(TEXT("RideVRHud"), 416, 140, 0.088f);
+	VRHud = MakePanel(TEXT("RideVRHud"), 416, 160, 0.088f);
 	VRHudText = Text(TEXT(""), 24);
 	VRHud->SetSlateWidget(SNew(SBorder).BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
 	    .BorderBackgroundColor(PanelColor).Padding(FMargin(16, 8))
@@ -85,7 +85,7 @@ void ARidePawn::SetupVRPanels()
 		    + SVerticalBox::Slot().AutoHeight()[VRHudText.ToSharedRef()]
 	    ]);
 
-	VRMenu = MakePanel(TEXT("RideVRMenu"), 680, 714, 0.105f);
+	VRMenu = MakePanel(TEXT("RideVRMenu"), 720, 790, 0.100f);
 	const TSharedRef<SVerticalBox> Rows = SNew(SVerticalBox);
 	Rows->AddSlot().AutoHeight().Padding(8, 0, 8, 6)[Text(TEXT("VR COMFORT & QUICK MENU"), 32, Accent)];
 	Rows->AddSlot().AutoHeight().Padding(8, 0, 8, 8)
@@ -126,7 +126,7 @@ void ARidePawn::PlaceVRPanels(const FVector& NeutralEye, float Yaw)
 			                                   FRotator(Pitch, Yaw + 180.f, 0.f));
 		}
 	};
-	Place(VRHud, FVector(87.f, 0.f, -31.f), 20.f);
+	Place(VRHud, FVector(87.f, 0.f, -19.f), 20.f);
 	Place(VRMenu, FVector(125.f, 0.f, -5.f), 2.f);
 }
 
