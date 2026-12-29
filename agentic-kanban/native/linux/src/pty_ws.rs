@@ -1,6 +1,6 @@
 use crate::protocol::{origin_header, resize_message, ws_url};
 use futures_util::{SinkExt, StreamExt};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
@@ -10,6 +10,8 @@ use tokio_tungstenite::tungstenite::Message;
 /// When the UI stalls, backpressure suspends socket reads instead of buffering
 /// unbounded terminal output in RAM.
 pub const PTY_OUT_CHANNEL_CAPACITY: usize = 256;
+/// Bounded input queue from GTK widgets to the WebSocket writer task.
+pub const PTY_CMD_CHANNEL_CAPACITY: usize = 256;
 
 #[derive(Debug, Clone)]
 pub enum PtyCommand {
@@ -57,8 +59,9 @@ pub async fn run_pty_websocket(
     ws_path: String,
     initial_cols: u16,
     initial_rows: u16,
-    mut cmd_rx: mpsc::UnboundedReceiver<PtyCommand>,
+    mut cmd_rx: mpsc::Receiver<PtyCommand>,
     out_tx: mpsc::Sender<PtyOutput>,
+    mut cancel_rx: oneshot::Receiver<()>,
 ) {
     let url = match ws_url(&server_base, &ws_path) {
         Ok(u) => u,
@@ -96,23 +99,31 @@ pub async fn run_pty_websocket(
         }
     }
 
-    let (ws_stream, _) = match connect_async(request).await {
-        Ok(pair) => pair,
-        Err(e) => {
-            let _ = out_tx.send(PtyOutput::Closed(connect_error_text(&e))).await;
-            return;
-        }
+    let (ws_stream, _) = tokio::select! {
+        _ = &mut cancel_rx => return,
+        res = connect_async(request) => match res {
+            Ok(pair) => pair,
+            Err(e) => {
+                let _ = out_tx.send(PtyOutput::Closed(connect_error_text(&e))).await;
+                return;
+            }
+        },
     };
 
     let (mut writer, mut reader) = ws_stream.split();
 
     // Send initial terminal size immediately on open (matching PtyTerminal.tsx).
     let init_resize = resize_message(initial_cols, initial_rows);
-    if let Err(e) = writer.send(Message::Text(init_resize.into())).await {
-        let _ = out_tx
-            .send(PtyOutput::Closed(format!("initial resize failed: {e}")))
-            .await;
-        return;
+    tokio::select! {
+        _ = &mut cancel_rx => return,
+        res = writer.send(Message::Text(init_resize.into())) => {
+            if let Err(e) = res {
+                let _ = out_tx
+                    .send(PtyOutput::Closed(format!("initial resize failed: {e}")))
+                    .await;
+                return;
+            }
+        }
     }
 
     let read_out_tx = out_tx.clone();
@@ -157,6 +168,9 @@ pub async fn run_pty_websocket(
 
     loop {
         tokio::select! {
+            _ = &mut cancel_rx => {
+                break;
+            }
             _ = &mut read_task => {
                 // Server closed or errored: release the write half and task
                 // immediately instead of idling until `disconnect()` drops `cmd_tx`.
@@ -165,18 +179,34 @@ pub async fn run_pty_websocket(
             cmd = cmd_rx.recv() => {
                 match cmd {
                     Some(PtyCommand::Input(text)) => {
-                        if writer.send(Message::Text(text.into())).await.is_err() {
-                            break;
+                        tokio::select! {
+                            _ = &mut cancel_rx => break,
+                            res = writer.send(Message::Text(text.into())) => {
+                                if res.is_err() {
+                                    break;
+                                }
+                            }
                         }
                     }
                     Some(PtyCommand::Resize { cols, rows }) => {
                         let payload = resize_message(cols, rows);
-                        if writer.send(Message::Text(payload.into())).await.is_err() {
-                            break;
+                        tokio::select! {
+                            _ = &mut cancel_rx => break,
+                            res = writer.send(Message::Text(payload.into())) => {
+                                if res.is_err() {
+                                    break;
+                                }
+                            }
                         }
                     }
                     Some(PtyCommand::Close) => {
-                        let _ = writer.send(Message::Close(None)).await;
+                        tokio::select! {
+                            _ = &mut cancel_rx => {}
+                            _ = tokio::time::timeout(
+                                std::time::Duration::from_millis(250),
+                                writer.send(Message::Close(None)),
+                            ) => {}
+                        }
                         break;
                     }
                     None => break,
@@ -224,8 +254,9 @@ mod tests {
             let _ = ws.close(None).await;
         });
 
-        let (_cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (_cmd_tx, cmd_rx) = mpsc::channel(PTY_CMD_CHANNEL_CAPACITY);
         let (out_tx, mut out_rx) = mpsc::channel(PTY_OUT_CHANNEL_CAPACITY);
+        let (_cancel_tx, cancel_rx) = oneshot::channel();
         let result = tokio::time::timeout(
             Duration::from_secs(2),
             run_pty_websocket(
@@ -235,6 +266,7 @@ mod tests {
                 24,
                 cmd_rx,
                 out_tx,
+                cancel_rx,
             ),
         )
         .await;
@@ -244,5 +276,46 @@ mod tests {
         );
         assert!(matches!(out_rx.recv().await, Some(PtyOutput::Closed(_))));
         let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn run_pty_websocket_cancels_stalled_handshake() {
+        let listener = match tokio::net::TcpListener::bind("127.0.0.1:0").await {
+            Ok(l) => l,
+            Err(e) => panic!("bind: {e}"),
+        };
+        let addr = match listener.local_addr() {
+            Ok(a) => a,
+            Err(e) => panic!("local_addr: {e}"),
+        };
+        // Accept TCP and hold it open without answering the HTTP upgrade.
+        let server = tokio::spawn(async move {
+            let Ok((_stream, _)) = listener.accept().await else {
+                return;
+            };
+            tokio::time::sleep(Duration::from_secs(10)).await;
+        });
+
+        let (_cmd_tx, cmd_rx) = mpsc::channel(PTY_CMD_CHANNEL_CAPACITY);
+        let (out_tx, mut out_rx) = mpsc::channel(PTY_OUT_CHANNEL_CAPACITY);
+        let (cancel_tx, cancel_rx) = oneshot::channel();
+        let task = tokio::spawn(run_pty_websocket(
+            format!("http://{addr}"),
+            "/ws/sessions/1/pty".to_string(),
+            80,
+            24,
+            cmd_rx,
+            out_tx,
+            cancel_rx,
+        ));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let _ = cancel_tx.send(());
+        let result = tokio::time::timeout(Duration::from_secs(2), task).await;
+        assert!(
+            result.is_ok(),
+            "run_pty_websocket hung during stalled handshake after cancellation"
+        );
+        assert!(out_rx.recv().await.is_none());
+        server.abort();
     }
 }

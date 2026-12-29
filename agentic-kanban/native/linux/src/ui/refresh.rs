@@ -639,6 +639,12 @@ impl StudioWindow {
             let Some(s) = weak.upgrade() else { return };
             {
                 let mut st = s.state.borrow_mut();
+                let valid_boards: std::collections::HashSet<i64> =
+                    st.project_boards().iter().map(|b| b.id).collect();
+                st.research_by_board
+                    .retain(|bid, _| valid_boards.contains(bid));
+                st.research_reports
+                    .retain(|(rbid, _), _| valid_boards.contains(rbid));
                 for (bid, result, time) in lists {
                     if let Ok(ref items) = result {
                         let live_slugs: std::collections::HashSet<&str> =
@@ -670,8 +676,10 @@ impl StudioWindow {
     }
 
     pub(super) fn refresh_research_report(self: &Rc<Self>, board_id: i64, slug: String) {
-        let Some(api) = self.state.borrow().api.clone() else {
-            return;
+        let (api, connection) = {
+            let st = self.state.borrow();
+            let Some(api) = st.api.clone() else { return };
+            (api, st.connection.clone())
         };
         let key = (board_id, slug.clone());
         let request = self
@@ -690,6 +698,9 @@ impl StudioWindow {
                 .spawn(async move { api.research_report(board_id, &slug).await })
                 .await;
             let Some(s) = weak.upgrade() else { return };
+            if !s.state.borrow().connection.matches(&connection) {
+                return;
+            }
             let result = res.unwrap_or_else(|e| Err(e.to_string()));
             let failure = result.as_ref().err().cloned();
             let active = {
@@ -771,8 +782,10 @@ impl StudioWindow {
             }
         }
 
-        let Some(api) = self.state.borrow().api.clone() else {
-            return;
+        let (api, connection) = {
+            let st = self.state.borrow();
+            let Some(api) = st.api.clone() else { return };
+            (api, st.connection.clone())
         };
 
         // Deduplicate concurrent fetches for the same path and avoid stacking
@@ -810,6 +823,11 @@ impl StudioWindow {
                 .spawn(async move { api.fetch_bytes(&fetch_path).await })
                 .await;
             let Some(s) = weak_self.upgrade() else { return };
+            // Ignore stale completions from an earlier server connection so they
+            // cannot populate the new cache or drain the new server's waiters.
+            if !s.state.borrow().connection.matches(&connection) {
+                return;
+            }
             let waiters = s
                 .image_in_flight
                 .borrow_mut()

@@ -21,6 +21,21 @@ pub(crate) struct Selection {
     cards: RefCell<Vec<(glib::WeakRef<gtk4::Widget>, BoardProgressStill)>>,
 }
 
+fn upsert_weak<W: IsA<gtk4::Widget>>(
+    list: &mut Vec<(glib::WeakRef<W>, BoardProgressStill)>,
+    widget: &W,
+    item: BoardProgressStill,
+) {
+    if let Some((_, existing)) = list
+        .iter_mut()
+        .find(|(weak, _)| weak.upgrade().as_ref() == Some(widget))
+    {
+        *existing = item;
+        return;
+    }
+    list.push((widget.downgrade(), item));
+}
+
 impl Selection {
     /// Toggles one still's membership, returning whether it is now
     /// selected. Callers keep this behind `active`.
@@ -36,14 +51,12 @@ impl Selection {
 
     pub(crate) fn register_check(&self, check: &gtk4::CheckButton, item: &BoardProgressStill) {
         let mut checks = self.checks.borrow_mut();
-        checks.retain(|(weak, _)| weak.upgrade().is_some());
-        checks.push((check.downgrade(), item.clone()));
+        upsert_weak(&mut checks, check, item.clone());
     }
 
     pub(crate) fn register_card(&self, card: &gtk4::Widget, item: &BoardProgressStill) {
         let mut cards = self.cards.borrow_mut();
-        cards.retain(|(weak, _)| weak.upgrade().is_some());
-        cards.push((card.downgrade(), item.clone()));
+        upsert_weak(&mut cards, card, item.clone());
     }
 
     /// The still whose checkbox fills `slot`, so a click on the card around
@@ -189,4 +202,64 @@ pub(crate) fn progress_delete_order(
     let mut ordered = selected.iter().cloned().collect::<Vec<_>>();
     ordered.sort_unstable_by_key(|item| std::cmp::Reverse(item.still.index));
     ordered
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::ProgressStill;
+
+    fn still(index: usize) -> BoardProgressStill {
+        BoardProgressStill {
+            board_id: 1,
+            still: ProgressStill {
+                slug: "ticket".into(),
+                title: format!("Still {index}"),
+                index,
+                caption: "cam".into(),
+                group: String::new(),
+                added: String::new(),
+                width: None,
+                height: None,
+                hash: format!("h{index}"),
+                media: String::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn rebinding_persistent_card_and_check_replaces_in_place() {
+        if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+            let require_display = std::env::var_os("KANBAN_REQUIRE_DISPLAY")
+                .is_some_and(|v| !v.is_empty() && v != "0");
+            assert!(
+                !require_display,
+                "GTK selection test requires a display (KANBAN_REQUIRE_DISPLAY is set)"
+            );
+            eprintln!("GTK selection test requires a display (run ./native/linux/scripts/test.sh)");
+            return;
+        }
+        gtk4::test_synced(|| {
+            let selection = Selection::default();
+            let card: gtk4::Widget = gtk4::Box::new(gtk4::Orientation::Vertical, 0).upcast();
+            let check = gtk4::CheckButton::new();
+            for i in 0..20 {
+                let item = still(i);
+                selection.register_card(&card, &item);
+                selection.register_check(&check, &item);
+            }
+            assert_eq!(selection.cards.borrow().len(), 1);
+            assert_eq!(selection.cards.borrow()[0].1.still.index, 19);
+            assert_eq!(selection.checks.borrow().len(), 1);
+            assert_eq!(selection.checks.borrow()[0].1.still.index, 19);
+
+            // Dead weak refs are pruned on sync.
+            let temp: gtk4::Widget = gtk4::Box::new(gtk4::Orientation::Vertical, 0).upcast();
+            selection.register_card(&temp, &still(99));
+            drop(temp);
+            assert_eq!(selection.cards.borrow().len(), 2);
+            selection.sync();
+            assert_eq!(selection.cards.borrow().len(), 1);
+        });
+    }
 }

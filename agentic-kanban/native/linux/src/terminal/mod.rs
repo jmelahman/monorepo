@@ -10,7 +10,7 @@ use crate::pty_ws::PtyCommand;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use tokio::runtime::Handle as TokioHandle;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 /// Scrollback capacity for native VTE terminals (20,000 lines, comfortably above 10,000+).
 pub const DEFAULT_SCROLLBACK_LINES: i64 = 20_000;
@@ -20,7 +20,8 @@ pub struct PtyTerminalWidget {
     container: gtk4::ScrolledWindow,
     terminal: vte4::Terminal,
     context_menu: gtk4::PopoverMenu,
-    cmd_tx: RefCell<Option<mpsc::UnboundedSender<PtyCommand>>>,
+    cmd_tx: RefCell<Option<mpsc::Sender<PtyCommand>>>,
+    cancel_tx: RefCell<Option<oneshot::Sender<()>>>,
     connected_path: RefCell<Option<String>>,
     on_closed: RefCell<Option<Rc<dyn Fn()>>>,
     /// Bumped on every connect/disconnect so a previous connection's reader

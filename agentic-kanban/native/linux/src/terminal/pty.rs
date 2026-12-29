@@ -3,11 +3,13 @@ use super::input::{
 };
 use super::PtyTerminalWidget;
 use crate::osc52::Osc52Scanner;
-use crate::pty_ws::{run_pty_websocket, PtyCommand, PtyOutput, PTY_OUT_CHANNEL_CAPACITY};
+use crate::pty_ws::{
+    run_pty_websocket, PtyCommand, PtyOutput, PTY_CMD_CHANNEL_CAPACITY, PTY_OUT_CHANNEL_CAPACITY,
+};
 use gtk4::glib;
 use gtk4::prelude::*;
 use std::time::Duration;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use vte4::prelude::*;
 
 impl PtyTerminalWidget {
@@ -36,19 +38,24 @@ impl PtyTerminalWidget {
         let init_rows = if rows > 1 { rows } else { 24 };
         self.resize_gate.borrow_mut().reset((init_cols, init_rows));
 
-        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::channel(PTY_CMD_CHANNEL_CAPACITY);
         let (out_tx, mut out_rx) = mpsc::channel(PTY_OUT_CHANNEL_CAPACITY);
+        let (cancel_tx, cancel_rx) = oneshot::channel();
 
         *self.cmd_tx.borrow_mut() = Some(cmd_tx);
+        *self.cancel_tx.borrow_mut() = Some(cancel_tx);
         *self.connected_path.borrow_mut() = Some(ws_path.to_string());
 
         let base_owned = server_base.to_string();
         let path_owned = ws_path.to_string();
         self.tokio_handle.spawn(async move {
-            run_pty_websocket(base_owned, path_owned, init_cols, init_rows, cmd_rx, out_tx).await;
+            run_pty_websocket(
+                base_owned, path_owned, init_cols, init_rows, cmd_rx, out_tx, cancel_rx,
+            )
+            .await;
         });
 
-        let term_clone = self.terminal.clone();
+        let term_weak = self.terminal.downgrade();
         let on_closed = self.on_closed.borrow().clone();
         let generation_cell = self.generation.clone();
         let awaiting_replay = self.awaiting_replay.clone();
@@ -60,6 +67,9 @@ impl PtyTerminalWidget {
                 if generation_cell.get() != generation {
                     break;
                 }
+                let Some(term_clone) = term_weak.upgrade() else {
+                    break;
+                };
                 match msg {
                     PtyOutput::Replay(mut bytes) => {
                         let param = replay_sentinel_param(generation);
@@ -109,8 +119,11 @@ impl PtyTerminalWidget {
 
     pub fn disconnect(&self) {
         self.generation.set(self.generation.get().wrapping_add(1));
+        if let Some(cancel) = self.cancel_tx.borrow_mut().take() {
+            let _ = cancel.send(());
+        }
         if let Some(tx) = self.cmd_tx.borrow_mut().take() {
-            let _ = tx.send(PtyCommand::Close);
+            let _ = tx.try_send(PtyCommand::Close);
         }
         *self.connected_path.borrow_mut() = None;
     }

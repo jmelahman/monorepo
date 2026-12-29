@@ -165,6 +165,7 @@ impl PtyTerminalWidget {
             terminal,
             context_menu,
             cmd_tx: RefCell::new(None),
+            cancel_tx: RefCell::new(None),
             connected_path: RefCell::new(None),
             on_closed: RefCell::new(None),
             generation: Rc::new(Cell::new(0)),
@@ -211,7 +212,7 @@ impl PtyTerminalWidget {
                     return;
                 }
                 if let Some(tx) = w.cmd_tx.borrow().as_ref() {
-                    let _ = tx.send(PtyCommand::Input(text.to_string()));
+                    let _ = tx.try_send(PtyCommand::Input(text.to_string()));
                 }
             }
         });
@@ -233,14 +234,14 @@ impl PtyTerminalWidget {
                 ResizeStep::Hold => {}
                 ResizeStep::Send((cols, rows)) => {
                     if let Some(tx) = w.cmd_tx.borrow().as_ref() {
-                        let _ = tx.send(PtyCommand::Resize { cols, rows });
+                        let _ = tx.try_send(PtyCommand::Resize { cols, rows });
                     }
                 }
                 ResizeStep::Repaint { nudge } => {
                     let Some(tx) = w.cmd_tx.borrow().clone() else {
                         return glib::ControlFlow::Continue;
                     };
-                    let _ = tx.send(PtyCommand::Resize {
+                    let _ = tx.try_send(PtyCommand::Resize {
                         cols: nudge.0,
                         rows: nudge.1,
                     });
@@ -260,7 +261,7 @@ impl PtyTerminalWidget {
                         }
                         let (cols, rows) = w.resize_gate.borrow().sent();
                         if let Some(tx) = w.cmd_tx.borrow().as_ref() {
-                            let _ = tx.send(PtyCommand::Resize { cols, rows });
+                            let _ = tx.try_send(PtyCommand::Resize { cols, rows });
                         };
                     });
                 }
