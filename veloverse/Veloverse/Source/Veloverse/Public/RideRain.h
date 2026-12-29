@@ -16,7 +16,8 @@ public:
 	void Init(UProceduralMeshComponent* InMesh, UMaterialInterface* InMat);
 	void Update(float Dt, const FVector& CameraPos, const FVector& CameraForward, const FVector& BikeVel,
 	            const FVector& RoadPos, float RainAmount, float SnowAmount, float WetAmount,
-	            const std::vector<Veloverse::Spray::FWheel>& Tyres, float SprayDt, const FVector& ToSun);
+	            const std::vector<Veloverse::Spray::FWheel>& Tyres, float SprayDt, const FVector& ToSun,
+	            bool bVRComfort = false);
 
 private:
 	struct FDrop
@@ -52,7 +53,8 @@ private:
 
 	void UpdateSpray(float Dt, float ViewDt, const FVector& CameraPos, const FVector& BikeVel, const FVector& Wind,
 	                 float Wet, const std::vector<Veloverse::Spray::FWheel>& Tyres, const FVector& ToSun,
-	                 const FVector& Origin);
+	                 const FVector& Origin, bool bVRComfort);
+	bool bLoggedVRComfort = false;
 	Veloverse::Spray::FField Spray;
 	FVector LastCamera = FVector::ZeroVector;
 	FVector LastTyre = FVector::ZeroVector;

@@ -6649,8 +6649,9 @@ void ARidePawn::PlaceRain(float Dt)
 	if (bUseRainParticles)
 	{
 		Rain->SetVisibility(false);
-		const FVector CamPos = Camera->GetComponentLocation();
-		const FVector CamFwd = Camera->GetForwardVector();
+		const UCameraComponent* ActiveCam = VRCamera ? VRCamera : Camera;
+		const FVector CamPos = ActiveCam->GetComponentLocation();
+		const FVector CamFwd = ActiveCam->GetForwardVector();
 		const FVector FwdRoad = FRotator(0.f, Head.Yaw, 0.f).Vector();
 		const FVector BikeVel = (bStarted && !bOnBackdrop) ? (FwdRoad * (Speed * 100.f)) : FVector::ZeroVector;
 		const FVector RoadAt = Bike ? Bike->GetComponentLocation() : (CamPos - FVector(0.f, 0.f, 150.f));
@@ -6681,7 +6682,7 @@ void ARidePawn::PlaceRain(float Dt)
 		const FVector ToSun = SunAim.Pitch < 360.f ? -SunAim.Vector() : FVector::UpVector;
 		RainField.Update(Dt, CamPos, CamFwd, BikeVel, RoadAt, FMath::Max(CurrentRain, PassSnow),
 		                 PassSnow > 0.f ? 1.f : CurrentSnow, CurrentWet, Tyres,
-		                 bPaused ? 0.f : Dt, ToSun);
+		                 bPaused ? 0.f : Dt, ToSun, VRCamera != nullptr);
 		return;
 	}
 	// Legacy fallback if M_RainDrop has not been generated yet.

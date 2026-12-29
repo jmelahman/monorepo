@@ -1,4 +1,5 @@
 #include "RideRain.h"
+#include "RideVR.h"
 #include "Materials/MaterialInterface.h"
 #include "HAL/IConsoleManager.h"
 #include "ProceduralMeshComponent.h"
@@ -35,8 +36,6 @@ void QuadGrid(int32 Quads, TArray<int32>& OutTris, TArray<FVector2D>& OutUVs)
 		OutTris[T + 5] = V + 3;
 	}
 }
-
-constexpr float NearCullCm = 175.f; // keep oversized near-lens streaks out of the frame
 
 FORCEINLINE float WrapCoord(float Val, float Center, float Half)
 {
@@ -113,12 +112,14 @@ void FRideRainField::Init(UProceduralMeshComponent* InMesh, UMaterialInterface* 
 
 void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& CameraForward, const FVector& BikeVel,
                             const FVector& RoadPos, float RainAmount, float SnowAmount, float WetAmount,
-                            const std::vector<Veloverse::Spray::FWheel>& Tyres, float SprayDt, const FVector& ToSun)
+                            const std::vector<Veloverse::Spray::FWheel>& Tyres, float SprayDt, const FVector& ToSun,
+                            bool bVRComfort)
 {
 	if (!bInitialized || !Mesh)
 	{
 		return;
 	}
+	const Veloverse::VR::FRainComfort Comfort = Veloverse::VR::RainComfort(bVRComfort);
 	const float Precip = FMath::Clamp(RainAmount, 0.f, 1.f);
 	const float Snow = FMath::Clamp(SnowAmount, 0.f, 1.f);
 	// PlaceRain supplies only rolling, unsheltered tyres. Clear before the dry-weather
@@ -141,6 +142,16 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 	if (!Mesh->IsVisible())
 	{
 		Mesh->SetVisibility(true);
+	}
+	if (bVRComfort && !bLoggedVRComfort && Precip >= 0.01f)
+	{
+		UE_LOG(LogTemp, Display,
+		       TEXT("RideVR: rain comfort active (near=%.0f+%.0f cm, boost=%.2f, keep=%d/%d, alpha=%.2f, maxHalf=%.0f cm, sprayDrop=%.0f+%.0f/%.2f, sprayMist=%.0f+%.0f/%.2f)"),
+		       Comfort.NearCullCm, Comfort.NearFadeSpanCm, 1.f + Comfort.NearBoostScale,
+		       Comfort.DropStrideNum, Comfort.DropStrideDen, Comfort.AlphaScale, Comfort.MaxStreakHalfCm,
+		       Comfort.SprayDropNearCullCm, Comfort.SprayDropNearFadeSpanCm, Comfort.SprayDropAlphaScale,
+		       Comfort.SprayMistNearCullCm, Comfort.SprayMistNearFadeSpanCm, Comfort.SprayMistAlphaScale);
+		bLoggedVRComfort = true;
 	}
 	const float SafeDt = FMath::Clamp(Dt, 0.f, 0.08f);
 	Clock += SafeDt;
@@ -177,7 +188,7 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 	for (int32 I = 0; I < NumDrops; ++I)
 	{
 		const int32 V = I * 4;
-		if (I >= ActiveDrops)
+		if (I >= ActiveDrops || !Veloverse::VR::KeepRainDrop(I, Comfort))
 		{
 			Verts[V + 0] = Verts[V + 1] = Verts[V + 2] = Verts[V + 3] = FVector::ZeroVector;
 			Colors[V + 0] = Colors[V + 1] = Colors[V + 2] = Colors[V + 3] = FLinearColor(0, 0, 0, 0);
@@ -197,16 +208,16 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 
 		const FVector ToCam = CameraPos - D.Pos;
 		const float Dist = ToCam.Size();
-		if (Dist < NearCullCm || Dist > 2800.f || D.Pos.Z < RoadPos.Z - 40.f)
+		if (Dist < Comfort.NearCullCm || Dist > 2800.f || D.Pos.Z < RoadPos.Z - 40.f)
 		{
 			Verts[V + 0] = Verts[V + 1] = Verts[V + 2] = Verts[V + 3] = FVector::ZeroVector;
 			Colors[V + 0] = Colors[V + 1] = Colors[V + 2] = Colors[V + 3] = FLinearColor(0, 0, 0, 0);
 			continue;
 		}
-		const float NearFade = FMath::Clamp((Dist - NearCullCm) / 120.f, 0.f, 1.f);
+		const float NearFade = FMath::Clamp((Dist - Comfort.NearCullCm) / Comfort.NearFadeSpanCm, 0.f, 1.f);
 		const float FarFade = FMath::Clamp((2800.f - Dist) / 900.f, 0.f, 1.f);
-		const float NearBoost = 1.f + 0.45f * FMath::Clamp((700.f - Dist) / 450.f, 0.f, 1.f);
-		const float A = D.Alpha * NearFade * FarFade * FMath::Lerp(0.95f * NearBoost, 1.35f, Snow);
+		const float NearBoost = 1.f + Comfort.NearBoostScale * FMath::Clamp((700.f - Dist) / 450.f, 0.f, 1.f);
+		const float A = D.Alpha * Comfort.AlphaScale * NearFade * FarFade * FMath::Lerp(0.95f * NearBoost, 1.35f, Snow);
 
 		// Orient streak along apparent velocity (DropVel - BikeVel) perpendicular to view ray.
 		const FVector RelVel = DropVel - BikeVel * 0.85f;
@@ -222,7 +233,11 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 		const float MinScreenW = Dist * 0.00095f;
 		const float RainW = FMath::Max(D.Width, MinScreenW);
 		const float HalfW = FMath::Lerp(RainW * 0.5f, D.Width * 4.6f, Snow);
-		const float HalfL = FMath::Lerp(D.Length * 0.5f * NearBoost, D.Width * 4.6f, Snow);
+		float HalfL = FMath::Lerp(D.Length * 0.5f * NearBoost, D.Width * 4.6f, Snow);
+		if (Comfort.MaxStreakHalfCm > 0.f)
+		{
+			HalfL = FMath::Min(HalfL, Comfort.MaxStreakHalfCm);
+		}
 		const FVector Up = StreakDir * HalfL;
 		const FVector Rt = Side * HalfW;
 
@@ -285,15 +300,16 @@ void FRideRainField::Update(float Dt, const FVector& CameraPos, const FVector& C
 
 	if (bSpray)
 	{
-		UpdateSpray(SprayDt, SafeDt, CameraPos, BikeVel, WindVel * 0.25f, WetAmount, Tyres, ToSun, BoxCenter);
+		UpdateSpray(SprayDt, SafeDt, CameraPos, BikeVel, WindVel * 0.25f, WetAmount, Tyres, ToSun, BoxCenter, bVRComfort);
 	}
 }
 
 void FRideRainField::UpdateSpray(float Dt, float ViewDt, const FVector& CameraPos, const FVector& BikeVel,
                                  const FVector& Wind, float Wet, const std::vector<Veloverse::Spray::FWheel>& Tyres,
-                                 const FVector& ToSun, const FVector& Origin)
+                                 const FVector& ToSun, const FVector& Origin, bool bVRComfort)
 {
 	using namespace Veloverse::Spray;
+	const Veloverse::VR::FRainComfort Comfort = Veloverse::VR::RainComfort(bVRComfort);
 	const auto Of = [](const FVec& V) { return FVector(V.X, V.Y, V.Z); };
 	// A new route or a restart: leave nothing hanging where the bike was. The particles' floats keep
 	// under a millimetre at the island's far side (10 km out).
@@ -348,7 +364,7 @@ void FRideRainField::UpdateSpray(float Dt, float ViewDt, const FVector& CameraPo
 		const FVector At = Of(P.Pos);
 		const FVector Off = At - CameraPos;
 		const float Dist = FMath::Max(static_cast<float>(Off.Size()), 1.f);
-		const float Near = FMath::Clamp((Dist - 90.f) / 130.f, 0.f, 1.f);
+		const float Near = FMath::Clamp((Dist - Comfort.SprayDropNearCullCm) / Comfort.SprayDropNearFadeSpanCm, 0.f, 1.f);
 		if (Near <= 0.f || Dist > 6000.f)
 		{
 			continue;
@@ -368,7 +384,8 @@ void FRideRainField::UpdateSpray(float Dt, float ViewDt, const FVector& CameraPo
 		const float Thin = FMath::Pow(P.Size / Wide, 0.6f);
 		const float Long = FMath::Max(Wide * 1.5f, FMath::Min(Speed / 110.f, 12.f));
 		const float T = P.Age / P.Life;
-		Put(At, Side * (Wide * 0.5f), Along * (Long * 0.5f), 0.70f * P.Alpha * Thin * Near * (1.f - T * T) * Lit(View));
+		Put(At, Side * (Wide * 0.5f), Along * (Long * 0.5f),
+		    0.70f * Comfort.SprayDropAlphaScale * P.Alpha * Thin * Near * (1.f - T * T) * Lit(View));
 	}
 	for (const FParticle& P : Spray.Mist)
 	{
@@ -379,7 +396,7 @@ void FRideRainField::UpdateSpray(float Dt, float ViewDt, const FVector& CameraPo
 		const FVector At = Of(P.Pos);
 		const FVector Off = At - CameraPos;
 		const float Dist = FMath::Max(static_cast<float>(Off.Size()), 1.f);
-		const float Near = FMath::Clamp((Dist - 130.f) / 200.f, 0.f, 1.f);
+		const float Near = FMath::Clamp((Dist - Comfort.SprayMistNearCullCm) / Comfort.SprayMistNearFadeSpanCm, 0.f, 1.f);
 		if (Near <= 0.f || Dist > 8000.f)
 		{
 			continue;
@@ -390,7 +407,8 @@ void FRideRainField::UpdateSpray(float Dt, float ViewDt, const FVector& CameraPo
 		const FVector Rt = FVector::CrossProduct(FVector::UpVector, View).GetSafeNormal();
 		const FVector Up = FVector::CrossProduct(View, Rt);
 		// The same water in a wider puff is fainter.
-		const float A = 0.026f * P.Alpha * FMath::Clamp(P.Age / 0.06f, 0.f, 1.f) * (1.f - T) * Near * Lit(View);
+		const float A = 0.026f * Comfort.SprayMistAlphaScale * P.Alpha * FMath::Clamp(P.Age / 0.06f, 0.f, 1.f) *
+		                (1.f - T) * Near * Lit(View);
 		// Kept off the road, which would cut the puff in a straight line.
 		Put(FVector(At.X, At.Y, FMath::Max(At.Z, static_cast<double>(P.Ground + Half * 0.8f))), Rt * Half, Up * (Half * 0.65f), A);
 	}

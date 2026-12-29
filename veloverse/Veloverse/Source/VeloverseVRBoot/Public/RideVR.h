@@ -71,4 +71,48 @@ constexpr float TurnVignette(float WrappedYawDelta, float Dt)
 	const float T = Rate < 4.f ? 0.f : Rate > 30.f ? 1.f : (Rate - 4.f) / 26.f;
 	return T * T * (3.f - 2.f * T);
 }
+
+// Rain, snow, and tyre-spray comfort parameters. Default values preserve flatscreen rendering exactly.
+struct FRainComfort
+{
+	float NearCullCm = 175.f;
+	float NearFadeSpanCm = 120.f;
+	float NearBoostScale = 0.45f; // 0 disables NearBoost (1.0x)
+	float AlphaScale = 1.f;
+	float MaxStreakHalfCm = 0.f; // <= 0 leaves streak half-length uncapped
+	int DropStrideNum = 1;       // deterministic particle-index filter: (Index % Den) < Num
+	int DropStrideDen = 1;
+	float SprayDropNearCullCm = 90.f;
+	float SprayDropNearFadeSpanCm = 130.f;
+	float SprayDropAlphaScale = 1.f;
+	float SprayMistNearCullCm = 130.f;
+	float SprayMistNearFadeSpanCm = 200.f;
+	float SprayMistAlphaScale = 1.f;
+};
+
+constexpr FRainComfort RainComfort(bool bVR)
+{
+	return bVR
+	    ? FRainComfort{
+	          400.f, // NearCullCm
+	          200.f, // NearFadeSpanCm
+	          0.f,   // NearBoostScale (1.0x)
+	          0.5f,  // AlphaScale
+	          24.f,  // MaxStreakHalfCm (48 cm max total streak)
+	          2,     // DropStrideNum (40% deterministic keep)
+	          5,     // DropStrideDen
+	          220.f, // SprayDropNearCullCm
+	          220.f, // SprayDropNearFadeSpanCm
+	          0.45f, // SprayDropAlphaScale
+	          260.f, // SprayMistNearCullCm
+	          260.f, // SprayMistNearFadeSpanCm
+	          0.45f, // SprayMistAlphaScale
+	      }
+	    : FRainComfort{};
+}
+
+constexpr bool KeepRainDrop(int Index, const FRainComfort& Comfort)
+{
+	return Comfort.DropStrideNum >= Comfort.DropStrideDen || (Index % Comfort.DropStrideDen) < Comfort.DropStrideNum;
+}
 }
