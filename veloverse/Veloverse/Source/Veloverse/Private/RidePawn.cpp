@@ -3772,7 +3772,7 @@ void ARidePawn::Place()
 		BackdropEv = bBackdrop ? Ev : 0.f;
 		FPostProcessSettings Plain;
 		CameraLook(Plain);
-		Camera->PostProcessSettings.AutoExposureBias = Plain.AutoExposureBias + BackdropEv + CloudLift;
+		Camera->PostProcessSettings.AutoExposureBias = Plain.AutoExposureBias + BackdropEv + CloudLift + VaelLift;
 		// The board's stills were taken with the editor's 90-degree lens; riding, the rider's own.
 		if (bBackdrop && bBoardView)
 		{
@@ -7446,7 +7446,10 @@ void ARidePawn::ApplyWeather()
 		const float ByDay = FMath::GetMappedRangeValueClamped(FVector2f(7.f, 40.f), FVector2f(0.75f, 1.f), W.Elevation);
 		// Low-sun clear sky: +0.75 EV keeps sunlit morning asphalt unclipped while sky fill opens shade.
 		float Eve = 0.75f;
-		FParse::Value(FCommandLine::Get(), TEXT("RideEveningLift="), Eve);
+		const bool bOverrideLift = FParse::Value(FCommandLine::Get(), TEXT("RideEveningLift="), Eve);
+		// Keep explicit capture overrides absolute, including the original 1.20 EV preview.
+		const float LocalLift = bNight || bOverrideLift ? 0.f : Veloverse::VaelMorningLift(
+		    RiderPos.X, RiderPos.Y, CurrentMap().Id, MistAmount, Cloud);
 		const float LowSunFrac = 1.f - FMath::SmoothStep(10.f, 22.f, W.Elevation);
 		const bool bLowSun = !bOwn && Profile.Weather < 2 && LowSunFrac > 0.01f;
 		float NightBiasExtra = 0.f;
@@ -7458,15 +7461,16 @@ void ARidePawn::ApplyWeather()
 		const float Vignette = bNight ? 0.28f : FMath::Lerp(Plain.VignetteIntensity, NoonVignette, Noon);
 		const float Contrast =
 		    bNight ? 1.06f : FMath::Lerp(static_cast<float>(Plain.ColorContrast.X), NoonContrast, Noon);
-		if (Camera && (!FMath::IsNearlyEqual(Lift, CloudLift, 0.01f)
+		if (Camera && (LocalLift != VaelLift || !FMath::IsNearlyEqual(Lift, CloudLift, 0.01f)
 			|| !FMath::IsNearlyEqual(Vignette, Camera->PostProcessSettings.VignetteIntensity, 0.002f)
 			|| !FMath::IsNearlyEqual(Contrast, static_cast<float>(Camera->PostProcessSettings.ColorContrast.X), 0.002f)))
 		{
 			CloudLift = Lift;
-			Camera->PostProcessSettings.AutoExposureBias = Plain.AutoExposureBias + BackdropEv + CloudLift;
+			VaelLift = LocalLift;
+			Camera->PostProcessSettings.AutoExposureBias = Plain.AutoExposureBias + BackdropEv + CloudLift + VaelLift;
 			Camera->PostProcessSettings.ColorContrast = FVector4(Contrast, Contrast, Contrast, 1.f);
 			Camera->PostProcessSettings.VignetteIntensity = Vignette;
-			UE_LOG(LogTemp, Display, TEXT("WEATHER cloud, evening, noon and night lift %.2f stops (cloud %.2f, sun %.0f deg, aurora %.2f)"), Lift, Cloud, W.Elevation, CurrentAurora);
+			UE_LOG(LogTemp, Display, TEXT("WEATHER cloud, evening, noon and night lift %.2f stops (cloud %.2f, sun %.0f deg, aurora %.2f)"), Lift + VaelLift, Cloud, W.Elevation, CurrentAurora);
 		}
 	}
 	// The bike computer's fallback brightness, by the light, until the view's exposure is known

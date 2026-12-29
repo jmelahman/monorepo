@@ -137,6 +137,7 @@ public:
 	// the display whatever the light (LightBikeScreen).
 	TSharedPtr<FExposureWatch, ESPMode::ThreadSafe> ExposureWatch;
 	float BikeScreenGain = 25.f;  // by the weather's light, until the exposure is known
+	float VaelLift = 0.f;         // tracked separately so a fade ends at exactly zero
 	float CloudLift = 0.f;        // stops the exposure opens under cloud (ApplyWeather)
 	float BackdropEv = 0.f;       // the start screen's own exposure step (-RideBackdropEv=)
 	float ShownScreenGain = 25.f;

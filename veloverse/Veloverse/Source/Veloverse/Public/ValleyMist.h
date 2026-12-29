@@ -93,6 +93,19 @@ inline float MorningMistFraction(float DaylightMist, float Cloud)
 	return ByTime * ClearSky;
 }
 
+// The mist continues into Frostholm; the exposure lift must finish on the
+// Vael side of High Pass (-2892, -4020 m). D.Mist blends continuously in Auto.
+inline float VaelMorningLift(double WorldXCm, double WorldYCm, std::string_view MapId,
+                             float DaylightMist, float Cloud)
+{
+	const float X = static_cast<float>(WorldXCm * 0.01);
+	const float Y = static_cast<float>(WorldYCm * 0.01);
+	const float Pass = 1.f - MistSmoothStep(-3700.f, -2900.f, X);
+	const float Fjord = MistSmoothStep(-4000.f, -3200.f, Y);
+	return 0.45f * VaelMistWeight(WorldXCm, WorldYCm, MapId) * Pass * Fjord *
+	       MorningMistFraction(DaylightMist, Cloud);
+}
+
 // Thin banks drift across the upper road, leaving lulls even for a stationary
 // rider. Fade out again before the 410 m overlook. No rain, wetness or sky change.
 inline float PassFlurry(float Frost, float Morning, float HeightM, float Seconds)

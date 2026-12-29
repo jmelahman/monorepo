@@ -155,5 +155,28 @@ int main()
 	Check(PassFlurry(0, 1, 240, 8) == 0 && PassFlurry(1, MorningMistFraction(0, 0), 240, 8) == 0 &&
 	      PassFlurry(1, MorningMistFraction(SeaMistDensity, 0.6f), 240, 8) == 0, "region, night and weather gates");
 
+	// Exposure is Vael-only, even where the two regions share morning mist.
+	const auto Lift = [](double X, double Y, float Mist = SeaMistDensity, float Cloud = 0.f) {
+		return VaelMorningLift(X, Y, "harbour_isle", Mist, Cloud);
+	};
+	Check(Near(Lift(VaelClimbX, VaelClimbY), 0.45f), "approved Vael lift");
+	Check(Near(Lift(VaelClimbX, VaelClimbY, SeaMistDensity / 2), 0.225f), "half morning fade");
+	Check(Lift(VaelClimbX, VaelClimbY, 0.f) == 0 && Lift(VaelClimbX, VaelClimbY, SeaMistDensity, 0.6f) == 0,
+	      "no lift at midday, evening, night or under cloud");
+	Check(VaelMorningLift(VaelClimbX, VaelClimbY, "central_park", SeaMistDensity, 0.f) == 0, "other map");
+	for (const auto& Spot : UnchangedSpots)
+	{
+		Check(Lift(Spot[0], Spot[1]) == 0, "no exposure change outside Vael");
+	}
+	Check(Lift(54300., -464900.) == 0 && Lift(-289236., -401986.) == 0 && Lift(-376008., -548514.) == 0 &&
+	      Lift(-115000., -709800.) == 0, "no lift on Frostholm, High Pass or fjord");
+	for (int M = 0; M < 1000; ++M)
+	{
+		const double Y = (M - 150) * 100.;
+		const double X = (M - 3800) * 100.;
+		Check(std::fabs(Lift(-380000., Y) - Lift(-380000., Y + 100.)) < 0.001f, "smooth bridge lift");
+		Check(std::fabs(Lift(X, -300000.) - Lift(X + 100., -300000.)) < 0.001f, "smooth pass lift");
+	}
+
 	std::printf("valley_mist: ok\n");
 }
