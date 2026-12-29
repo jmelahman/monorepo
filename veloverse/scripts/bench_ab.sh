@@ -23,10 +23,14 @@
 #   --a-map MAP           level for A runs (default: OC_MAP or /Game/World/L_World)
 #   --b-map MAP           level for B runs (default: OC_MAP or /Game/World/L_World)
 #   --route TITLE         ride this route (its title, e.g. "Mainland Classic"; default: the level's first)
+#   --require REGEX       require each B run's game log (ride_test.log) to have a line matching REGEX
+#                         (repeatable; a B run with no match is marked invalid in report.txt)
 #   --out DIR             output directory (default: shared scratch/<ticket>/bench_ab/<tag>)
 #   --no-build            skip scripts/build_editor.sh
 #
-# Environment: OC_TIMEOUT (default 420 s per run), OC_RIDE_SCRIPT (default scripts/ride_test.sh).
+# Environment: OC_TIMEOUT (default 420 s per run), OC_RIDE_SCRIPT (default scripts/ride_test.sh),
+# OC_BENCH_LOG_GZIP_BYTES (default 1048576: compress a run's full game log to .log.gz at or above
+# this size), OC_DRY_RUN=1 (validate options and dry-run each side once without starting Unreal).
 # The size and console variables are OC_RES and OC_CVARS (or --a-cvars/--b-cvars) when given, else
 # /workspace/ue/local.env's. report.txt starts with what each side really ran with.
 set -euo pipefail
@@ -51,9 +55,11 @@ b_cvars=${OC_CVARS:-}
 a_map=$(oc_map_level "${OC_MAP:-}")
 b_map=$(oc_map_level "${OC_MAP:-}")
 route=()
+requires=()
 out=
 do_build=1
 ride_script=${OC_RIDE_SCRIPT:-$here/ride_test.sh}
+log_gzip_bytes=${OC_BENCH_LOG_GZIP_BYTES:-1048576}
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -117,6 +123,10 @@ while [ $# -gt 0 ]; do
 		route=(-RideRoute="$2")
 		shift 2
 		;;
+	--require)
+		requires+=("$2")
+		shift 2
+		;;
 	--out)
 		out=$2
 		shift 2
@@ -126,7 +136,7 @@ while [ $# -gt 0 ]; do
 		shift
 		;;
 	-h | --help)
-		sed -n '2,32p' "$0"
+		sed -n '2,36p' "$0"
 		exit 0
 		;;
 	-*)
@@ -150,9 +160,70 @@ done
 	exit 2
 }
 
+if [ "${#requires[@]}" -gt 0 ]; then
+	python3 - "${requires[@]}" <<'PY' || exit 2
+import re, sys
+for pat in sys.argv[1:]:
+    try:
+        re.compile(pat)
+    except re.error as exc:
+        print(f"bench_ab: invalid --require regex {pat!r}: {exc}", file=sys.stderr)
+        sys.exit(2)
+PY
+fi
+
 if [ -z "$out" ]; then
 	out=$(python3 "$here/scratch.py" path bench_ab "$tag")
 fi
+
+read -ra scene_list <<<"${scenes//,/ }"
+a_extra=()
+[ -z "$a_args" ] || read -ra a_extra <<<"$a_args"
+b_extra=()
+[ -z "$b_args" ] || read -ra b_extra <<<"$b_args"
+
+if [ -n "${OC_DRY_RUN:-}" ]; then
+	echo "bench_ab: dry run tag=$tag out=$out reps=$reps scenes=$scenes quality=$quality frames=$frames fps=$fps skip=$skip limit=$limit"
+	if [ "${#requires[@]}" -gt 0 ]; then
+		printf 'bench_ab: dry run require:'
+		printf ' %q' "${requires[@]}"
+		printf '\n'
+	fi
+	if [ "$do_build" -eq 1 ]; then
+		echo "bench_ab: dry run would run $here/build_editor.sh"
+	fi
+	for entry in "${scene_list[@]}"; do
+		scene=${entry%%:*}
+		start=${entry##*:}
+		for side in A B; do
+			name=${scene}_q${quality}_r1_${side}
+			if [ "$side" = A ]; then
+				map=$a_map
+				cvars=$a_cvars
+				side_extra=("${a_extra[@]+"${a_extra[@]}"}")
+			else
+				map=$b_map
+				cvars=$b_cvars
+				side_extra=("${b_extra[@]+"${b_extra[@]}"}")
+			fi
+			echo "=== bench_ab (dry run): $name (map=$map start=$start q=$quality) ==="
+			OC_DRY_RUN=1 \
+				OC_MAP="$map" \
+				OC_CVARS="$cvars" \
+				OC_TIMEOUT="${OC_TIMEOUT:-420}" \
+				OC_OUT="$out" \
+				OC_RIDE_CSV="$out/${name}.csv" \
+				OC_RIDE_LOG="$out/${name}.log" \
+				bash "$ride_script" 250 999 "$start" \
+				"${side_extra[@]+"${side_extra[@]}"}" "${route[@]+"${route[@]}"}" \
+				-RideQuality="$quality" -RideTimeOfDay=2 -RideWeather=1 -RideView=1 \
+				-Benchmark -FPS="$fps" -csvCaptureFrames="$frames" -ExitAfterCsvProfiling \
+				-csvGpuStats '-ExecCmds=t.MaxFPS 0,r.VSync 0'
+		done
+	done
+	exit 0
+fi
+
 python3 "$here/scratch.py" prune >/dev/null || true
 mkdir -p "$out" && chmod a+rwx "$out"
 
@@ -179,10 +250,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-python3 - "$manifest" "$tag" "$reps" "$quality" "$frames" "$fps" "$skip" "$limit" <<'PY'
+python3 - "$manifest" "$tag" "$reps" "$quality" "$frames" "$fps" "$skip" "$limit" "${requires[@]+"${requires[@]}"}" <<'PY'
 import json, sys
 from pathlib import Path
-path, tag, reps, quality, frames, fps, skip, limit = sys.argv[1:]
+path, tag, reps, quality, frames, fps, skip, limit = sys.argv[1:9]
+require = sys.argv[9:]
 Path(path).write_text(json.dumps({
     "tag": tag,
     "reps": int(reps),
@@ -191,15 +263,10 @@ Path(path).write_text(json.dumps({
     "fps": int(fps),
     "skip": int(skip),
     "limit_ms": float(limit),
+    "require": require,
     "runs": [],
 }, indent=2) + "\n", encoding="utf-8")
 PY
-
-read -ra scene_list <<<"${scenes//,/ }"
-a_extra=()
-[ -z "$a_args" ] || read -ra a_extra <<<"$a_args"
-b_extra=()
-[ -z "$b_args" ] || read -ra b_extra <<<"$b_args"
 
 failures=0
 for ((rep = 1; rep <= reps; rep++)); do
@@ -209,9 +276,10 @@ for ((rep = 1; rep <= reps; rep++)); do
 		for side in A B; do
 			name=${scene}_q${quality}_r${rep}_${side}
 			csv_path=$out/${name}.csv
+			log_path=$out/${name}.log
 			tel_path=$out/${name}.telemetry.jsonl
 			tel_stop=$out/.${name}.stop
-			rm -f -- "$tel_stop"
+			rm -f -- "$tel_stop" "$log_path" "${log_path}.gz"
 
 			if [ "$side" = A ]; then
 				map=$a_map
@@ -236,6 +304,7 @@ for ((rep = 1; rep <= reps; rep++)); do
 				OC_TIMEOUT="${OC_TIMEOUT:-420}" \
 				OC_OUT="$tmp_frames" \
 				OC_RIDE_CSV="$csv_path" \
+				OC_RIDE_LOG="$log_path" \
 				bash "$ride_script" 250 999 "$start" \
 				"${side_extra[@]+"${side_extra[@]}"}" "${route[@]+"${route[@]}"}" \
 				-RideQuality="$quality" -RideTimeOfDay=2 -RideWeather=1 -RideView=1 \
@@ -252,6 +321,25 @@ for ((rep = 1; rep <= reps; rep++)); do
 			rm -rf -- "$tmp_frames"
 			t_end=$(date +%s.%N)
 
+			saved_log=$(
+				python3 - "$log_path" "$log_gzip_bytes" <<'PY'
+import gzip, shutil, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+threshold = int(sys.argv[2])
+if not p.is_file():
+    sys.exit(0)
+if threshold >= 0 and p.stat().st_size >= threshold:
+    gz = Path(str(p) + ".gz")
+    with p.open("rb") as src, gzip.open(gz, "wb", compresslevel=6) as dst:
+        shutil.copyfileobj(src, dst)
+    p.unlink()
+    print(gz)
+else:
+    print(p)
+PY
+			)
+
 			tel_line=$(python3 "$here/bench_telemetry.py" summarize --steady --line "$tel_path" 2>/dev/null || echo "telemetry: unavailable")
 			echo "  exit=$rc $tel_line"
 			if [ "$rc" -ne 0 ] || [ ! -f "$csv_path" ]; then
@@ -260,10 +348,10 @@ for ((rep = 1; rep <= reps; rep++)); do
 
 			# What ride_test.sh says it used, local.env's included.
 			used=$(sed -n 's/^ride_test: \(size .*\)$/\1/p' "$out/${name}.ride.log" | head -1)
-			python3 - "$manifest" "$scene" "$rep" "$side" "$name" "$csv_path" "$tel_path" "$rc" "$t_start" "$t_end" "$map" "$cvars" "$used" "${side_extra[*]-}" <<'PY'
+			python3 - "$manifest" "$scene" "$rep" "$side" "$name" "$csv_path" "$saved_log" "$tel_path" "$rc" "$t_start" "$t_end" "$map" "$cvars" "$used" "${side_extra[*]-}" <<'PY'
 import json, sys
 from pathlib import Path
-mpath, scene, rep, side, name, csv_p, tel_p, rc, ts, te, mp, cv, used, extra = sys.argv[1:]
+mpath, scene, rep, side, name, csv_p, log_p, tel_p, rc, ts, te, mp, cv, used, extra = sys.argv[1:]
 p = Path(mpath)
 data = json.loads(p.read_text(encoding="utf-8"))
 data["runs"].append({
@@ -272,6 +360,7 @@ data["runs"].append({
     "side": side,
     "name": name,
     "csv": csv_p,
+    "log": log_p or None,
     "telemetry": tel_p,
     "exit_code": int(rc),
     "start_ts": float(ts),

@@ -8,18 +8,21 @@ CPU load), and a conservative verdict:
   - "slower"        if every pair is positive, median >= +limit, spread <= limit, no flags
   - "no difference" if |median| < limit, spread <= limit, no flags
   - "can't tell"    when spread > limit, fewer than 2 pairs, or clock/load/power flags differed
+  - "invalid"       when a B run's game log lacks a line matching any --require regex
 
 Usage:
   python3 scripts/bench_compare.py --a A1.csv A2.csv --b B1.csv B2.csv [--limit 1.0] [--skip 300]
-  python3 scripts/bench_compare.py --manifest OUT/manifest.json [--limit 1.0] [--json]
+  python3 scripts/bench_compare.py --manifest OUT/manifest.json [--limit 1.0] [--require REGEX]
   python3 scripts/bench_compare.py --self-check r1.csv r2.csv r3.csv [--limit 1.0]
 """
 
 from __future__ import annotations
 
 import argparse
+import gzip
 import itertools
 import json
+import re
 import statistics as st
 import sys
 from pathlib import Path
@@ -72,6 +75,54 @@ def default_telemetry_path(csv_path: str | Path) -> Path | None:
     p = Path(csv_path)
     candidate = p.with_suffix(".telemetry.jsonl")
     return candidate if candidate.is_file() else None
+
+
+def default_log_path(csv_path: str | Path) -> Path | None:
+    """Return `<csv_stem>.log` or `<csv_stem>.log.gz` beside a CSV if it exists."""
+    p = Path(csv_path)
+    for suffix in (".log", ".log.gz"):
+        candidate = p.with_suffix(suffix)
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def check_run_log(
+    log_path: str | Path | None,
+    require: list[str] | None,
+) -> tuple[str, list[str], dict[str, dict[str, int | str | None]]]:
+    """Verify every required regex matches at least one line in a run's game log.
+
+    Returns (status, failures, matches) where status is 'unchecked', 'ok', or 'invalid'.
+    """
+    patterns = list(require or [])
+    if not patterns:
+        return "unchecked", [], {}
+    compiled = [(pat, re.compile(pat)) for pat in patterns]
+    if log_path is None:
+        return "invalid", ["B log missing"], {}
+    p = Path(log_path)
+    if not p.is_file():
+        return "invalid", [f"B log missing ({p.name})"], {}
+
+    matches: dict[str, dict[str, int | str | None]] = {
+        pat: {"count": 0, "first_line": None} for pat in patterns
+    }
+    opener = gzip.open if p.suffix == ".gz" else open
+    with opener(p, "rt", encoding="utf-8", errors="replace") as f:
+        for raw_line in f:
+            line = raw_line.rstrip("\r\n")
+            for pat, rx in compiled:
+                if rx.search(line):
+                    entry = matches[pat]
+                    entry["count"] = int(entry["count"] or 0) + 1
+                    if entry["first_line"] is None:
+                        entry["first_line"] = line.strip()
+
+    failures = [f"no line matching /{pat}/" for pat in patterns if not matches[pat]["count"]]
+    if failures:
+        return "invalid", failures, matches
+    return "ok", [], matches
 
 
 def load_telemetry_summary(
@@ -226,8 +277,12 @@ def classify_verdict(
     limit_ms: float,
     *,
     flagged_reasons: list[str] | None = None,
+    invalid_reasons: list[str] | None = None,
 ) -> tuple[str, str]:
     """Return (verdict, reason) for a metric's per-pair median diffs (B - A)."""
+    invalids = list(invalid_reasons or [])
+    if invalids:
+        return "invalid", "B run invalid: " + "; ".join(invalids)
     reasons = list(flagged_reasons or [])
     if len(pair_meds) < 2:
         why = f"only {len(pair_meds)} pair(s); need >= 2"
@@ -259,6 +314,8 @@ def compare_pairs(
     pairs: list[tuple[str | Path, str | Path]],
     *,
     telemetry_pairs: list[tuple[str | Path | None, str | Path | None]] | None = None,
+    log_pairs: list[tuple[str | Path | None, str | Path | None]] | None = None,
+    require: list[str] | None = None,
     skip: int = 300,
     limit_ms: float = 1.0,
     top_passes: int = 15,
@@ -271,9 +328,14 @@ def compare_pairs(
     if not pairs:
         raise ValueError("no A/B pairs given")
 
+    require_list = list(require or [])
+    for pat in require_list:
+        re.compile(pat)
+
     loaded_pairs = []
     pair_notes = []
     all_flag_reasons: list[str] = []
+    all_invalid_reasons: list[str] = []
     telemetry_statuses = []
 
     for idx, (path_a, path_b) in enumerate(pairs):
@@ -283,6 +345,13 @@ def compare_pairs(
         ta_path, tb_path = (
             telemetry_pairs[idx] if telemetry_pairs and idx < len(telemetry_pairs) else (None, None)
         )
+        la_path, lb_path = log_pairs[idx] if log_pairs and idx < len(log_pairs) else (None, None)
+        la_resolved = Path(la_path) if la_path else default_log_path(path_a)
+        lb_resolved = Path(lb_path) if lb_path else default_log_path(path_b)
+        req_status, req_failures, req_matches = check_run_log(lb_resolved, require_list)
+        if req_status == "invalid":
+            all_invalid_reasons.extend(f"pair {idx + 1}: {r}" for r in req_failures)
+
         dur_a = (sum(sa["FrameTime"]) / 1000.0) if sa.get("FrameTime") else None
         dur_b = (sum(sb["FrameTime"]) / 1000.0) if sb.get("FrameTime") else None
         ta = load_telemetry_summary(path_a, ta_path, measured_duration_s=dur_a)
@@ -300,6 +369,11 @@ def compare_pairs(
                 "pair": idx + 1,
                 "a": str(path_a),
                 "b": str(path_b),
+                "log_a": str(la_resolved) if la_resolved else None,
+                "log_b": str(lb_resolved) if lb_resolved else None,
+                "require_status": req_status,
+                "require_failures": req_failures,
+                "require_matches": req_matches,
                 "telemetry_status": tel_status,
                 "telemetry_flags": pair_flags,
                 "uniform_shift_hint": uniform_hint,
@@ -355,6 +429,7 @@ def compare_pairs(
             pair_meds,
             limit_ms,
             flagged_reasons=[] if ignore_telemetry else all_flag_reasons,
+            invalid_reasons=all_invalid_reasons,
         )
         metrics.append(
             {
@@ -383,12 +458,22 @@ def compare_pairs(
     else:
         tel_overall = "ok"
 
+    if not require_list:
+        req_overall = "unchecked"
+    elif all_invalid_reasons:
+        req_overall = "invalid"
+    else:
+        req_overall = "ok"
+
     return {
         "label": label or "",
         "num_pairs": len(pairs),
         "skip": skip,
         "limit_ms": limit_ms,
         "telemetry_status": tel_overall,
+        "require": require_list,
+        "require_status": req_overall,
+        "invalid_reasons": all_invalid_reasons,
         "flagged": bool(all_flag_reasons),
         "flags": all_flag_reasons,
         "pairs": pair_notes,
@@ -403,6 +488,12 @@ def _short_pair_label(path: str | Path) -> str:
     return f"{p.parent.name}/{p.name}" if p.parent.name else p.name
 
 
+def _truncate_line(text: str, limit: int = 120) -> str:
+    if len(text) <= limit:
+        return text
+    return text[: limit - 3] + "..."
+
+
 def format_report(result: dict) -> str:
     """Format a comparison result dict as a readable text/markdown report."""
     lines = []
@@ -411,6 +502,10 @@ def format_report(result: dict) -> str:
         f"{title} ({result['num_pairs']} pair(s), skip={result['skip']}, "
         f"limit={result['limit_ms']:.2f} ms, telemetry={result['telemetry_status']})"
     )
+    if result.get("require"):
+        pats = ", ".join(f"/{p}/" for p in result["require"])
+        req_st = result.get("require_status", "unchecked")
+        lines.append(f"Require (B log): {pats} (status={req_st})")
     lines.append(f"Verdict: {result['overall_verdict']} — {result['overall_reason']}")
     for pn in result["pairs"]:
         bits = [f"pair {pn['pair']}: {_short_pair_label(pn['a'])} -> {_short_pair_label(pn['b'])}"]
@@ -419,6 +514,16 @@ def format_report(result: dict) -> str:
             bits.append("FLAGS: " + "; ".join(pn["telemetry_flags"]))
         if pn["uniform_shift_hint"]:
             bits.append("NOTE: " + pn["uniform_shift_hint"])
+        req_status = pn.get("require_status", "unchecked")
+        if req_status == "invalid":
+            bits.append("B INVALID: " + "; ".join(pn.get("require_failures", [])))
+        elif req_status == "ok":
+            matched_bits = []
+            for entry in (pn.get("require_matches") or {}).values():
+                first = entry.get("first_line") or ""
+                count = entry.get("count") or 0
+                matched_bits.append(f"{count}x: {_truncate_line(str(first))}")
+            bits.append("B log=ok (" + "; ".join(matched_bits) + ")")
         lines.append("  " + " | ".join(bits))
     lines.append("")
     lines.append("| metric | A ms | B ms | diff med ms | spread ms | pair diffs ms | verdict |")
@@ -440,15 +545,24 @@ def _resolve_manifest_file(raw: str | None, manifest_dir: Path) -> str | None:
     if p.is_file():
         return str(p)
     local = manifest_dir / p.name
-    return str(local) if local.is_file() else None
+    if local.is_file():
+        return str(local)
+    if p.suffix == ".log":
+        for candidate in (Path(str(p) + ".gz"), manifest_dir / (p.name + ".gz")):
+            if candidate.is_file():
+                return str(candidate)
+    return None
 
 
-def pairs_from_manifest(manifest_path: str | Path) -> dict[str, tuple[list, list]]:
-    """Group manifest.json runs into per-scene (csv_pairs, telemetry_pairs)."""
+def manifest_groups(
+    manifest_path: str | Path,
+) -> tuple[dict[str, tuple[list, list, list]], list[str]]:
+    """Group manifest runs into per-scene (csv_pairs, telemetry_pairs, log_pairs) and require."""
     mp = Path(manifest_path)
     manifest_dir = mp.parent
     data = json.loads(mp.read_text(encoding="utf-8"))
     runs = data.get("runs", [])
+    manifest_require = [str(p) for p in (data.get("require") or [])]
     by_scene: dict[str, dict[int, dict[str, dict]]] = {}
     for run in runs:
         if run.get("exit_code", 0) != 0:
@@ -459,23 +573,36 @@ def pairs_from_manifest(manifest_path: str | Path) -> dict[str, tuple[list, list
         resolved = dict(run)
         resolved["csv"] = csv_path
         resolved["telemetry"] = _resolve_manifest_file(run.get("telemetry"), manifest_dir)
+        log_path = _resolve_manifest_file(run.get("log"), manifest_dir)
+        if not log_path:
+            default_log = default_log_path(csv_path)
+            log_path = str(default_log) if default_log else None
+        resolved["log"] = log_path
         scene = str(run["scene"])
         rep = int(run["rep"])
         side = str(run["side"]).upper()
         by_scene.setdefault(scene, {}).setdefault(rep, {})[side] = resolved
 
-    grouped: dict[str, tuple[list, list]] = {}
+    grouped: dict[str, tuple[list, list, list]] = {}
     for scene, reps in sorted(by_scene.items()):
         csv_pairs = []
         tel_pairs = []
+        log_pairs = []
         for rep in sorted(reps):
             pair = reps[rep]
             if "A" in pair and "B" in pair:
                 csv_pairs.append((pair["A"]["csv"], pair["B"]["csv"]))
                 tel_pairs.append((pair["A"].get("telemetry"), pair["B"].get("telemetry")))
+                log_pairs.append((pair["A"].get("log"), pair["B"].get("log")))
         if csv_pairs:
-            grouped[scene] = (csv_pairs, tel_pairs)
-    return grouped
+            grouped[scene] = (csv_pairs, tel_pairs, log_pairs)
+    return grouped, manifest_require
+
+
+def pairs_from_manifest(manifest_path: str | Path) -> dict[str, tuple[list, list]]:
+    """Group manifest.json runs into per-scene (csv_pairs, telemetry_pairs)."""
+    grouped, _require = manifest_groups(manifest_path)
+    return {scene: (csv_p, tel_p) for scene, (csv_p, tel_p, _log_p) in grouped.items()}
 
 
 def self_check_pairs(paths: list[str]) -> list[tuple[str, str]]:
@@ -505,6 +632,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--top", type=int, default=15, help="Number of largest GPU passes to show.")
     parser.add_argument("--all-passes", action="store_true", help="Show every GPU pass.")
     parser.add_argument(
+        "--require",
+        action="append",
+        default=[],
+        help="Regex that must match at least one line in every B run's game log (repeatable).",
+    )
+    parser.add_argument(
         "--ignore-telemetry",
         action="store_true",
         help="Still print telemetry flags, but don't turn them into can't tell.",
@@ -516,6 +649,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="Emit JSON instead of Markdown table.")
     args = parser.parse_args(argv)
 
+    for pat in args.require:
+        try:
+            re.compile(pat)
+        except re.error as exc:
+            print(f"bench_compare: invalid --require regex {pat!r}: {exc}", file=sys.stderr)
+            return 2
+
     thresholds = {
         "max_clock_diff_pct": args.max_clock_diff_pct,
         "max_temp_diff_c": args.max_temp_diff_c,
@@ -525,15 +665,24 @@ def main(argv: list[str] | None = None) -> int:
 
     results = []
     if args.manifest:
-        grouped = pairs_from_manifest(args.manifest)
+        grouped, manifest_require = manifest_groups(args.manifest)
         if not grouped:
             print(f"bench_compare: no completed A/B pairs in {args.manifest}", file=sys.stderr)
             return 2
-        for scene, (csv_pairs, tel_pairs) in grouped.items():
+        merged_require = list(dict.fromkeys([*manifest_require, *args.require]))
+        for pat in merged_require:
+            try:
+                re.compile(pat)
+            except re.error as exc:
+                print(f"bench_compare: invalid --require regex {pat!r}: {exc}", file=sys.stderr)
+                return 2
+        for scene, (csv_pairs, tel_pairs, log_pairs) in grouped.items():
             results.append(
                 compare_pairs(
                     csv_pairs,
                     telemetry_pairs=tel_pairs,
+                    log_pairs=log_pairs,
+                    require=merged_require,
                     skip=args.skip,
                     limit_ms=args.limit,
                     top_passes=args.top,
@@ -548,6 +697,7 @@ def main(argv: list[str] | None = None) -> int:
         results.append(
             compare_pairs(
                 csv_pairs,
+                require=args.require,
                 skip=args.skip,
                 limit_ms=args.limit,
                 top_passes=args.top,
@@ -565,6 +715,7 @@ def main(argv: list[str] | None = None) -> int:
         results.append(
             compare_pairs(
                 csv_pairs,
+                require=args.require,
                 skip=args.skip,
                 limit_ms=args.limit,
                 top_passes=args.top,

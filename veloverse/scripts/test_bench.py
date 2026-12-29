@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import gzip
 import json
 import os
 import subprocess
@@ -522,3 +523,308 @@ PY
     assert len(report["scenes"]) == 2
     for scene_res in report["scenes"]:
         assert scene_res["overall_verdict"] in ("no difference", "can't tell")
+
+
+def _make_fake_ride_with_log(tmp_path: Path, *, b_log_lines: str, fail_r2_b: bool = False) -> Path:
+    fake_ride = tmp_path / "fake_ride_log.sh"
+    fake_ride.write_text(
+        f"""#!/usr/bin/env bash
+set -eu
+echo "ride_test: size 1920x1080, level $OC_MAP, cvars ${{OC_CVARS:-none}}"
+if [ -n "${{OC_DRY_RUN:-}}" ]; then
+    echo "ride_test: would run: dry $OC_RIDE_CSV $OC_RIDE_LOG"
+    exit 0
+fi
+mkdir -p "$OC_OUT"
+python3 - "$OC_RIDE_CSV" <<'PY'
+import csv, sys
+with open(sys.argv[1], "w", newline="") as f:
+    w = csv.writer(f)
+    w.writerow(["EVENTS", "FrameTime", "GPUTime", "GPU/Basepass"])
+    for i in range(20):
+        w.writerow(["", "52.0", "50.0", "10.0"])
+PY
+if [ -n "${{OC_RIDE_LOG:-}}" ]; then
+    base=${{OC_RIDE_CSV##*/}}
+    if [[ $base == *_B.csv ]]; then
+        if [ "{1 if fail_r2_b else 0}" = "1" ] && [[ $base == *_r2_B.csv ]]; then
+            printf 'LogInit: no cattle line here\\n' >"$OC_RIDE_LOG"
+        else
+            printf '%s\\n' {b_log_lines!r} >"$OC_RIDE_LOG"
+        fi
+    else
+        printf 'LogInit: baseline A run\\n' >"$OC_RIDE_LOG"
+    fi
+fi
+""",
+        encoding="utf-8",
+    )
+    fake_ride.chmod(0o755)
+    return fake_ride
+
+
+def _bench_ab_env(tmp_path: Path, fake_ride: Path, **extra: str) -> dict[str, str]:
+    fake_ue = tmp_path / "fake_ue"
+    fake_ue.mkdir(exist_ok=True)
+    env = {
+        **os.environ,
+        "UE_ROOT": str(fake_ue),
+        "OC_UE_DIR": str(fake_ue),
+        "OC_RIDE_SCRIPT": str(fake_ride),
+        "OC_EDITOR_NAMES": "no-such-test-editor",
+        "OC_SLOT_WAIT": "1",
+        "OC_TIMEOUT": "30",
+        **extra,
+    }
+    env.pop("OC_MAP", None)
+    return env
+
+
+def test_bench_ab_keeps_game_log_and_gzips_large_logs(tmp_path):
+    big_text = "RideCattle: site 16165 shown, nearest 95 m off\n" + ("x" * 200)
+    fake_ride = _make_fake_ride_with_log(tmp_path, b_log_lines=big_text)
+
+    # Small threshold compresses B logs (and leaves smaller A logs uncompressed).
+    out_dir = tmp_path / "ab_gz"
+    subprocess.run(
+        [
+            "bash",
+            str(HERE / "bench_ab.sh"),
+            "gz-test",
+            "--reps",
+            "2",
+            "--scenes",
+            "moor:11900",
+            "--skip",
+            "5",
+            "--limit",
+            "1.0",
+            "--sample-interval",
+            "0.2",
+            "--require",
+            "RideCattle: site [0-9]+ shown",
+            "--out",
+            str(out_dir),
+            "--no-build",
+        ],
+        env=_bench_ab_env(tmp_path, fake_ride, OC_BENCH_LOG_GZIP_BYTES="128"),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["require"] == ["RideCattle: site [0-9]+ shown"]
+    for run in manifest["runs"]:
+        log_path = Path(run["log"])
+        assert log_path.is_file()
+        if run["side"] == "A":
+            assert log_path.suffix == ".log"
+            assert "baseline A run" in log_path.read_text(encoding="utf-8")
+        else:
+            assert log_path.name.endswith(".log.gz")
+            assert not Path(str(log_path).removesuffix(".gz")).exists()
+            with gzip.open(log_path, "rt", encoding="utf-8") as f:
+                assert "RideCattle: site 16165 shown, nearest 95 m off" in f.read()
+
+    report_txt = (out_dir / "report.txt").read_text(encoding="utf-8")
+    assert "Require (B log): /RideCattle: site [0-9]+ shown/ (status=ok)" in report_txt
+    assert "B log=ok" in report_txt
+    assert "RideCattle: site 16165 shown, nearest 95 m off" in report_txt
+    assert "B INVALID" not in report_txt
+
+    report_json = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))
+    assert report_json["require_status"] == "ok"
+    assert report_json["overall_verdict"] in ("no difference", "can't tell")
+
+
+def test_bench_ab_require_marks_invalid_b_run(tmp_path):
+    # Rep 1 B matches, rep 2 B does not -> report.txt marks pair 2 B INVALID and verdict invalid.
+    fake_ride = _make_fake_ride_with_log(
+        tmp_path,
+        b_log_lines=(
+            "RideCattle: site 16165 has a calf 2.8 m from a cow\n"
+            "RideCattle: site 16165 shown, nearest 95 m off"
+        ),
+        fail_r2_b=True,
+    )
+    out_dir = tmp_path / "ab_invalid"
+    subprocess.run(
+        [
+            "bash",
+            str(HERE / "bench_ab.sh"),
+            "req-fail",
+            "--reps",
+            "2",
+            "--scenes",
+            "moor:11900",
+            "--skip",
+            "5",
+            "--limit",
+            "1.0",
+            "--sample-interval",
+            "0.2",
+            "--require",
+            "RideCattle: site [0-9]+ has a calf",
+            "--require",
+            "RideCattle: site [0-9]+ shown",
+            "--out",
+            str(out_dir),
+            "--no-build",
+        ],
+        env=_bench_ab_env(tmp_path, fake_ride),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    report_txt = (out_dir / "report.txt").read_text(encoding="utf-8")
+    assert "status=invalid" in report_txt
+    assert "Verdict: invalid" in report_txt
+    assert "pair 1:" in report_txt and "B log=ok" in report_txt
+    assert "B INVALID: no line matching /RideCattle: site [0-9]+ has a calf/" in report_txt
+    assert "no line matching /RideCattle: site [0-9]+ shown/" in report_txt
+
+    report_json = json.loads((out_dir / "report.json").read_text(encoding="utf-8"))
+    assert report_json["require_status"] == "invalid"
+    assert report_json["overall_verdict"] == "invalid"
+    assert report_json["pairs"][0]["require_status"] == "ok"
+    assert report_json["pairs"][1]["require_status"] == "invalid"
+    assert all(m["verdict"] == "invalid" for m in report_json["metrics"])
+
+
+def test_bench_ab_require_rejects_missing_log_and_bad_regex_and_supports_dry_run(tmp_path):
+    # Fake ride that does NOT write OC_RIDE_LOG at all.
+    no_log_ride = tmp_path / "no_log_ride.sh"
+    no_log_ride.write_text(
+        """#!/usr/bin/env bash
+set -eu
+echo "ride_test: size 640x360, level $OC_MAP, cvars none"
+if [ -n "${OC_DRY_RUN:-}" ]; then
+    echo "ride_test: would run: dry"
+    exit 0
+fi
+mkdir -p "$OC_OUT"
+python3 - "$OC_RIDE_CSV" <<'PY'
+import csv, sys
+with open(sys.argv[1], "w", newline="") as f:
+    w = csv.writer(f)
+    w.writerow(["EVENTS", "FrameTime", "GPUTime"])
+    for _ in range(15):
+        w.writerow(["", "52.0", "50.0"])
+PY
+""",
+        encoding="utf-8",
+    )
+    no_log_ride.chmod(0o755)
+    env = _bench_ab_env(tmp_path, no_log_ride)
+
+    # Missing B log with --require marks runs invalid.
+    out_missing = tmp_path / "ab_missing_log"
+    subprocess.run(
+        [
+            "bash",
+            str(HERE / "bench_ab.sh"),
+            "missing-log",
+            "--reps",
+            "2",
+            "--scenes",
+            "moor:11900",
+            "--skip",
+            "5",
+            "--require",
+            "RideCattle: site [0-9]+ shown",
+            "--out",
+            str(out_missing),
+            "--no-build",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    report_txt = (out_missing / "report.txt").read_text(encoding="utf-8")
+    assert "Verdict: invalid" in report_txt
+    assert "B INVALID: B log missing" in report_txt
+
+    # Invalid regex fails immediately with exit 2.
+    bad = subprocess.run(
+        [
+            "bash",
+            str(HERE / "bench_ab.sh"),
+            "bad-rx",
+            "--require",
+            "[unclosed",
+            "--out",
+            str(tmp_path / "ab_bad"),
+            "--no-build",
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert bad.returncode == 2
+    assert "invalid --require regex" in bad.stderr
+    assert not (tmp_path / "ab_bad").exists()
+
+    # OC_DRY_RUN=1 validates and writes nothing.
+    dry_out = tmp_path / "ab_dry"
+    dry = subprocess.run(
+        [
+            "bash",
+            str(HERE / "bench_ab.sh"),
+            "dry-test",
+            "--reps",
+            "5",
+            "--scenes",
+            "moor:11900",
+            "--require",
+            "RideCattle: site [0-9]+ shown",
+            "--out",
+            str(dry_out),
+        ],
+        env={**env, "OC_DRY_RUN": "1"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert "bench_ab: dry run" in dry.stdout
+    assert "would run: dry" in dry.stdout
+    assert not dry_out.exists()
+
+
+def test_compare_require_reads_plain_and_gzipped_logs_and_ignore_telemetry_keeps_invalid(tmp_path):
+    passes = {"GPU/Basepass": 10.0}
+    a1 = _write_csv(tmp_path / "a1.csv", _make_frames(20, 50.0, passes))
+    b1 = _write_csv(tmp_path / "b1.csv", _make_frames(20, 50.0, passes))
+    a2 = _write_csv(tmp_path / "a2.csv", _make_frames(20, 50.0, passes))
+    b2 = _write_csv(tmp_path / "b2.csv", _make_frames(20, 50.0, passes))
+    for p in (a1, b1, a2, b2):
+        _write_telemetry(p.with_suffix(".telemetry.jsonl"), _steady_samples())
+
+    b1.with_suffix(".log").write_text(
+        "LogRideCattle: RideCattle: site 42 shown\n", encoding="utf-8"
+    )
+    with gzip.open(b2.with_suffix(".log.gz"), "wt", encoding="utf-8") as f:
+        f.write("LogRideCattle: RideCattle: site 42 shown\n")
+
+    ok = bench_compare.compare_pairs(
+        [(a1, b1), (a2, b2)],
+        require=[r"RideCattle: site \d+ shown"],
+        skip=5,
+        limit_ms=1.0,
+    )
+    assert ok["require_status"] == "ok"
+    assert ok["overall_verdict"] == "no difference"
+
+    # Overwrite b2.log.gz without the required line; even ignore_telemetry=True must stay invalid.
+    with gzip.open(b2.with_suffix(".log.gz"), "wt", encoding="utf-8") as f:
+        f.write("LogInit: nothing drawn\n")
+    bad = bench_compare.compare_pairs(
+        [(a1, b1), (a2, b2)],
+        require=[r"RideCattle: site \d+ shown"],
+        skip=5,
+        limit_ms=1.0,
+        ignore_telemetry=True,
+    )
+    assert bad["require_status"] == "invalid"
+    assert bad["overall_verdict"] == "invalid"
+    assert "B INVALID" in bench_compare.format_report(bad)

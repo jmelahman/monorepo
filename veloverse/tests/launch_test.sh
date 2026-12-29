@@ -358,6 +358,11 @@ says "OC_RIDE_CSV's folder $tmp/no is not a writable folder"
 dry 0 OC_RIDE_CSV="$out/in_out.csv" -- 220 999 0 -csvCaptureFrames=10
 dry 1 OC_RIDE_CSV="$tmp/named.csv" -- 220 999
 says "nothing asks for a capture"
+dry 1 OC_RIDE_LOG="$tmp/no/such.log" -- 220 10
+says "OC_RIDE_LOG's folder $tmp/no is not a writable folder"
+dry 0 OC_RIDE_LOG="$out/in_out.log" -- 220 10
+dry 0 OC_RIDE_LOG="$tmp/saved_ride.log" -- 220 10
+[ ! -e "$tmp/saved_ride.log" ] || fail "a dry run created OC_RIDE_LOG"
 dry 1 OC_TIMEOUT=soon -- 220 10
 says "is not a time"
 dry 1 OC_PROFILE="$tmp/no-such-profile.json" -- 220 10
@@ -474,6 +479,21 @@ run 134 env STUB_COUNT="$count" STUB_STATUS=134 \
 	bash "$scripts/ride_test.sh" 220 10 0
 [ "$(cat "$count")" = 1 ] || fail "unrelated assert retried ($(cat "$count"))"
 says "the game exited 134"
+
+# OC_RIDE_LOG copies this run's full ride_test.log on success and failure, never a stale one.
+rm -f "$tmp/copied_ok.log" "$tmp/copied_fail.log" "$tmp/copied_stale.log"
+run 0 env OC_RIDE_LOG="$tmp/copied_ok.log" bash "$scripts/ride_test.sh" 220 999 0 -csvCaptureFrames=10
+if ! grep -q "Writing CSV to file" "$tmp/copied_ok.log" || ! cmp -s "$ue/ride_test.log" "$tmp/copied_ok.log"; then
+	fail "OC_RIDE_LOG did not copy ride_test.log on success"
+fi
+run 134 env OC_RIDE_LOG="$tmp/copied_fail.log" STUB_STATUS=134 \
+	STUB_ASSERT_LOG="Crash line for OC_RIDE_LOG" \
+	bash "$scripts/ride_test.sh" 220 10 0
+grep -q "Crash line for OC_RIDE_LOG" "$tmp/copied_fail.log" ||
+	fail "OC_RIDE_LOG did not copy ride_test.log on failure"
+run 1 env UE_LocalDataCachePath="$tmp/no-ddc" OC_RIDE_LOG="$tmp/copied_stale.log" \
+	bash "$scripts/ride_test.sh" 220 10 0
+[ ! -e "$tmp/copied_stale.log" ] || fail "OC_RIDE_LOG copied a stale log when Unreal did not start"
 
 # ue_run.sh refuses scripts that use StaticMeshEditorSubsystem unless OC_EDITOR=1 is set,
 # before starting Unreal. Comments and docstrings alone do not trip it.

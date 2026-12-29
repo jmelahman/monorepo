@@ -11,6 +11,7 @@
 # OC_MAP picks the level (default /Game/World/L_World). OC_TOUR=1 instead tours the menus (ARidePlayerController's -RideTour) and screenshots each.
 # Runs with an isolated clean profile by default (ue_private_home --isolate); OC_PROFILE=FILE uses FILE as profile.json instead.
 # OC_CUSTOM_ROUTES=FILE seeds CustomRoutes.json there for -RideRoute on off-itinerary roads.
+# OC_RIDE_LOG=FILE copies this run's full ride_test.log to FILE (even on failure or timeout).
 set -u
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 # Flags that do nothing without another, as FLAG:NEEDED (a trailing = takes a value). The game
@@ -146,7 +147,7 @@ UE=$UE_ROOT/Engine/Binaries/Linux
 PROJECT=$UE_DIR/Veloverse/Veloverse.uproject
 OUT=${OC_OUT:-$(python3 "$here/scratch.py" path ride_test)}
 [ -n "${OC_DRY_RUN:-}" ] || python3 "$here/scratch.py" prune >/dev/null || true
-# Resolve OC_PROFILE before changing into $UE_DIR.
+# Resolve OC_PROFILE, OC_CUSTOM_ROUTES and OC_RIDE_LOG before changing into $UE_DIR.
 profile=${OC_PROFILE:-}
 if [ -n "$profile" ]; then
 	[[ $profile == /* ]] || profile=$PWD/$profile
@@ -158,6 +159,10 @@ if [ -n "$routes" ]; then
 		echo "ride_test: OC_CUSTOM_ROUTES $routes is not a readable file" >&2
 		exit 1
 	fi
+fi
+ride_log=${OC_RIDE_LOG:-}
+if [ -n "$ride_log" ]; then
+	[[ $ride_log == /* ]] || ride_log=$PWD/$ride_log
 fi
 cd "$UE_DIR" || exit 1
 caller_res=${OC_RES:-} caller_cvars=${OC_CVARS:-} caller_map=${OC_MAP:-}
@@ -285,6 +290,11 @@ if [ -n "${OC_DRY_RUN:-}" ]; then
 		[[ ${game_args[*],,} == *csvcaptureframes=* || ${game_args[*],,} == *csvprofile* ]] ||
 			refuse "OC_RIDE_CSV is set but nothing asks for a capture (-csvCaptureFrames=N)"
 	fi
+	if [ -n "$ride_log" ]; then
+		dir=$(dirname -- "$ride_log")
+		[ "$dir" = "${OUT%/}" ] || { [ -d "$dir" ] && [ -w "$dir" ]; } ||
+			refuse "OC_RIDE_LOG's folder $dir is not a writable folder"
+	fi
 	if [ -n "$profile" ] && { [ ! -f "$profile" ] || [ ! -r "$profile" ]; }; then
 		refuse "OC_PROFILE $profile is not a readable file"
 	fi
@@ -315,6 +325,8 @@ config_env=("HOME=$ue_home" "XDG_CONFIG_HOME=$ue_home/.config")
 # that goes, however the run ends.
 started=
 first_log=
+ran=0
+log_saved=0
 save_csv() {
 	[ -n "$started" ] || return 0
 	local file
@@ -327,9 +339,14 @@ save_csv() {
 		[ ! -f "$file" ] || cp -- "$file" "$OUT/"
 	done
 }
+save_log() {
+	[ "$ran" -eq 1 ] && [ -n "$ride_log" ] && [ -f ride_test.log ] || return 0
+	cp -- ride_test.log "$ride_log" && log_saved=1
+}
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
 	save_csv
+	[ "$log_saved" -eq 1 ] || save_log || true
 	rm -f -- "$started"
 	[ -z "$first_log" ] || rm -f -- "$first_log"
 	if [ -n "$gus_keep" ]; then
@@ -355,6 +372,7 @@ vulkan_note=
 attempt=1
 while true; do
 	started=$(mktemp)
+	ran=1
 	# shellcheck disable=SC2024 # the log is written as the caller
 	timeout "${OC_TIMEOUT:-900}" env "${config_env[@]}" "${game[@]}" \
 		>ride_test.log 2>&1 </dev/null
@@ -435,6 +453,10 @@ elif [ -n "$vulkan_note" ]; then
 	echo "ride_test: the game exited $status (see $UE_DIR/ride_test.log)" >&2
 elif [ "$status" -ne 0 ]; then
 	echo "ride_test: the game exited $status (see $UE_DIR/ride_test.log)" >&2
+fi
+if ! save_log; then
+	echo "ride_test: failed to copy ride_test.log to $ride_log" >&2
+	missing=1
 fi
 [ -z "$missing" ] || [ "$status" -ne 0 ] || status=1
 exit "$status"
