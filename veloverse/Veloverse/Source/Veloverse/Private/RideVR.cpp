@@ -43,31 +43,38 @@ void ARidePawn::SetupRideVR()
 	}
 
 	VRCamera = NewObject<UCameraComponent>(this, TEXT("RideVRCamera"));
+	// Camera is the pawn root: PlaceRideVR moves it as the yaw-only tracking rig.
+	// Only the child receives the HMD pose; controller rotation must not drive either.
+	bUseControllerRotationPitch = bUseControllerRotationYaw = bUseControllerRotationRoll = false;
 	VRCamera->SetupAttachment(Camera);
+	VRCamera->bUsePawnControlRotation = false;
 	VRCamera->bLockToHmd = true;
 	VRCamera->RegisterComponent();
 	Camera->Deactivate();
-	UE_LOG(LogTemp, Display, TEXT("RideVR: stereo cockpit active (100 uu/m, local tracking); F8 recentres"));
+	UE_LOG(LogTemp, Display, TEXT("RideVR: stereo cockpit active (100 uu/m, local tracking); face the bars and press F8 to centre"));
 }
 
 void ARidePawn::UpdateRideVR(APlayerController& Player)
 {
-	bVRCentrePending |= Player.WasInputKeyJustPressed(EKeys::F8);
-	if (!bVRCentrePending || !GEngine->XRSystem.IsValid())
+	// The first valid pose can be while the rider is looking at the desktop or putting the
+	// headset on. Never use it, or a pose from a later frame after a failed F8, as seated forward.
+	if (!Player.WasInputKeyJustPressed(EKeys::F8) || !GEngine->XRSystem.IsValid())
 	{
 		return;
 	}
 	IXRTrackingSystem& XR = *GEngine->XRSystem;
 	FQuat Orientation;
 	FVector Position;
-	if (Veloverse::VR::ShouldRecenter(bVRCentrePending, XR.GetCurrentPose(IXRTrackingSystem::HMDDeviceId,
-	                                                                   Orientation, Position)))
+	if (!XR.GetCurrentPose(IXRTrackingSystem::HMDDeviceId, Orientation, Position))
 	{
-		// In LOCAL space OpenXR zeros XYZ and yaw, not pitch and roll: only the rider tips their head.
-		XR.ResetOrientationAndPosition(0.f);
-		bVRCentrePending = false;
-		UE_LOG(LogTemp, Display, TEXT("RideVR: seated origin recentred"));
+		UE_LOG(LogTemp, Warning, TEXT("RideVR: no valid head pose; face the bars and press F8 again when tracking"));
+		return;
 	}
+	// OpenXR zeros LOCAL position and yaw, preserving pitch/roll. Zero is relative to
+	// the seated rig; passing the bike's world yaw here would apply that turn twice.
+	XR.ResetOrientationAndPosition(0.f);
+	UE_LOG(LogTemp, Display, TEXT("RideVR: seated origin recentred (previous local yaw %.1f degrees)"),
+	       Orientation.Rotator().Yaw);
 }
 
 void ARidePawn::PlaceRideVR(const FVector& RoadPos, const FVector& BikeAt, float Yaw, float RoadPitch)
@@ -76,7 +83,8 @@ void ARidePawn::PlaceRideVR(const FVector& RoadPos, const FVector& BikeAt, float
 	const FRotator Frame(RoadPitch, Yaw, 0.f);
 	if (BikeParts.Num() > 0)
 	{
-		// BikeAt includes tyre grounding corrections; the head follows only the smooth road.
+		// Both the bike mesh and the rig look along +X. Offset the eye back from the
+		// bottom bracket along that axis, not sideways. Keep tyre grounding out of head height.
 		FVector SmoothBike = BikeAt;
 		SmoothBike.Z = RoadPos.Z;
 		SetActorLocationAndRotation(SmoothBike + Level.RotateVector(

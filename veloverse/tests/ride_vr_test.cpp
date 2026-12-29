@@ -18,9 +18,6 @@ static_assert(ParseRenderScale("999999999999999999") == 100);
 static_assert(ParseRenderScale("80junk") == 70);
 static_assert(ParseRenderScale("80.5") == 70);
 static_assert(ParseRenderScale("-") == 70);
-static_assert(ShouldRecenter(true, true));
-static_assert(!ShouldRecenter(true, false));
-static_assert(!ShouldRecenter(false, true));
 static_assert(SeatEyeHeight / WorldUnitsPerMetre == 1.2f);
 
 int main() {}

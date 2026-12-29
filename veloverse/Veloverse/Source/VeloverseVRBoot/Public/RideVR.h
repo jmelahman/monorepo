@@ -40,11 +40,6 @@ constexpr int ParseRenderScale(const char* Value)
 	    : Percent > MaxRenderScale ? MaxRenderScale : Percent;
 }
 
-constexpr bool ShouldRecenter(bool bNeedsCentre, bool bHasPose)
-{
-	return bNeedsCentre && bHasPose;
-}
-
 // Eye at the seated rider's head, relative to the ground under the bottom bracket.
 // Tracking offsets, IPD and the two projections come from OpenXR, not from the bike.
 constexpr float WorldUnitsPerMetre = 100.f;

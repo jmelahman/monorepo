@@ -56,10 +56,12 @@ standalone Quest build. Ordinary launches do not need an OpenXR runtime.
    to this launch only. The simulator rides at low power without a trainer.
    For a connected trainer, replace `-RideTrainer=sim -RideWatts=90` with
    `-RideTrainer=ble`; the spike does not add trainer pairing UI in VR.
-4. Sit on the trainer, face the bars, and press **F8** with the desktop game
-   window focused. This aligns the seated position and heading, leaving pitch
-   and roll to your head. Press **Esc** in the desktop game window to quit.
-   Stop immediately if the frame rate or motion feels uncomfortable.
+4. Once tracking starts, sit on the trainer, face straight over the physical
+   bars and press **F8** with the desktop game window focused. This sets
+   seated position and forward heading, leaving pitch and roll to your head.
+   There is no automatic recenter. If tracking wasn't ready, press F8 again
+   once it is. Press **Esc** in the desktop game window to quit. Stop if the
+   frame rate or motion feels uncomfortable.
 
 ### What you see
 
@@ -72,6 +74,26 @@ above the road under the bike and is not an individual bike fit. The ride still
 translates and turns with the road; only the rig pitch/roll and cosmetic head
 motion are removed. If no stereo device starts, look for the `RideVR` warning
 in the log: the game falls back to the desktop for that launch.
+
+### Headset facing left at startup
+
+The user reported looking left rather than over the bars. Both December 29
+Steam runs logged an automatic recenter on frame 1. The first tracked pose
+is not necessarily the seated pose: if you were looking right at launch,
+the old recenter treated that as forward and looking straight afterward
+pointed left in the game. Step 2 removes that automatic reset and only
+accepts F8 when there is a valid pose. F8 was also available in the old build.
+
+`PlaceRideVR` gives the yaw-only pawn root and the pitched bike the same
+`SmoothFrameYaw`. The bike's front hub is on +X; the eye offset is along
+-X, with zero lateral offset. The HMD-locked child camera adds the tracked
+pose, with pawn/controller rotation explicitly off. OpenXR's
+`ResetOrientationAndPosition(0.f)` zeros yaw in **LOCAL tracking space**,
+not world space; the parent already applies bike heading. There is no
+fixed yaw correction. On Quest, verify by launching while looking aside,
+then sitting straight and pressing F8: bars should be ahead, and turning
+left/right should still move the view freely. This diagnosis explains how
+an offset can arise; it is not yet a physical retest of the reported run.
 
 ## Startup and rendering
 
