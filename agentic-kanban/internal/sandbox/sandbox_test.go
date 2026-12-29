@@ -561,6 +561,8 @@ func TestDefaultHomeReadOnlyPathsRejectsSymlinkBypasses(t *testing.T) {
 		{".cargo/config.toml", filepath.Join(home, ".ssh", "config")},
 		{".config/nix", filepath.Join(home, ".local", "share")},
 		{".rustup", filepath.Join(home, ".local", "share", "kanban")},
+		{".config/git/config", filepath.Join(home, ".cargo", "credentials.toml")},
+		{".config/git/ignore", filepath.Join(home, ".cargo", "credentials")},
 	} {
 		dst := filepath.Join(home, filepath.FromSlash(tc.rel))
 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
@@ -602,7 +604,7 @@ func TestDefaultHomeReadOnlyPathsRejectsSymlinkBypasses(t *testing.T) {
 		if slices.Contains(got, bad) {
 			t.Errorf("defaultHomeReadOnlyPaths accepted bad kanban target %q: %v", bad, got)
 		}
-		for _, badRel := range []string{".config/opencode", ".cargo/config.toml", ".config/nix", ".rustup", ".cargo/credentials.toml", ".cargo/credentials"} {
+		for _, badRel := range []string{".config/opencode", ".cargo/config.toml", ".config/nix", ".rustup", ".config/git/config", ".config/git/ignore", ".cargo/credentials.toml", ".cargo/credentials"} {
 			if slices.Contains(got, filepath.Join(home, filepath.FromSlash(badRel))) {
 				t.Errorf("defaultHomeReadOnlyPaths accepted bypass/credential entry %q: %v", badRel, got)
 			}

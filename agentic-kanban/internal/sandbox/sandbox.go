@@ -1785,6 +1785,8 @@ var sensitiveHomePaths = []string{
 	".netrc",
 	".local/share/keyrings",
 	".local/share/kanban",
+	".cargo/credentials.toml",
+	".cargo/credentials",
 }
 
 func overlapsSensitiveHomePath(home, resolved string) bool {
