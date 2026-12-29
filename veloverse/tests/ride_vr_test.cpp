@@ -20,10 +20,15 @@ static_assert(ParseRenderScale("999999999999999999") == 100);
 static_assert(ParseRenderScale("80junk") == 70);
 static_assert(ParseRenderScale("80.5") == 70);
 static_assert(ParseRenderScale("-") == 70);
-static_assert(SeatEyeHeight / WorldUnitsPerMetre == 1.2f);
+// Seated defaults include the user's +20 cm forward / +30 cm up adjustment;
+// existing vr_settings.json files should reset to defaults once to avoid double-applying.
+static_assert(SeatEyeHeight / WorldUnitsPerMetre == 1.5f);
+static_assert(SeatEyeBack == -7.f);
 static_assert(ClampEyeOffset(12.f) == 12.f);
-static_assert(ClampEyeOffset(-40.f) == -30.f);
-static_assert(ClampEyeOffset(40.f) == 30.f);
+static_assert(ClampEyeOffset(-40.f) == -40.f);
+static_assert(ClampEyeOffset(40.f) == 40.f);
+static_assert(ClampEyeOffset(-60.f) == -50.f);
+static_assert(ClampEyeOffset(60.f) == 50.f);
 
 static_assert(ParseRenderScale("bad", 85) == 85);
 static_assert(ParseRenderScale("55", 85) == 55);

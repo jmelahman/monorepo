@@ -15,17 +15,18 @@ namespace
 {
 enum class EVRRow : int32
 {
-	Scale, Forward, Height, Damping, Horizon, Vignette, Hud, Recenter, Route, Day, Weather,
+	Scale, Forward, Height, Damping, Horizon, Vignette, Hud, Motion, Recenter, Route, Day, Weather,
 	Trainer, Save, Reset, Quit, Count
 };
 
 constexpr const TCHAR* Labels[] = {
 	TEXT("Render scale"), TEXT("Eye forward"), TEXT("Eye up"), TEXT("Bike damping"), TEXT("Horizon"),
-	TEXT("Turn vignette"), TEXT("Ride HUD"), TEXT("Recenter"), TEXT("Route"), TEXT("Time of day"),
+	TEXT("Turn vignette"), TEXT("Ride HUD"), TEXT("Motion"), TEXT("Recenter"), TEXT("Route"), TEXT("Time of day"),
 	TEXT("Weather"), TEXT("Trainer"), TEXT("Save VR settings"), TEXT("Reset to defaults"), TEXT("Quit ride")
 };
 constexpr int32 RowCount = static_cast<int32>(EVRRow::Count);
 static_assert(UE_ARRAY_COUNT(Labels) == RowCount);
+constexpr const TCHAR* Motions[] = {TEXT("Off"), TEXT("Low"), TEXT("Medium"), TEXT("High")};
 constexpr const TCHAR* Days[] = {TEXT("Auto"), TEXT("Morning"), TEXT("Midday"), TEXT("Evening"), TEXT("Night")};
 static_assert(UE_ARRAY_COUNT(Days) == Veloverse::TimeOfDayCount);
 constexpr const TCHAR* Weathers[] = {TEXT("Auto"), TEXT("Clear"), TEXT("Overcast"), TEXT("Rain")};
@@ -85,7 +86,7 @@ void ARidePawn::SetupVRPanels()
 		    + SVerticalBox::Slot().AutoHeight()[VRHudText.ToSharedRef()]
 	    ]);
 
-	VRMenu = MakePanel(TEXT("RideVRMenu"), 720, 790, 0.100f);
+	VRMenu = MakePanel(TEXT("RideVRMenu"), 720, 850, 0.100f);
 	const TSharedRef<SVerticalBox> Rows = SNew(SVerticalBox);
 	Rows->AddSlot().AutoHeight().Padding(8, 0, 8, 6)[Text(TEXT("VR COMFORT & QUICK MENU"), 32, Accent)];
 	Rows->AddSlot().AutoHeight().Padding(8, 0, 8, 8)
@@ -127,7 +128,7 @@ void ARidePawn::PlaceVRPanels(const FVector& NeutralEye, float Yaw)
 		}
 	};
 	Place(VRHud, FVector(87.f, 0.f, -19.f), 20.f);
-	Place(VRMenu, FVector(125.f, 0.f, -5.f), 2.f);
+	Place(VRMenu, FVector(125.f, 0.f, -2.f), 2.f);
 }
 
 void ARidePawn::UpdateVRPanels(float Dt)
@@ -208,6 +209,7 @@ void ARidePawn::RefreshVRMenu()
 	Set(EVRRow::Horizon, VRSettings.bHorizonLock ? TEXT("Level") : TEXT("Gentle road pitch"));
 	Set(EVRRow::Vignette, FString::Printf(TEXT("%.0f%%  (preview)"), VRSettings.Vignette * 100.f));
 	Set(EVRRow::Hud, VRSettings.bShowHud ? TEXT("On") : TEXT("Off"));
+	Set(EVRRow::Motion, Motions[FMath::Clamp(Profile.MotionLevel(), 0, int32(UE_ARRAY_COUNT(Motions)) - 1)]);
 	Set(EVRRow::Recenter, TEXT("Enter / F8"));
 	Set(EVRRow::Route, Routes.IsValidIndex(VRRouteChoice) && Routes[VRRouteChoice]
 	    ? FString::Printf(TEXT("%d/%d  %s"), VRRouteChoice + 1, Routes.Num(), *Routes[VRRouteChoice]->Title)
@@ -245,6 +247,11 @@ void ARidePawn::AdjustVRMenu(int32 Direction, bool bActivate)
 	case EVRRow::Horizon: VRSettings.bHorizonLock = !VRSettings.bHorizonLock; break;
 	case EVRRow::Vignette: VRSettings.Vignette += Direction * 0.1f; break;
 	case EVRRow::Hud: VRSettings.bShowHud = !VRSettings.bShowHud; break;
+	case EVRRow::Motion:
+		Profile.SetMotionLevel(Cycle(Profile.MotionLevel(), Direction, UE_ARRAY_COUNT(Motions)));
+		SaveProfile();
+		Status(TEXT("Motion level saved"));
+		break;
 	case EVRRow::Recenter:
 		if (bActivate) RecenterRideVR();
 		break;

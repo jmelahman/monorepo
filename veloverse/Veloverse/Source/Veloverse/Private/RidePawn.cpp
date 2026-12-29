@@ -4410,14 +4410,14 @@ void ARidePawn::Place()
 	const bool bShowBike = Seen == ERideView::Chase || (Seen == ERideView::Cockpit && bParts);
 	Cockpit->SetVisibility(Seen == ERideView::Cockpit && !bParts);
 	Bike->SetVisibility(bShowBike, true);
-	const bool bShowComputer = !VRCamera && bShowBike && Profile.bBikeComputer;
+	const bool bShowComputer = bShowBike && Profile.bBikeComputer;
 	if (BikeParts.Num() > 2 && BikeParts[2])
 	{
 		BikeParts[2]->SetVisibility(bShowComputer);
 	}
 	if (BikeScreen)
 	{
-		BikeScreen->SetVisibility(bShowComputer && Seen == ERideView::Cockpit);
+		BikeScreen->SetVisibility(bShowComputer && (Seen == ERideView::Cockpit || VRCamera != nullptr));
 	}
 	if (Headlight)
 	{

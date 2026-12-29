@@ -10,7 +10,7 @@ inline constexpr int MaxRenderScale = 100;
 inline constexpr float DefaultBikeDamping = 0.22f;
 inline constexpr float MinBikeDamping = 0.05f;
 inline constexpr float MaxBikeDamping = 0.60f;
-inline constexpr float MaxEyeOffset = 30.f;
+inline constexpr float MaxEyeOffset = 50.f;
 
 inline constexpr float ClampEyeOffset(float Cm)
 {
