@@ -27,7 +27,7 @@ description. Gains are untested starting points for wiring, as linear playback g
 | File | Use | Source and cut | Edits | Length | Gain |
 | --- | --- | --- | --- | --- | --- |
 | `bike_ticking_loop.wav` | fast ticking, replaces the synth freehub | P 2.600-6.649 | resampled, +8.4 dB, loop crossfade | 4.05 s | 0.08 |
-| `bike_pedal_loop.wav` | chain and pedals under load | R 14.000-20.430 | -4.0 dB, loop crossfade | 6.43 s | 0.10 |
+| `bike_pedal_loop.wav` | chain and pedals under load | R 2.670-7.673 | -2.9 dB, 80 ms loop crossfade | 5.00 s | 0.10 |
 | `bike_coast_loop.wav` | coasting | R 9.800-11.894 | +1.8 dB, loop crossfade | 2.09 s | 0.10 |
 | `bike_spindown.wav` | clicks slowing to a stop | P 7.30-10.00 | resampled, +9.6 dB, 150 ms in / 50 ms out fades | 2.70 s | 0.10 |
 | `bike_brake.wav` | braking (the game has no brake event yet) | R 25.70-26.70 | +3.9 dB, 100 ms in / 150 ms out fades | 1.00 s | 0.20 |
