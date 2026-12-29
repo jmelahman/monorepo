@@ -4,7 +4,7 @@ Harmonia serves paths directly from amber's `/nix/store`. It does not keep a
 separate copy: once amber's garbage collector removes a path, the cache no
 longer serves it.
 
-1. Before activating the configuration on amber, generate the key **once**:
+1. On amber, generate the key **once**:
 
    ```sh
    sudo sh -c 'umask 077; nix-store --generate-binary-cache-key amber.snapper-pride.ts.net-1 /etc/nix/harmonia.pem /etc/nix/harmonia.pem.pub'
@@ -12,7 +12,9 @@ longer serves it.
 
    Keep `/etc/nix/harmonia.pem` root-only and out of Git and the Nix store.
    Systemd passes it to Harmonia as a credential. Back it up securely; don't
-   regenerate it during routine deploys.
+   regenerate it during routine deploys. The cache stays off until the key
+   exists. If amber already activated this configuration, run
+   `sudo systemctl start harmonia.socket` after generating the key.
 
 2. If not already enrolled, run `sudo tailscale up` on amber, ava, and kyoko
    and sign them in to the same tailnet. Ensure MagicDNS is enabled so clients
@@ -23,8 +25,9 @@ longer serves it.
 
 3. Read **only** the public key with `sudo cat /etc/nix/harmonia.pem.pub` on
    amber. Paste the entire line into the commented `trusted-public-keys`
-   entry in `modules/amber-cache-client.nix` and uncomment it before deploying
-   that config to ava and kyoko. Keep signature verification enabled. After
+   entry in `modules/amber-cache-client.nix` and uncomment both
+   `substituters` and `trusted-public-keys` before deploying that config
+   to ava and kyoko. Keep signature verification enabled. After
    deployment, check connectivity from a client with
    `curl --fail http://amber.snapper-pride.ts.net:5000/nix-cache-info`.
 
