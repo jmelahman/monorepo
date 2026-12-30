@@ -47,6 +47,7 @@ printf '%s\n' "${XDG_CONFIG_HOME:-}" >"$STUB/xdg"
 rm -f "$STUB/profile.json" "$STUB/rides"
 cfg=${XDG_CONFIG_HOME:-$HOME/.config}
 [ ! -f "$cfg/Veloverse/profile.json" ] || cp "$cfg/Veloverse/profile.json" "$STUB/profile.json"
+[ ! -f "$cfg/Veloverse/CustomRoutes.json" ] || cp "$cfg/Veloverse/CustomRoutes.json" "$STUB/routes.json"
 [ ! -d "$cfg/Veloverse/Rides" ] || ls "$cfg/Veloverse/Rides" >"$STUB/rides"
 csv=$HOME/.config/Epic/Saved/Profiling/CSV/run.csv
 if [[ " $* " == *" -csvCaptureFrames="* && -z ${STUB_NO_CSV:-} ]]; then
@@ -180,6 +181,9 @@ grep -q '"fps": true' "$HOME/.config/Veloverse/profile.json" || fail "user profi
 printf '{"xp": 55, "set_up": true, "fps": false}\n' >"$tmp/custom_profile.json"
 run 0 env OC_PROFILE="$tmp/custom_profile.json" bash "$scripts/ride_test.sh" 220 10
 cmp -s "$tmp/custom_profile.json" "$tmp/profile.json" || fail "OC_PROFILE was not copied"
+printf '{"routes":[{"title":"Bay","stops":["FROST_VAL","FROST_BAY"]}]}\n' >"$tmp/bay.json"
+run 0 env OC_CUSTOM_ROUTES="$tmp/bay.json" bash "$scripts/ride_test.sh" 220 10 0 -RideRoute=Bay
+cmp -s "$tmp/bay.json" "$tmp/routes.json" || fail "OC_CUSTOM_ROUTES was not copied"
 # ue_env.sh --isolate / --profile isolate direct commands and clean up afterwards.
 # shellcheck disable=SC2016 # expanded by the inner bash
 run 0 bash "$scripts/ue_env.sh" --isolate -- bash -c 'grep -q "\"fps\": false" "$XDG_CONFIG_HOME/Veloverse/profile.json" && [ "$HOME" != "$1" ] && [ ! -d "$XDG_CONFIG_HOME/Veloverse/Rides" ]' _ "$HOME"
@@ -358,6 +362,8 @@ dry 1 OC_TIMEOUT=soon -- 220 10
 says "is not a time"
 dry 1 OC_PROFILE="$tmp/no-such-profile.json" -- 220 10
 says "OC_PROFILE $tmp/no-such-profile.json is not a readable file"
+dry 1 OC_CUSTOM_ROUTES="$tmp/missing.json" -- 220 10
+says "OC_CUSTOM_ROUTES $tmp/missing.json is not a readable file"
 
 # A trainer the game doesn't list is flagged: it would ride the simulator.
 dry 2 -- 220 10 0 -RideTrainer=phony

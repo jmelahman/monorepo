@@ -10,6 +10,7 @@
 # and exits non-zero on anything that run would refuse (and on an unknown -RideTrainer=).
 # OC_MAP picks the level (default /Game/World/L_World). OC_TOUR=1 instead tours the menus (ARidePlayerController's -RideTour) and screenshots each.
 # Runs with an isolated clean profile by default (ue_private_home --isolate); OC_PROFILE=FILE uses FILE as profile.json instead.
+# OC_CUSTOM_ROUTES=FILE seeds CustomRoutes.json there for -RideRoute on off-itinerary roads.
 set -u
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 # Flags that do nothing without another, as FLAG:NEEDED (a trailing = takes a value). The game
@@ -149,6 +150,14 @@ OUT=${OC_OUT:-$(python3 "$here/scratch.py" path ride_test)}
 profile=${OC_PROFILE:-}
 if [ -n "$profile" ]; then
 	[[ $profile == /* ]] || profile=$PWD/$profile
+fi
+routes=${OC_CUSTOM_ROUTES:-}
+if [ -n "$routes" ]; then
+	[[ $routes == /* ]] || routes=$PWD/$routes
+	if [ ! -f "$routes" ] || [ ! -r "$routes" ]; then
+		echo "ride_test: OC_CUSTOM_ROUTES $routes is not a readable file" >&2
+		exit 1
+	fi
 fi
 cd "$UE_DIR" || exit 1
 caller_res=${OC_RES:-} caller_cvars=${OC_CVARS:-} caller_map=${OC_MAP:-}
@@ -330,6 +339,9 @@ cleanup() {
 	ue_home_release
 }
 trap cleanup EXIT
+if [ -n "$routes" ]; then
+	cp -- "$routes" "$ue_home/.config/Veloverse/CustomRoutes.json" || exit 1
+fi
 if [ -f "$gus" ]; then
 	gus_keep=$(mktemp)
 	cp -p "$gus" "$gus_keep"
