@@ -567,7 +567,7 @@ def rvt_volume():
     return volume
 
 
-def road_instance(parent):
+def road_instance(parent, name=ROAD_INSTANCE):
     """ROAD_INSTANCE, the level's road material: `parent` at this road's half width (info.json's
     road_half, m; the climb's path when it has none) and its road_look, scalars and colours by
     parameter name (the world's lighter asphalt with a centre line)."""
@@ -582,7 +582,7 @@ def road_instance(parent):
     vectors = {}
     for key, value in info.get("road_look", {}).items():
         (vectors if isinstance(value, list) else scalars)[key] = value
-    return lib.instance(ROAD_INSTANCE, parent, GROUND, scalars=scalars, vectors=vectors)
+    return lib.instance(name, parent, GROUND, scalars=scalars, vectors=vectors)
 
 
 def whole_fallback(nanite):
@@ -1195,12 +1195,94 @@ def _wet_road(g, colour, rough, normal=None, wet_rough=0.12):
     return colour, rough
 
 
-def road_material():
+def beach_finish(g, across, colour, rough, normal):
+    """Feather windblown sand over paint first at the edges, last in the wheel lines."""
+    import beach
+
+    y = g.mul(g.mask(g.node(unreal.MaterialExpressionWorldPosition), "g"), 0.01)
+    run = g.op(unreal.MaterialExpressionMin, g.add(y, -beach.START), g.add(g.mul(y, -1), beach.END))
+    wind = g.world_noise(0.009, -0.32, 0.32, 3)
+    edge = g.saturate(g.add(across, -0.8))
+    cover = g.saturate(g.add(g.mul(run, 1 / beach.FADE), g.add(wind, g.mul(edge, 0.38))))
+    cover = g.saturate(g.add(g.mul(cover, 1.8), -0.4))
+    # A pair of compacted lines wanders with the shore. Suppress the ripple relief here.
+    track = g.add(g.add(across, -0.74), g.world_noise(0.002, -0.1, 0.1, 2))
+    track = g.saturate(g.add(g.mul(g.link(track, g.node(unreal.MaterialExpressionAbs)), -4), 1))
+    uv = g.world_uv(island.tile_cm("coast", "rippled_sand"))
+    sand = g.mask(g.sample(island.ms_texture("coast", "rippled_sand", "D"), uv), "rgb")
+    relief = g.mask(g.sample(island.ms_texture("coast", "rippled_sand", "N"), uv, "normal"), "rgb")
+    shade = g.add(g.add(g.mul(track, -0.18), g.mul(edge, 0.16)), 0.76)
+    sand = g.mul(g.mul(sand, shade), g.world_noise(0.003, 0.83, 1.08, 2))
+    relief = g.lerp(g.const((0, 0, 1)), relief, g.add(g.mul(edge, 0.55), 0.23))
+    return (
+        g.lerp(colour, sand, cover),
+        g.lerp(rough, g.const(0.92), cover),
+        g.lerp(normal, relief, cover),
+    )
+
+
+def beach_assets():
+    """Build before opening L_World. Used both by road dressing and the in-place patch."""
+    import beach
+
+    with open(f"{SRC}/routes.json") as f:
+        line = beach.strand(json.load(f)["network"])
+    with open(f"{SRC}/info.json") as f:
+        banks, tufts = beach.banks(line, json.load(f)["road_half"])
+    folder = sibling("scratch").scratch_path("beach")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, "strand.gltf")
+    banks.write(path)
+    bank = next(
+        a for a in lib.import_file(path, "/Game/World/Beach") if isinstance(a, unreal.StaticMesh)
+    )
+    assets.save_loaded_asset(bank, False)
+    yield
+    surface = road_instance(road_material(beach=True), "MI_BeachRoad")
+    yield
+    return bank, tufts, surface
+
+
+def dress_beach(bank, tufts, surface):
+    import beach
+
+    hits = 0
+    for actor in actors.get_all_level_actors():
+        if str(actor.get_folder_path()) == "Road/Beach":
+            actors.destroy_actor(actor)
+        elif actor.get_actor_label().startswith("road_asphalt_"):
+            centre, radius = actor.get_actor_bounds(False)
+            if (
+                centre.x - radius.x < 100000
+                and centre.x + radius.x > 82000
+                and centre.y - radius.y < beach.END * 100
+                and centre.y + radius.y > beach.START * 100
+                and centre.z - radius.z < 500
+            ):
+                actor.modify()
+                actor.static_mesh_component.set_material(0, surface)
+                hits += 1
+    if not hits:
+        raise RuntimeError("no asphalt beneath West Lakefront beach")
+    drift = lib.mesh_actor(bank, label="Strand", folder="Road/Beach", materials={0: surface})
+    drift.set_actor_enable_collision(False)
+    grass = lib.Instances("Road/Beach")
+    variants = [
+        unreal.load_asset(f"/Game/Megascans/coast/marram_grass/SM_marram_grass_Var{v}")
+        for v in "ABCDEFGH"
+    ]
+    for where, index, yaw, scale in tufts:
+        grass.add(variants[index], where, yaw, scale)
+    grass.commit()
+    log(f"beach: {hits} road pieces, {len(tufts)} marram tufts")
+
+
+def road_material(beach=False):
     """The island's Megascans asphalt, world-mapped, darkened for the bike path."""
     saved = _saved(f"{FOLDER}/Road/M_ClimbRoad")
     if saved is not None:
         return saved
-    g = lib.Graph("M_ClimbRoad", f"{FOLDER}/Road")
+    g = lib.Graph("M_BeachRoad" if beach else "M_ClimbRoad", f"{FOLDER}/Road", in_place=beach)
     tile = island.tile_cm("urban", "asphalt_road")
     d, n, m = (island.ms_texture("urban", "asphalt_road", k) for k in ("D", "N", "M"))
     uv = g.world_uv(tile)
@@ -1375,6 +1457,8 @@ def road_material():
     fresh_white = g.lerp(g.const(LINE_FRESH), g.const(LINE_WHITE), wear)
     colour = g.lerp(colour, fresh_white, paint)
     rough = g.lerp(rough, g.const(0.7), paint)
+    if beach:
+        colour, rough, normal = beach_finish(g, across, colour, rough, normal)
     colour, rough, normal = _wet_road(g, colour, rough, normal)
     g.output(colour, normal, rough, specular=0.28, ao=g.mask(masks, "r"))
     g.material.set_editor_property("used_with_nanite", True)
@@ -2976,6 +3060,17 @@ def main():
     """The build as steps. Each yield hands the editor frames (GAP, or the number yielded) before
     the next step."""
     log(f"stage {STAGE}")
+    strand = None
+    if LEVEL == "/Game/World/L_World" and STAGE in ("all", "dress", "beach") and _want("roads"):
+        island.FOLDER = FOLDER
+        strand = yield from beach_assets()
+        if STAGE == "beach":
+            world = open_level()
+            yield
+            dress_beach(*strand)
+            yield
+            save(world)
+            return
     if STAGE not in ("all", "ground", "dress", "stills", "feet"):
         raise RuntimeError(f"OC_STAGE {STAGE!r}: use all, ground, dress, stills or feet")
     if STAGE == "feet":  # only where each tree's trunk stands in its mesh (tree_foot), logged
@@ -3048,6 +3143,8 @@ def main():
     yield
     if _want("roads"):
         yield from _dress_roads(road, path, trail, rounds, dressing, water, horizon)
+        if strand:
+            dress_beach(*strand)
         save(world)
         _save_stamp("roads", hashes["roads"])
         yield
