@@ -1729,6 +1729,12 @@ void ARidePawn::ReadCommandLine()
 		LookYaw = FMath::Clamp(Yaw, -110.f, 110.f);
 		LookYawTarget = LookYaw;
 	}
+	// Hold a downward glance for close-ups of the cockpit, within the mouse-look limits.
+	if (float Pitch = 0.f; FParse::Value(Line, TEXT("RideLookPitch="), Pitch))
+	{
+		LookPitch = FMath::Clamp(Pitch, -45.f, 35.f);
+		LookPitchTarget = LookPitch;
+	}
 	// For stills of the arms over the bars: how far RiderArms tips back (degrees); below 0, no arms.
 	if (FParse::Value(Line, TEXT("RideEffort="), PinnedEffort))
 	{
