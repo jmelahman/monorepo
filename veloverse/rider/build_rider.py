@@ -3304,8 +3304,26 @@ def straighten_hem(rider):
 
 def shape_upper_arms(mesh, rig):
     """Shape the sleeve and bare arm together, without moving the elbow or shoulder."""
+    # The original rings are up to 30 mm apart, leaving a corner at the peak
+    # in stereo. Interpolate the existing UVs and weights before shaping.
+    upper = vertex_weights(mesh, ["upperarm_l", "upperarm_r"]).max(axis=1)
+    bm = bmesh.new()
+    bm.from_mesh(mesh.data)
+    edges = [
+        e
+        for e in bm.edges
+        if e.calc_length() > 0.012 and all(upper[v.index] > 0.8 for v in e.verts)
+    ]
+    split = bmesh.ops.subdivide_edges(bm, edges=edges, cuts=2, use_grid_fill=True)
+    new = [v for v in split["geom_split"] if isinstance(v, bmesh.types.BMVert)]
+    faces = {f for v in new for f in v.link_faces if len(f.verts) > 3}
+    bmesh.ops.triangulate(bm, faces=list(faces))
+    bm.to_mesh(mesh.data)
+    bm.free()
+    mesh.data.update()
+
     co = mesh_co(mesh, world=False)
-    for s, _side in SIDES:
+    for s, side in SIDES:
         name = f"upperarm_{s}"
         bone = rig.data.bones[name]
         elbow = np.array(bone.tail_local)
@@ -3321,16 +3339,26 @@ def shape_upper_arms(mesh, rig):
         along = delta @ axis
         radial = delta - along[:, None] * axis
         radial /= np.maximum(np.linalg.norm(radial, axis=1, keepdims=True), 1e-6)
-        facing = radial @ front
+        outer = side * np.cross(axis, front)
 
-        # A short anterior belly tapering into the elbow, with a shallow
-        # hollow on either flank. Flatten the longer rear sweep under the kit.
-        belly = ridge(along - 0.097, 0.050) * smoothstep(0.12, 0.95, facing)
-        rear = ridge(along - 0.125, 0.085) * smoothstep(0.0, 0.90, -facing)
-        flank = ridge(along - 0.092, 0.070) * ridge(facing - 0.15, 0.36)
-        fade = smoothstep(0.015, 0.055, along) * (1 - smoothstep(0.15, 0.21, along))
-        scale = 0.75 if FEMALE else 1.0
-        move = scale * weight[arm] * fade * (0.006 * belly - 0.009 * rear - 0.003 * flank)
+        def lobe(degrees, width, front=front, outer=outer, radial=radial):
+            angle = math.radians(degrees)
+            direction = math.cos(angle) * front + math.sin(angle) * outer
+            return np.exp((radial @ direction - 1) / (1 - math.cos(math.radians(width))))
+
+        # After cockpit grip roll, front is nearly tangent to the inner outline
+        # on the drops. Wrap the peak onto the visible face, then hollow the
+        # boundary with the triceps. The tucked TT elbows expose the medial
+        # face instead, so carry the belly round that side more softly.
+        peak = ridge(along - 0.132, np.where(along < 0.132, 0.046, 0.064))
+        belly = 0.0125 * lobe(12, 51) + 0.005 * lobe(-109, 46)
+        groove = 0.003 * lobe(69, 28) + 0.002 * lobe(-59, 24)
+        tendon = ridge(along - 0.059, 0.031) * lobe(5, 55)
+        rear = ridge(along - 0.160, 0.082) * lobe(165, 67)
+        fade = smoothstep(0.015, 0.050, along) * (1 - smoothstep(0.18, 0.235, along))
+        scale = 0.80 if FEMALE else 1.0
+        hollow = ridge(along - 0.125, 0.070) * groove
+        move = scale * weight[arm] * fade * (peak * belly - hollow - 0.0035 * tendon - 0.012 * rear)
         co[arm] += move[:, None] * radial
     mesh.data.vertices.foreach_set("co", co.astype(np.float32).ravel())
     mesh.data.update()
