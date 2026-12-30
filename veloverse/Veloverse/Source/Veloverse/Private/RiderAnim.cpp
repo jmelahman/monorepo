@@ -262,7 +262,7 @@ bool FRiderAnimProxy::Evaluate(FPoseContext& Output)
 	}
 	if (bBones && bCockpit)
 	{
-		R::SettleShoulders(Rider, {Rest(R::UpperArmL), Rest(R::UpperArmR)});
+		R::SettleShoulders(Rider, {Rest(R::UpperArmL), Rest(R::UpperArmR)}, Layer.Tune);
 	}
 	if (bLayer)
 	{

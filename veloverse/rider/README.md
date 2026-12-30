@@ -383,6 +383,14 @@ others as fake-user actions. The FBX exports all four as takes named `Armature|<
   knees bend 34–84°. Hide the head and legs in the game (`render_game_cockpit.png` shrinks
   the `head` bone to a point for the same reason). Don't blend `Cockpit` with the efforts.
 
+**Looking down in Unreal:** the folded take is visible well outside that fixed camera crop in
+free look and VR. Both use the same runtime correction in `RiderAnim.cpp`, even with motion off.
+Before IK, `SettleShoulders` shares the shoulder twist with the clavicles. On TT it first pivots
+the chest 40° around the shoulder line to clear the tucked sleeves without moving the arms.
+After IK, `RollForearms` shares grip roll across the upper arm, forearm and wrist, with or
+without gloves. The grip and finger pose stay fixed. To inspect the right cuff and sleeve,
+use `-RideView=1 -RideLookPitch=-26 -RideLookYaw=32` in a daylight ride.
+
 **Driving it from power in Unreal:** import the takes as three animation sequences and put
 them in a 1D blend space on W/kg, for example Easy at 1.5, Pedal at 3.0 and Hard at 5.0.
 Scale the play rate by cadence / 30, since one loop is one revolution over two seconds at 30 fps. Keep every

@@ -471,12 +471,13 @@ struct FTune
 	// hinge is from the way the take's arm bows; and how far the shoulders sink under the view, cm.
 	double Swing = 0.0, Hinge = 0.0, Sink = 0.0;
 	double Pads = 0.0; // 1 where arm rests hold the elbows, and the shoulder blades take up the body's movement
-	double BareDrop = 0.0; // cm a bare arm sinks at the elbow: rolled, its flat side lies on the rest
+	double BareDrop = 0.0; // cm a rolled forearm sinks to seat its flat side on the rest
+	double Unfold = 0.0; // degrees to lift the folded chest toward upright around the shoulder line
 };
 inline constexpr FTune RoadTune{1.0, 1.0, 14.0};
 inline constexpr FTune AeroTune{0.4, 0.4, 5.0, false, 0.0, 0.0, 0.0, 1.0};
 inline constexpr FTune CockpitTune{0.55, 1.0, 9.0, true}; // the folded shoulders stay out of the frame
-inline constexpr FTune AeroCockpitTune{0.3, 0.4, 5.0, true, -140.0, 120.0, 6.0, 0.0, 0.5};
+inline constexpr FTune AeroCockpitTune{0.3, 0.4, 5.0, true, -140.0, 120.0, 6.0, 0.0, 0.5, 40.0};
 
 // Turns a bone about its own joint, or moves it, with every bone below it.
 inline void Move(FPose& P, int Bone, const FRot& R, const FVec& Shift = {})
@@ -836,8 +837,26 @@ inline double TwistOf(const FPose& P, int Child, const FRot& AtRest)
 // The folded take winds the sleeve around the shoulder. Share that roll with the clavicle
 // before IK, while the take is still at its fixed grip (a reach can cross the +/-180 seam).
 // Rotate about the collarbone itself so neither end nor any child in component space moves.
-inline void SettleShoulders(FPose& P, const FRot (&UpperAtRest)[2])
+inline void SettleShoulders(FPose& P, const FRot (&UpperAtRest)[2], const FTune& Tune)
 {
+	// With both elbows tucked into the TT pads, the horizontal chest folds through
+	// the sleeves. Pivot the body away from the arms about the shoulder line. Both
+	// sockets stay put; the arms keep the take's pad and grip contacts for IK.
+	if (Tune.Unfold != 0.0)
+	{
+		const FVec Pivot = P[UpperArmL].At;
+		const FRot Lift = About(Unit(P[UpperArmR].At - Pivot, {0.0, 1.0, 0.0}), -Tune.Unfold * Rad);
+		for (int I = 0; I < BoneCount; ++I)
+		{
+			if ((I >= UpperArmL && I <= HandL) || (I >= UpperArmR && I <= HandR))
+			{
+				continue;
+			}
+			P[I].At = Pivot + Lift * (P[I].At - Pivot);
+			P[I].Rot = (Lift * P[I].Rot).Normal();
+		}
+	}
+
 	for (int S = 0; S < 2; ++S)
 	{
 		const int Upper = S ? UpperArmR : UpperArmL;

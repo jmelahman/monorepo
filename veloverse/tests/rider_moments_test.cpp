@@ -365,8 +365,13 @@ struct FView
 	{
 		const int Frame = bOver ? 0 : int(std::lround(Ride.In.Crank / (2.0 * Pi) * TakeFrames)) % TakeFrames;
 		Was = Take(Fit, bOver ? 3 : 1, Frame);
+		const FContacts Held = ContactsOf(Was), Other = ContactsOf(Take(Fit, bOver ? 1 : 3, 0));
+		if (bOver)
+		{
+			SettleShoulders(Was, UpperAtRest, Tune());
+		}
+		// Measure the movement against the settled grip, not the folded source take.
 		FPose P = Was;
-		const FContacts Held = ContactsOf(P), Other = ContactsOf(Take(Fit, bOver ? 1 : 3, 0));
 		Fingers = Solve(P, Held, Ride.Rider.Offsets(Ride.In), 0.0, Tune(), &Other);
 		return P;
 	}

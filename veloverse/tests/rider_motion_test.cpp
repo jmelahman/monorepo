@@ -162,7 +162,12 @@ static void BareArms()
 						In.Effort = std::min(Which, 2);
 						In.Crank = 2.0 * Pi * Frame / TakeFrames;
 						FPose Was = Take(Fit, Which, Frame);
-						Solve(Was, ContactsOf(Was), M.Offsets(In), Steer, Tune);
+						const FContacts HeldOn = ContactsOf(Was);
+						if (Seat)
+						{
+							SettleShoulders(Was, UpperAtRest, Tune);
+						}
+						Solve(Was, HeldOn, M.Offsets(In), Steer, Tune);
 						FPose P = Was;
 						RollForearms(P, HandAtRest, {Tune.BareDrop, Tune.BareDrop}, Tune.bOver);
 						for (int S = 0; S < 2; ++S)
@@ -200,12 +205,11 @@ static void BareArms()
 // both the shoulders and wrists even when all procedural motion is off.
 static void CockpitArms()
 {
-	constexpr FRot UpperAtRest[2] = {{0.02088, 0.01197, 0.34147, 0.93959}, {0.02088, -0.01197, -0.34147, 0.93959}};
 	for (int Fit = 0; Fit < Fits; ++Fit)
 	{
 		const FPose Was = Take(Fit, 3, 0);
 		FPose P = Was;
-		SettleShoulders(P, UpperAtRest);
+		SettleShoulders(P, UpperAtRest, IsAero(Fit) ? AeroCockpitTune : CockpitTune);
 		const double Drop = IsAero(Fit) ? AeroCockpitTune.BareDrop : 0.0;
 		RollForearms(P, HandAtRest, {Drop, Drop}, true);
 		std::printf("-- %s cockpit\n", FitNames[Fit]);
@@ -216,7 +220,7 @@ static void CockpitArms()
 			{
 				return AngleBetween(Pose[Upper].Rot, Pose[Upper - 1].Rot * UpperAtRest[S].Normal());
 			};
-			Check(Shoulder(P) < Shoulder(Was) - 30.0, "less shoulder compression, degrees", Shoulder(P));
+			Check(Shoulder(P) < Shoulder(Was) - 30.0 && Shoulder(P) < 115.0, "less shoulder compression, degrees", Shoulder(P));
 			Check(std::abs(TwistOf(P, Hand, HandAtRest[S])) < 31.0, "wrist roll, degrees", TwistOf(P, Hand, HandAtRest[S]));
 			Check(Length(P[Hand].At - Was[Hand].At) < 1e-6 && AngleBetween(P[Hand].Rot, Was[Hand].Rot) < 1e-4,
 			      "the glove stays on the grip");
