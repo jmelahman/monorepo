@@ -488,7 +488,8 @@ RAW_NODES = {
     "FJORD_N": (-50.0, -6650.0),
     "FROST_S": (3050.0, -3550.0),
     "FROST_VAL": (3450.0, -4550.0),
-    "FROST_BAY": (4350.0, -4850.0),
+    # Leave room for the gorge to climb to the PASS-FROST_E road, 240 m above the bend.
+    "FROST_BAY": (4140.0, -4550.0),
     "FROST_E": (5900.0, -4900.0),
 }
 

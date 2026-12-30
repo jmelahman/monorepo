@@ -57,3 +57,21 @@ def test_built_world_has_ground_under_its_roads():
         pytest.skip(f"no built world at {src}")
     found = road_ground.built_holes(src)
     assert not found, road_ground.describe(found)
+
+
+def test_frost_bay_banks_leave_sky_above_both_legs(tmp_path, monkeypatch):
+    mwl = world(tmp_path, monkeypatch)
+    # Two approaches across a 250 m high massif. The outer foot of the
+    # mountain and the ridge between them must both recede from the road.
+    x = np.arange(-400, 401)
+    legs = [np.column_stack((x, np.full_like(x, y), np.full_like(x, 150))) for y in (-56, 56)]
+    h = np.full((mwl.RES, mwl.RES), 400.0, np.float32)
+    mwl.frost_gorge(h, legs)
+    mid = mwl.RES // 2
+    y = mwl.coords(np.arange(mid - 32, mid + 33))
+    d = np.abs(np.abs(y) - 56)
+    section = h[mid - 32 : mid + 33, mid]
+    assert np.all(section <= 150 + d * 0.9 + 1)
+    assert section[32] > 165  # a low spur, not a flat floor
+    assert np.max(np.abs(np.diff(section))) < 1.5 * mwl.SPACING
+    assert h[mid + 100, mid] == 400

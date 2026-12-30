@@ -320,6 +320,31 @@ def carve(h, line, bridge, closed=True, raised=None):
     return dist_all
 
 
+def frost_gorge(h, legs):
+    """Open the bay valley through the massif, beyond the ordinary road cut.
+
+    Take the lower of the two banks, not the last road carved: the returning
+    leg mustn't build a spine back up between the two. Vary the width along
+    the valley and break the slope into snow shelves and rock outcrops.
+    """
+    reach = 540.0
+    for line in legs:
+        xy = line[:, :2]
+        lo = np.floor((xy.min(axis=0) - reach) / SPACING + HALF).astype(int)
+        hi = np.ceil((xy.max(axis=0) + reach) / SPACING + HALF).astype(int)
+        cols, rows = (slice(max(0, a), min(RES, b)) for a, b in zip(lo, hi, strict=True))
+        x, y = np.meshgrid(coords(np.arange(RES)[cols]), coords(np.arange(RES)[rows]))
+        d, j = cKDTree(xy).query(np.stack([x, y], axis=-1))
+        width = mi.fbm(x, y, 135, 3, SEED + 71) - 0.5
+        rise = np.maximum(d - 16 - 24 * width, 0) * 0.72
+        # Warp the strata so ledges peter out rather than tracing the road.
+        strata = rise + 30 * (mi.fbm(x, y, 95, 3, SEED + 72) - 0.5)
+        rise += mi.smoothstep(0, 18, rise) * 3.5 * np.sin(strata / 6)
+        bank = ndimage.gaussian_filter(line[j, 2] + rise, 0.8)
+        patch = h[rows, cols]
+        patch -= np.maximum(patch - bank, 0) * (1 - mi.smoothstep(400, reach, d))
+
+
 def clear_road(h, line, below=0.1, rounds=CLEAR_ROUNDS, closed=True):
     """Lowers the ground wherever it would show through the road: carve() sets each sample to
     its nearest road point's height, but on bends the bilinear ground between 14 m samples rose
@@ -2627,6 +2652,8 @@ def main():
     rings = {n: pad_ring(net, n, pads[n]) for n in pads}
     print(f"junction pads: {len(pads)}, {sum(p.area for p in pads.values()):.0f} m2", flush=True)
     raise_by = edge_raise(net)
+    # Shape the valley first so the pass road keeps its own supporting bank.
+    frost_gorge(h, [net.edges[i].xyz for i, _ in net.incident("FROST_BAY")])
     dist = None
     for eid, e in net.edges.items():
         d = carve(h, e.xyz, e.bridge, closed=False, raised=raise_by[eid])
