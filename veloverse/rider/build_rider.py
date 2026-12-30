@@ -3350,15 +3350,15 @@ def shape_upper_arms(mesh, rig):
         # on the drops. Wrap the peak onto the visible face, then hollow the
         # boundary with the triceps. The tucked TT elbows expose the medial
         # face instead, so carry the belly round that side more softly.
-        peak = ridge(along - 0.132, np.where(along < 0.132, 0.046, 0.064))
-        belly = 0.0125 * lobe(12, 51) + 0.005 * lobe(-109, 46)
-        groove = 0.003 * lobe(69, 28) + 0.002 * lobe(-59, 24)
+        peak = ridge(along - 0.126, 0.045)
+        belly = 0.014 * lobe(9, 49) + 0.005 * lobe(-109, 46)
+        groove = 0.004 * lobe(66, 24) + 0.002 * lobe(-59, 24)
         tendon = ridge(along - 0.059, 0.031) * lobe(5, 55)
         rear = ridge(along - 0.160, 0.082) * lobe(165, 67)
         fade = smoothstep(0.015, 0.050, along) * (1 - smoothstep(0.18, 0.235, along))
         scale = 0.80 if FEMALE else 1.0
-        hollow = ridge(along - 0.125, 0.070) * groove
-        move = scale * weight[arm] * fade * (peak * belly - hollow - 0.0035 * tendon - 0.012 * rear)
+        hollow = ridge(along - 0.119, 0.060) * groove
+        move = scale * weight[arm] * fade * (peak * belly - hollow - 0.004 * tendon - 0.012 * rear)
         co[arm] += move[:, None] * radial
     mesh.data.vertices.foreach_set("co", co.astype(np.float32).ravel())
     mesh.data.update()
