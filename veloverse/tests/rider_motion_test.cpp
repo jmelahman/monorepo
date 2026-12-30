@@ -139,8 +139,7 @@ static void Crossing()
 	}
 }
 
-// With no gloves on, the forearms roll half way with the hands (RollForearms): the hands stay on the
-// bars, and the wrist is left half the twist to crease the skin with.
+// Bare hands in Chase and all cockpit grips share the twist without moving the hands.
 static void BareArms()
 {
 	for (int Fit = 0; Fit < Fits; ++Fit)
@@ -148,7 +147,7 @@ static void BareArms()
 		for (int Seat = 0; Seat < 2; ++Seat)
 		{
 			const FTune Tune = Seat ? (IsAero(Fit) ? AeroCockpitTune : CockpitTune) : (IsAero(Fit) ? AeroTune : RoadTune);
-			double Held = 0.0, Turned = 0.0, Stretch = 0.0, Most = 0.0, Left = 0.0, Half = 0.0, Sunk = 0.0, Level = 0.0;
+			double Held = 0.0, Turned = 0.0, Stretch = 0.0, Most = 0.0, Left = 0.0, ShareError = 0.0, Sunk = 0.0, Level = 0.0;
 			for (int Which = Seat ? 3 : 0; Which < (Seat ? 4 : 3); ++Which)
 			{
 				for (int Frame = 0; Frame < TakeFrames; ++Frame)
@@ -165,7 +164,7 @@ static void BareArms()
 						FPose Was = Take(Fit, Which, Frame);
 						Solve(Was, ContactsOf(Was), M.Offsets(In), Steer, Tune);
 						FPose P = Was;
-						RollForearms(P, HandAtRest, {Tune.BareDrop, Tune.BareDrop});
+						RollForearms(P, HandAtRest, {Tune.BareDrop, Tune.BareDrop}, Tune.bOver);
 						for (int S = 0; S < 2; ++S)
 						{
 							const int Hand = S ? HandR : HandL;
@@ -174,7 +173,7 @@ static void BareArms()
 							Turned = std::max(Turned, AngleBetween(P[Hand].Rot, Was[Hand].Rot));
 							Most = std::max(Most, std::abs(Before));
 							Left = std::max(Left, std::abs(After));
-							Half = std::max(Half, std::abs(After - 0.5 * Before));
+							ShareError = std::max(ShareError, std::abs(After - Before / (Seat ? 3.0 : 2.0)));
 							for (int Bone : {Hand, Hand - 1})
 							{
 								Stretch = std::max(Stretch, std::abs(Length(P[Bone].At - P[Bone - 1].At) -
@@ -190,15 +189,50 @@ static void BareArms()
 			std::printf("-- %s%s, bare arms, hands turned %.0f degrees\n", FitNames[Fit], Seat ? " cockpit" : "", Most);
 			Check(Held < 1e-6 && Turned < 1e-4, "bare hands stay on the bars, cm", Held);
 			Check(Most > 25.0 && Left < 50.0, "the wrist's twist is shared out, degrees left", Left);
-			Check(Half < 3.0, "half of it, degrees off", Half);
+			Check(ShareError < 3.0, "wrist retains its share, degrees off", ShareError);
 			Check(Stretch < 1e-6, "no arm bone stretches, cm", Stretch);
 			Check(Level < 0.1, "the elbows sink on to the rests, or stay, cm", Sunk);
 		}
 	}
 }
 
+// Bind rotations against the clavicles, from the common rig. The folded cockpit winds
+// both the shoulders and wrists even when all procedural motion is off.
+static void CockpitArms()
+{
+	constexpr FRot UpperAtRest[2] = {{0.02088, 0.01197, 0.34147, 0.93959}, {0.02088, -0.01197, -0.34147, 0.93959}};
+	for (int Fit = 0; Fit < Fits; ++Fit)
+	{
+		const FPose Was = Take(Fit, 3, 0);
+		FPose P = Was;
+		SettleShoulders(P, UpperAtRest);
+		const double Drop = IsAero(Fit) ? AeroCockpitTune.BareDrop : 0.0;
+		RollForearms(P, HandAtRest, {Drop, Drop}, true);
+		std::printf("-- %s cockpit\n", FitNames[Fit]);
+		for (int S = 0; S < 2; ++S)
+		{
+			const int Hand = S ? HandR : HandL, Upper = Hand - 2;
+			const auto Shoulder = [&](const FPose& Pose)
+			{
+				return AngleBetween(Pose[Upper].Rot, Pose[Upper - 1].Rot * UpperAtRest[S].Normal());
+			};
+			Check(Shoulder(P) < Shoulder(Was) - 30.0, "less shoulder compression, degrees", Shoulder(P));
+			Check(std::abs(TwistOf(P, Hand, HandAtRest[S])) < 31.0, "wrist roll, degrees", TwistOf(P, Hand, HandAtRest[S]));
+			Check(Length(P[Hand].At - Was[Hand].At) < 1e-6 && AngleBetween(P[Hand].Rot, Was[Hand].Rot) < 1e-4,
+			      "the glove stays on the grip");
+			for (int Bone : {Upper, Hand - 1})
+			{
+				const FVec Local = Was[Bone].Rot.Inverse() * (Was[Bone + 1].At - Was[Bone].At);
+				const double Error = Length(P[Bone].At + P[Bone].Rot * Local - P[Bone + 1].At);
+				Check(Error < 1e-5, "joint stays at the end of its bone, cm", Error);
+			}
+		}
+	}
+}
+
 int main()
 {
+	CockpitArms();
 	Aerobars();
 	Crossing();
 	BareArms();

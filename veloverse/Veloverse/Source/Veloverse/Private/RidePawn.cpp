@@ -5354,7 +5354,10 @@ void ARidePawn::PoseBike()
 			// RiderMotion.h moves the shoulders and elbows instead, about hands locked to the bars.
 			FRiderLayer Over = Layer;
 			Over.bOn = bArmsCockpit && ArmsTilt == 0.f && Layer.Offsets.bActive;
-			Over.Tune = bAero ? Veloverse::Rider::AeroCockpitTune : Veloverse::Rider::CockpitTune;
+			if (bArmsCockpit)
+			{
+				Over.Tune = bAero ? Veloverse::Rider::AeroCockpitTune : Veloverse::Rider::CockpitTune;
+			}
 			SyncRiderPose(RiderArms, bArmsCockpit ? 0.f : At, bArmsCockpit ? 0.f : Effort, Over);
 		}
 		if (RiderArms && bArmsCockpit && ArmsTilt == 0.f && Layer.Offsets.bActive)

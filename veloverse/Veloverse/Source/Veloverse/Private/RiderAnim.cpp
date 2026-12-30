@@ -216,7 +216,9 @@ bool FRiderAnimProxy::Evaluate(FPoseContext& Output)
 	const float High = At - float(Low); // the weight of the next effort up
 	FAnimationPoseData Out(Output);
 	SampleLooping(Takes[Low], Time, LoopLength, Out);
-	const bool bBones = (Layer.bOn || Layer.bBare) && FindBones(Output.Pose.GetBoneContainer());
+	const bool bCockpit = Layer.Tune.bOver;
+	const bool bRoll = Layer.bBare || bCockpit;
+	const bool bBones = (Layer.bOn || bRoll) && FindBones(Output.Pose.GetBoneContainer());
 	const bool bLayer = Layer.bOn && bBones;
 	R::FPose Rider;
 	R::FContacts On;
@@ -247,6 +249,21 @@ bool FRiderAnimProxy::Evaluate(FPoseContext& Output)
 			Gather(Output.Pose, Bones, Rider);
 		}
 	}
+	// The cockpit has one fixed take. Even with motion disabled (including VR), its
+	// shoulder and wrist weights need the roll correction, gloves or not.
+	const auto Rest = [&](int32 Bone)
+	{
+		const FQuat Q = Output.Pose.GetBoneContainer().GetRefPoseTransform(Bones[Bone]).GetRotation();
+		return R::FRot{Q.X, Q.Y, Q.Z, Q.W};
+	};
+	if (bBones && !bLayer)
+	{
+		Gather(Output.Pose, Bones, Rider);
+	}
+	if (bBones && bCockpit)
+	{
+		R::SettleShoulders(Rider, {Rest(R::UpperArmL), Rest(R::UpperArmR)});
+	}
 	if (bLayer)
 	{
 		const R::FAct& Act = Layer.Offsets.Act;
@@ -270,22 +287,14 @@ bool FRiderAnimProxy::Evaluate(FPoseContext& Output)
 			R::Solve(Rider, On, Layer.Offsets, Layer.Steer, Layer.Tune);
 		}
 	}
-	if (Layer.bBare && bBones)
+	if (bRoll && bBones)
 	{
-		if (!bLayer)
-		{
-			Gather(Output.Pose, Bones, Rider);
-		}
-		const FBoneContainer& Container = Output.Pose.GetBoneContainer();
-		R::FRot AtRest[2];
 		double Drop[2];
 		for (int32 S = 0; S < 2; ++S)
 		{
-			const FQuat Hand = Container.GetRefPoseTransform(Bones[S == 0 ? R::HandL : R::HandR]).GetRotation();
-			AtRest[S] = {Hand.X, Hand.Y, Hand.Z, Hand.W};
 			Drop[S] = Layer.Tune.BareDrop * (bLayer ? R::OnRest(Layer.Offsets, S) : 1.0);
 		}
-		R::RollForearms(Rider, AtRest, Drop);
+		R::RollForearms(Rider, {Rest(R::HandL), Rest(R::HandR)}, Drop, bCockpit);
 	}
 	if (bBones)
 	{

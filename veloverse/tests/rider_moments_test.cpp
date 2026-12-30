@@ -558,7 +558,7 @@ static void BareArms()
 						const FPose P = View.Pose(Ride, F, Base);
 						const FOffsets O = Ride.Rider.Offsets(Ride.In);
 						FPose Q = P;
-						RollForearms(Q, HandAtRest, {Rest * OnRest(O, 0), Rest * OnRest(O, 1)});
+						RollForearms(Q, HandAtRest, {Rest * OnRest(O, 0), Rest * OnRest(O, 1)}, View.bOver);
 						for (int S = 0; S < 2; ++S)
 						{
 							const int Hand = S ? HandR : HandL, Fore = Hand - 1;

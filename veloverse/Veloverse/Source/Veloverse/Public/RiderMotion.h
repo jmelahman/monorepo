@@ -824,14 +824,28 @@ inline FHands Solve(FPose& P, const FContacts& Held, const FOffsets& O, double S
 	return Fingers;
 }
 
-// How far a hand is turned about its forearm from the way the mesh was made, degrees. AtRest is the
-// hand's turn against the forearm there.
-inline double TwistOf(const FPose& P, int Hand, const FRot& AtRest)
+// Twist of a child about its parent's axis, in degrees relative to the mesh's bind pose.
+inline double TwistOf(const FPose& P, int Child, const FRot& AtRest)
 {
-	const FRot Fore = P[Hand - 1].Rot.Inverse();
-	const FVec Along = Unit(Fore * (P[Hand].At - P[Hand - 1].At), {1.0, 0.0, 0.0});
-	const FRot Off = Fore * P[Hand].Rot * AtRest.Inverse();
+	const FRot Parent = P[Child - 1].Rot.Inverse();
+	const FVec Along = Unit(Parent * (P[Child].At - P[Child - 1].At), {1.0, 0.0, 0.0});
+	const FRot Off = Parent * P[Child].Rot * AtRest.Inverse();
 	return std::remainder(2.0 * std::atan2(Dot({Off.X, Off.Y, Off.Z}, Along), Off.W), 2.0 * Pi) / Rad;
+}
+
+// The folded take winds the sleeve around the shoulder. Share that roll with the clavicle
+// before IK, while the take is still at its fixed grip (a reach can cross the +/-180 seam).
+// Rotate about the collarbone itself so neither end nor any child in component space moves.
+inline void SettleShoulders(FPose& P, const FRot (&UpperAtRest)[2])
+{
+	for (int S = 0; S < 2; ++S)
+	{
+		const int Upper = S ? UpperArmR : UpperArmL;
+		FBone& Collar = P[Upper - 1];
+		const FVec Axis = Unit(P[Upper].At - Collar.At, {0.0, 1.0, 0.0});
+		const double Twist = TwistOf(P, Upper, UpperAtRest[S]);
+		Collar.Rot = (About(Axis, 0.5 * Twist * Rad) * Collar.Rot).Normal();
+	}
 }
 
 // How far an arm still lies on its aerobar rest, 0..1: none on the base bar or with its hand away.
@@ -840,12 +854,11 @@ inline double OnRest(const FOffsets& O, int S)
 	return O.bActive ? 1.0 - std::max(std::clamp(O.Base[S], 0.0, 1.0), std::clamp(4.0 * O.Act.U[S], 0.0, 1.0)) : 1.0;
 }
 
-// Shares each hand's twist with its forearm, as a real one turns along its whole length. The skin
-// takes all of it within a centimetre of the wrist otherwise, and creases: a glove's cuff hides that,
-// a bare arm can't. More than half puckers the elbow instead. The hands stay where they are; Drop
-// lowers the elbows, cm, with the upper arms.
-inline constexpr double BareRoll = 0.5;
-inline void RollForearms(FPose& P, const FRot (&AtRest)[2], const double (&Drop)[2])
+// The wrist weights cross from forearm to hand within 12 mm either side of the joint.
+// Spread the grip roll up the arm instead of pinching that ring. Over the bars the biceps
+// take a share too, so the extra forearm rotation doesn't simply move the crease to the
+// elbow. The hands stay fixed; Drop seats the turned forearms on the TT pads (cm).
+inline void RollForearms(FPose& P, const FRot (&AtRest)[2], const double (&Drop)[2], bool bOver = false)
 {
 	for (int S = 0; S < 2; ++S)
 	{
@@ -855,9 +868,15 @@ inline void RollForearms(FPose& P, const FRot (&AtRest)[2], const double (&Drop)
 		const FVec Out = Unit(Was, {-1.0, 0.0, 0.0});
 		const FVec Now = Unit(Was - FVec{0.0, 0.0, Drop[S]}, Out);
 		const FVec Shift = Now * Length(Was) - Was;
-		P[Fore].Rot = (About(Now * -1.0, BareRoll * Twist * Rad) * Between(Out, Now) * P[Fore].Rot).Normal();
+		P[Fore].Rot = (About(Now * -1.0, (bOver ? 2.0 / 3.0 : 0.5) * Twist * Rad) * Between(Out, Now) * P[Fore].Rot).Normal();
 		P[Fore].At = P[Fore].At + Shift;
-		P[Fore - 1].At = P[Fore - 1].At + Shift;
+		FBone& Upper = P[Fore - 1];
+		Upper.At = Upper.At + Shift;
+		if (bOver)
+		{
+			const FVec Axis = Unit(P[Fore].At - Upper.At, Out);
+			Upper.Rot = (About(Axis, Twist * Rad / 3.0) * Upper.Rot).Normal();
+		}
 	}
 }
 } // namespace Veloverse::Rider
