@@ -973,6 +973,7 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		SmoothSurfFocus += (TargetSurfFocus - SmoothSurfFocus) * PanSlew;
 		SmoothSurfDist += (OceanDistM - SmoothSurfDist) * BedSlew;
 		SmoothBirds += (TargetBirds - SmoothBirds) * BedSlew;
+		SmoothSand += (Cur.Sand - SmoothSand) * SlowSlew;
 		SmoothOffRoad += (TargetOffRoad - SmoothOffRoad) * SlowSlew;
 		SmoothRain += (TargetRain - SmoothRain) * BedSlew;
 		SmoothWet += (TargetWet - SmoothWet) * BedSlew;
@@ -1008,9 +1009,11 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		const float TireIn = 0.5f * (PL + PR);
 		TireBp += TireF * (TireIn - TireLp - 0.85f * TireBp);
 		TireLp += TireF * TireBp;
-		const float TireGain = 0.14f * FMath::Clamp(SmoothSpeed / 8.f, 0.f, 1.2f) * SmoothWind;
+		const float TireGain = (0.14f - 0.08f * SmoothSand) * FMath::Clamp(SmoothSpeed / 8.f, 0.f, 1.2f) * SmoothWind;
 
-		float GravelSample = 0.f;
+		// A soft continuous swish of grains rather than gravel impacts.
+		SandBed += 0.18f * (TireIn - SandBed);
+		float GravelSample = (SandBed - TireLp) * 0.18f * SmoothSand * FMath::Clamp(SmoothSpeed / 7.f, 0.f, 1.2f);
 		if (SmoothOffRoad > 0.01f && SmoothSpeed > 0.5f)
 		{
 			GravelBed = 0.962f * GravelBed + 0.038f * TireIn;
@@ -1022,7 +1025,7 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 			GravelEnv *= 0.986f;
 			const float CadMod = 0.86f + 0.14f * FMath::Sin(static_cast<float>(TimeSec * 4.5));
 			const float DirtMix = (GravelBed * 0.55f + GravelBp * 0.75f) * CadMod;
-			GravelSample = DirtMix * 0.20f * SmoothOffRoad * FMath::Clamp(SmoothSpeed / 7.f, 0.f, 1.2f);
+			GravelSample += DirtMix * 0.20f * SmoothOffRoad * FMath::Clamp(SmoothSpeed / 7.f, 0.f, 1.2f);
 		}
 
 		// 3. Road Freehub Ratchet (crisp damped clicks per wheel rev when genuinely coasting)
@@ -1149,7 +1152,7 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 			{
 				float Tl = 0.f, Tr = 0.f;
 				TireAsphalt.Sample(Rate, Tl, Tr);
-				const float G = 0.24f * SpdGain * (1.f - SmoothOffRoad);
+				const float G = 0.24f * SpdGain * (1.f - SmoothOffRoad) * (1.f - SmoothSand);
 				WavTireL += Tl * G;
 				WavTireR += Tr * G;
 			}
@@ -1327,7 +1330,7 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 
 		// When real WAV beds are loaded, dial back procedural synth beds so real recordings lead.
 		const float SynthTireScale = TireAsphalt.Loaded() ? 0.35f : 1.f;
-		const float SynthGravelScale = TireGravel.Loaded() ? 0.25f : 1.f;
+		const float SynthGravelScale = TireGravel.Loaded() ? 0.25f + 0.75f * SmoothSand : 1.f;
 		const float SynthRainScale = BedRain.Loaded() ? 0.25f : 1.f;
 		const float SynthChainScale = LoopPedal.Loaded() ? 0.35f : 1.f;
 

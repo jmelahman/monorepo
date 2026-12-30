@@ -84,6 +84,7 @@
 #include "NightSky.h"
 #include "ValleyMist.h"
 #include "RideSurf.h"
+#include "RideBeach.h"
 #include "RiderAnim.h"
 #include "RHI.h"
 #include "RideStrava.h"
@@ -3335,6 +3336,11 @@ void ARidePawn::Ride(float Dt)
 		}
 	}
 	const float Before = Track->Height(Track->Wrap(static_cast<float>(Distance)));
+	// A cover over the paved lane, not a single-track path: keep the lane and trace intact.
+	const FVector RoadPoint = Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f, 0.f);
+	const float Sand = CurrentMapId() == TEXT("harbour_isle")
+	                       ? Veloverse::Beach::Cover(RoadPoint.X / 100., RoadPoint.Y / 100.)
+	                       : 0.f;
 	// Fixed substeps, so the speed doesn't depend on the frame rate.
 	for (float Left = Dt; Left > 0.f; Left -= PhysicsStep)
 	{
@@ -3358,6 +3364,7 @@ void ARidePawn::Ride(float Dt)
 			          Profile.Difficulty / 100.0);
 		}
 		Veloverse::FRider EffRider = Rider;
+		EffRider.Crr += Sand * Veloverse::Beach::ExtraCrr;
 		if (bPacerOn || bRaceOn)
 		{
 			EffRider.CdA *= (1.0 - static_cast<double>(PacerDraft()));
@@ -4024,8 +4031,11 @@ void ARidePawn::Place()
 			    HereFlags.bOffRoadFallback ? ERoadSurfaceKind::Dirt : ERoadSurfaceKind::Asphalt;
 			const FVector BikeRoadCm = Track ? Track->Point(Track->Wrap(static_cast<float>(Distance)), 0.f, 0.f) : GetActorLocation();
 			const ERoadSurfaceKind HereSurface = ProbeRoadSurface(BikeRoadCm, BiomeFallback, &AState.Probe);
+			AState.Sand = CurrentMapId() == TEXT("harbour_isle")
+			                  ? Veloverse::Beach::Cover(BikeRoadCm.X / 100., BikeRoadCm.Y / 100.)
+			                  : 0.f;
 			AState.bOffRoad = (HereSurface == ERoadSurfaceKind::Dirt);
-			RoadGrain = HereSurface == ERoadSurfaceKind::Dirt ? 1.f : HereSurface == ERoadSurfaceKind::Trail ? 0.45f : 0.3f;
+			RoadGrain = HereSurface == ERoadSurfaceKind::Dirt ? 1.f : HereSurface == ERoadSurfaceKind::Trail ? 0.45f : 0.3f + 0.25f * AState.Sand;
 			// Anticipate surface transitions 22 m ahead on the actual road mesh so the rider
 			// transitions smoothly between asphalt, concrete trail, and centered dirt paths.
 			ERoadSurfaceKind AheadSurface = HereSurface;

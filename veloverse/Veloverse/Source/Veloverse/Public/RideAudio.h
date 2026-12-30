@@ -35,6 +35,7 @@ struct FRideAudioState
 	FVector ListenerRight = FVector(0.f, 1.f, 0.f);
 	FVector ListenerForward = FVector(1.f, 0.f, 0.f);
 	bool bOffRoad = false;
+	float Sand = 0.f;
 	Veloverse::Bridge::EProbe Probe = Veloverse::Bridge::EProbe::Miss; // under the rider
 	bool bCoastal = false;       // the stretch has sea sounds
 	float SurfBoundary = 0.f;    // Surf::BoundaryGain at the rider's place on the route
@@ -97,6 +98,8 @@ private:
 	float SmoothSurfDist = 250.f;
 	float SmoothBirds = 0.f;
 	float SmoothOffRoad = 0.f;
+	float SmoothSand = 0.f;
+	float SandBed = 0.f;
 	Veloverse::FCaveAudio Cave;
 	float SmoothCave = 0.f;
 	float SmoothRain = 0.f;

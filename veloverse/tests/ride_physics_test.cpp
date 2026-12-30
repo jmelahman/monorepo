@@ -2,6 +2,7 @@
 // Run with tests/run.sh.
 #include "PacerGroup.h"
 #include "RidePhysics.h"
+#include "RideBeach.h"
 
 #include <cmath>
 #include <cstdio>
@@ -173,6 +174,12 @@ static double PacerMetres(double Feel)
 
 int main()
 {
+	FRider Packed;
+	Packed.Crr += Beach::ExtraCrr * Beach::Cover(920, 4612);
+	Check(Step(Packed, 8., 220., 0., 0.1) < Step(FRider{}, 8., 220., 0., 0.1), "packed sand drag", Packed.Crr);
+	Check(Beach::Cover(972, 4492) == 0.5f && Beach::Cover(856, 4708) == 0.5f &&
+	          Beach::Cover(972, 4426) == 0.f && Beach::Cover(500, 4600) == 0.f,
+	      "sand fades both ways, not on other roads", Beach::Cover(972, 4492));
 	const FRider Rider;
 	// 220 W on the flat holds a touring pace, about 28 km/h sat up.
 	const double Flat = SteadySpeed(Rider, 220.0, 0.0) * 3.6;
