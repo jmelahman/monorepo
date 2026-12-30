@@ -49,13 +49,13 @@ def banks(xyz, half):
                 p = ((x + nx * off) * 100, (y + ny * off) * 100, (z + h) * 100)
                 normal = (-nx * slope / norm, -ny * slope / norm, 1 / norm)
                 row.append(part.vertex(p, normal, (off, i)))
-                if run > FADE and 0.2 <= t <= 0.65 and rng.random() < 0.32 * swell:
+                if run > FADE and 0.2 <= t <= 0.65 and rng.random() < 0.56 * swell:
                     tufts.append(
                         (
                             (p[0], p[1], p[2] - 5),
                             rng.randrange(8),
                             rng.randrange(360),
-                            rng.uniform(0.85, 1.65),
+                            rng.uniform(0.62, 1.26),
                         )
                     )
             if previous:

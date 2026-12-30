@@ -1206,17 +1206,26 @@ def beach_finish(g, across, colour, rough, normal):
     cover = g.saturate(g.add(g.mul(run, 1 / beach.FADE), g.add(wind, g.mul(edge, 0.38))))
     cover = g.saturate(g.add(g.mul(cover, 1.8), -0.4))
     # A pair of compacted lines wanders with the shore. Suppress the ripple relief here.
-    track = g.add(g.add(across, -0.74), g.world_noise(0.002, -0.1, 0.1, 2))
-    track = g.saturate(g.add(g.mul(g.link(track, g.node(unreal.MaterialExpressionAbs)), -4), 1))
+    track = g.add(g.add(across, -0.74), g.world_noise(0.001, -0.06, 0.06, 2))
+    track = g.saturate(g.add(g.mul(g.link(track, g.node(unreal.MaterialExpressionAbs)), -11), 1))
     uv = g.world_uv(island.tile_cm("coast", "rippled_sand"))
     sand = g.mask(g.sample(island.ms_texture("coast", "rippled_sand", "D"), uv), "rgb")
     relief = g.mask(g.sample(island.ms_texture("coast", "rippled_sand", "N"), uv, "normal"), "rgb")
-    shade = g.add(g.add(g.mul(track, -0.18), g.mul(edge, 0.16)), 0.76)
+    # Broken shell grit and compressed footprints interrupt the smooth wind ripples.
+    grit_uv = g.world_uv(145, (0.31, 0.67))
+    grit = g.mask(g.sample(island.ms_texture("coast", "trampled_beach_sand", "D"), grit_uv), "rgb")
+    grit_n = g.mask(
+        g.sample(island.ms_texture("coast", "trampled_beach_sand", "N"), grit_uv, "normal"), "rgb"
+    )
+    grain = g.world_noise(0.18, 0.65, 1.28, 2)
+    sand = g.mul(g.lerp(sand, grit, g.world_noise(0.006, 0.26, 0.65, 2)), grain)
+    shade = g.add(g.add(g.mul(track, -0.13), g.mul(edge, 0.12)), 0.8)
     sand = g.mul(g.mul(sand, shade), g.world_noise(0.003, 0.83, 1.08, 2))
-    relief = g.lerp(g.const((0, 0, 1)), relief, g.add(g.mul(edge, 0.55), 0.23))
+    relief = g.lerp(grit_n, relief, g.add(g.mul(edge, 0.48), 0.29))
+    relief = g.lerp(relief, g.const((0, 0, 1)), g.mul(track, 0.69))
     return (
         g.lerp(colour, sand, cover),
-        g.lerp(rough, g.const(0.92), cover),
+        g.lerp(rough, g.add(g.mul(track, -0.17), 0.92), cover),
         g.lerp(normal, relief, cover),
     )
 
@@ -1238,30 +1247,40 @@ def beach_assets():
     )
     assets.save_loaded_asset(bank, False)
     yield
-    surface = road_instance(road_material(beach=True), "MI_BeachRoad")
+    parent = road_material(beach=True)
+    # A patch keeps the existing instance so other loaded actors never lose their override.
+    mi = f"{GROUND}/MI_BeachRoad"
+    surface = (
+        unreal.load_asset(mi)
+        if STAGE == "beach" and assets.does_asset_exist(mi)
+        else road_instance(parent, "MI_BeachRoad")
+    )
     yield
-    return bank, tufts, surface
+    return bank, tufts, surface, line
 
 
-def dress_beach(bank, tufts, surface):
-    import beach
-
+def dress_beach(bank, tufts, surface, line):
     hits = 0
     for actor in actors.get_all_level_actors():
         if str(actor.get_folder_path()) == "Road/Beach":
             actors.destroy_actor(actor)
         elif actor.get_actor_label().startswith("road_asphalt_"):
             centre, radius = actor.get_actor_bounds(False)
-            if (
-                centre.x - radius.x < 100000
-                and centre.x + radius.x > 82000
-                and centre.y - radius.y < beach.END * 100
-                and centre.y + radius.y > beach.START * 100
-                and centre.z - radius.z < 500
-            ):
+            # A high road inland overlaps the XY box, but not the surveyed line.
+            on_strand = any(
+                abs(centre.x - x * 100) <= radius.x
+                and abs(centre.y - y * 100) <= radius.y
+                and abs(centre.z - z * 100) <= radius.z + 10
+                for x, y, z in line
+            )
+            component = actor.static_mesh_component
+            if on_strand:
                 actor.modify()
-                actor.static_mesh_component.set_material(0, surface)
+                component.set_material(0, surface)
                 hits += 1
+            elif component.get_material(0) == surface:
+                actor.modify()
+                component.set_material(0, unreal.load_asset(f"{GROUND}/{ROAD_INSTANCE}"))
     if not hits:
         raise RuntimeError("no asphalt beneath West Lakefront beach")
     drift = lib.mesh_actor(bank, label="Strand", folder="Road/Beach", materials={0: surface})
