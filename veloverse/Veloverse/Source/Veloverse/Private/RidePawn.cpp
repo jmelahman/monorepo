@@ -4660,6 +4660,14 @@ void ARidePawn::Place()
 	const float ClearWant = FMath::Max(GroundOver + static_cast<float>(Veloverse::Chase::Clear), 0.f);
 	ChaseClear = Dt > 0.f ? FMath::Lerp(ChaseClear, ClearWant, 1.f - FMath::Exp(-Dt / 0.25f)) : ClearWant;
 	Back.Z += FMath::Max3(ChaseClear, GroundOver + static_cast<float>(Veloverse::Chase::ClearLeast), 0.f);
+	// Free look can swing the full chase boom sideways into either haunch.
+	// Sweep this component directly: the ground trace ignores the pawn owner.
+	if (CaveShell.IsValid())
+	{
+		FHitResult Wall;
+		if (CaveShell->SweepComponent(Wall, Aim, Back, FQuat::Identity, FCollisionShape::MakeSphere(35.f), true))
+			Back = Wall.Location;
+	}
 	SetActorLocationAndRotation(Back, ChaseLook);
 	// GroundTyres() already places BikeAt.Z flush (+0.5 cm) on the complex road/bridge triangle.
 	Bike->SetWorldLocationAndRotation(BikeAt, FRotator(Tip + BikeJudder, FrameYaw, BikeRoll));
@@ -7337,12 +7345,12 @@ void ARidePawn::ApplyWeather()
 		}
 	}
 	CurrentSnow = (W.Rain > 0.001f && bInSnowRegion) ? 1.f : 0.f;
-	const float EffWet = CurrentSnow > 0.5f ? W.Wet * 0.25f : W.Wet;
+	const float EffWet = FMath::Lerp(CurrentSnow > 0.5f ? W.Wet * 0.25f : W.Wet, 0.75f, CaveCover);
 	if (Track->Collection)
 	{
 		if (UMaterialParameterCollectionInstance* Values = GetWorld()->GetParameterCollectionInstance(Track->Collection))
 		{
-			Values->SetScalarParameterValue(TEXT("Rain"), W.Rain);
+			Values->SetScalarParameterValue(TEXT("Rain"), CaveCover > 0.f ? 0.f : W.Rain);
 			Values->SetScalarParameterValue(TEXT("Wet"), EffWet);
 			Values->SetScalarParameterValue(TEXT("Snow"), CurrentSnow);
 		}
@@ -7576,6 +7584,11 @@ void ARidePawn::ApplyWeather()
 			Post->Settings.AutoExposureMinBrightness = Ev - 2.6f - 4.5f * Thick;
 			Post->Settings.AutoExposureMaxBrightness = Ev + 0.5f;
 		}
+		// Meter the lanterns rather than the exterior sun/moon. Open the
+		// histogram limits over the first twelve metres in either direction.
+		auto& PP = Post->Settings;
+		PP.AutoExposureMinBrightness = FMath::Lerp(PP.AutoExposureMinBrightness, 5.2f, CaveCover);
+		PP.AutoExposureMaxBrightness = FMath::Lerp(PP.AutoExposureMaxBrightness, 7.f, CaveCover);
 	}
 	// A cloud sky is a white dome filling the top of the frame, and the histogram exposed for it left
 	// the land dim. Open up under cloud, most at midday and least at a low sun, so an overcast noon
@@ -7594,8 +7607,9 @@ void ARidePawn::ApplyWeather()
 		const bool bLowSun = !bOwn && RideWeather() < 2 && LowSunFrac > 0.01f;
 		float NightBiasExtra = 0.f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideNightBias="), NightBiasExtra);
-		const float Lift = bNight ? (NightL.ExposureBiasOffset + NightBiasExtra + 0.65f * Pass)
+		const float OutsideLift = bNight ? (NightL.ExposureBiasOffset + NightBiasExtra + 0.65f * Pass)
 		                          : (CloudNoon * ByDay * Cloud + (bLowSun ? Eve * LowSunFrac : 0.f) + NoonLift * Noon);
+		const float Lift = FMath::Lerp(OutsideLift, 0.7f, CaveCover);
 		FPostProcessSettings Plain;
 		CameraLook(Plain);
 		const float Vignette = bNight ? 0.28f : FMath::Lerp(Plain.VignetteIntensity, NoonVignette, Noon);
@@ -7708,7 +7722,7 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	// — never in bright midday tree shade where L_World's non-physical sun has low SceneLum.
 	const bool bNight = Veloverse::IsNight(RideTimeOfDay());
 	const bool bLowLight = (RideTimeOfDay() == 3) || bNight || (RideWeather() >= 2) || (SunHigh < 10.f);
-	const bool bWantLight = !bOnBackdrop && bLowLight;
+	const bool bWantLight = !bOnBackdrop && (bLowLight || CaveCover > 0.f);
 	const float TargetAlpha = bWantLight ? 1.f : 0.f;
 	if (bWantLight != bHeadlightWanted)
 	{
@@ -7734,7 +7748,7 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	const float BaseCandelas = bNight
 	                               ? Veloverse::NightHeadlightCandelas(RideWeather())
 	                               : ((SunLux > 1000.f) ? FMath::Clamp(SunLux * 4.5f, 120000.f, 360000.f) : 280.f);
-	const float PeakCandelas = FMath::Max(0.f, BaseCandelas * HeadlightGain);
+	const float PeakCandelas = FMath::Max(0.f, FMath::Lerp(BaseCandelas, 18000.f, CaveCover) * HeadlightGain);
 	Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
 	Headlight->SetVisibility(HeadlightAlpha > 0.01f);
 	// What it actually ran at, once it's fully up: k2's gains 1, 2 and 4 (1 Dec) shot identical frames.

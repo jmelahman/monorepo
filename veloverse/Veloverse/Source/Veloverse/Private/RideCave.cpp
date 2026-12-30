@@ -2,6 +2,7 @@
 // custom turns, the tour and the reverse loop all see exactly the same bore.
 #include "RidePawn.h"
 #include "RideTrack.h"
+#include "Engine/StaticMesh.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -27,7 +28,7 @@ void Lantern(AActor* Owner, UStaticMesh* Box, UMaterialInterface* Glass, UMateri
 		Piece->SetWorldTransform(FTransform(Out.Rotation(), Foot + Out * Across + FVector::UpVector * Z, Size / 100));
 		Piece->RegisterComponent();
 	};
-	Part(65, 0, {112, 28, 68}, Metal);
+	Part(65, 0, {112, 16, 52}, Metal);
 	Part(0, 0, {19, 23, 42}, Glass);
 	for (int Z : {-23, 23})
 		Part(0, Z, {32, 34, 5}, Metal);
@@ -37,9 +38,9 @@ void Lantern(AActor* Owner, UStaticMesh* Box, UMaterialInterface* Glass, UMateri
 	auto* Light = NewObject<UPointLightComponent>(Owner);
 	Light->SetWorldLocation(Foot - Out * 48);
 	Light->SetIntensityUnits(ELightUnits::Candelas);
-	Light->SetIntensity(1450.f);
+	Light->SetIntensity(4800.f);
 	Light->SetAttenuationRadius(1450.f);
-	Light->SetLightColor(FLinearColor(1.f, 0.56f, 0.24f));
+	Light->SetLightColor(FLinearColor(1.f, 0.46f, 0.17f));
 	Light->SetSourceRadius(12.f);
 	Light->SetCastShadows(false);
 	Light->RegisterComponent();
@@ -67,6 +68,43 @@ void ARidePawn::BuildVaelCave()
 
 	const FVector* Line = Graph->NetPoints.GetData() + Road->First + Start;
 	const FVector Origin = Line[Span / 2];
+	// Closed Vael monoliths from make_features.py. Fit their local boxes to
+	// the rock cut so even the deepest overhang clears the camera corridor.
+	auto* Block = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Rock_Pack/Mesh/Low/SM_Rock_A.SM_Rock_A"));
+	auto* Slab = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Rock_Pack/Mesh/Low/SM_Rock_C.SM_Rock_C"));
+	if (Block && Slab)
+	{
+		FRandomStream Stream(1438);
+		for (int M : {0, Span})
+		{
+			const FVector Out = (Line[M] - Line[M == 0 ? 5 : Span - 5]).GetSafeNormal2D();
+			const FVector Side = FVector::UpVector ^ Out;
+			auto Boulder = [&](UStaticMesh* Mesh, float Offset, float Reach, float Z, FVector Half)
+			{
+				const auto Bounds = Mesh->GetBounds();
+				const FVector Scale = Half / Bounds.BoxExtent;
+				const FVector Centre = Line[M] + Out * Reach + Side * Offset + FVector::UpVector * Z;
+				const FQuat Rotation = Out.Rotation().Quaternion();
+				auto* RockPiece = NewObject<UStaticMeshComponent>(this);
+				RockPiece->SetStaticMesh(Mesh);
+				RockPiece->SetCollisionProfileName(TEXT("BlockAll"));
+				RockPiece->SetWorldTransform(FTransform(Rotation, Centre - Rotation.RotateVector(Scale * Bounds.Origin), Scale));
+				RockPiece->RegisterComponent();
+			};
+			for (float S : {-1.f, 1.f})
+			{
+				Boulder(Block, S * 955, 380, 265, {630, 645, Stream.FRandRange(540, 890)});
+				Boulder(Slab, S * 620, 430, 105, {515, 335, 318});
+				for (int I = 0; I < 15; ++I)
+				{
+					const float R = Stream.FRandRange(45, 175);
+					Boulder(I % 2 ? Slab : Block, S * (292 + R + Stream.FRandRange(0, 510)),
+					        Stream.FRandRange(550, 1270), 0, {R * 1.3, R, R * 1.25});
+				}
+			}
+			Boulder(Slab, 75, 75, 895, {515, 1050, 423});
+		}
+	}
 	TArray<FVector> Verts, Normals;
 	TArray<int32> Triangles;
 	// Sweep from the near talus over the ridge and back through the hollow.
@@ -87,14 +125,25 @@ void ARidePawn::BuildVaelCave()
 			const float Toe = FMath::Max(0.f, FMath::Abs(U) - 1.f) * 3.f;
 			const float Vein = FMath::PerlinNoise2D({M * 0.13f + I * 0.08f, I * 0.27f});
 			const float Chip = FMath::PerlinNoise2D({M * 0.73f, I * 0.65f});
-			const float Relief = 54 * Vein + 23 * Chip;
-			const float Width = 396 + Relief + Chamber * (190 + X * 145);
+			const float Relief = 82 * Vein + 35 * Chip;
+			const float Width = 412 + FMath::Max(-62.f, Relief) + Chamber * (190 + X * 145);
 			const float Height = 340 + Relief + Chamber * 390;
 			const float Ridge = 1.f + 0.32f * FMath::PerlinNoise2D({M * 0.039f, I * 0.12f});
 			const float Skirt = Shell * (1.f - Z * 0.65f);
 			const float Lip = (M == 0 || M == Span) ? Sign * (Skirt * 720 + Shell * Relief * 4) : 0;
-			const float Across = X * (Width + Shell * Ridge * (870 + 540 * Toe));
-			const float Above = 222 + Z * Height - Toe * 520 + Shell * Ridge * (Z * 900 - Toe * 620);
+			float Across = X * (Width + Shell * Ridge * (870 + 540 * Toe));
+			float Above = 222 + Z * Height - Toe * 520 + Shell * Ridge * (Z * 900 - Toe * 620);
+			// Broken rock toes bury the outdoor verge, turning down below the road
+			// just outside its 1.75 m half-width. Leave the riding surface untouched.
+			if (Toe > 0 && Shell < 1)
+			{
+				const float Bank = FMath::Clamp((Toe - 0.22f) * 1.35f, 0.f, 1.f);
+				const float Edge = 185.f + 12.f * Chip;
+				const float Radius = FMath::Lerp(Width, Edge, Bank);
+				const float Rise = 115.f * (1 - Bank) + 0.38f * Relief - 125.f * FMath::Max(0.f, Toe - 0.75f);
+				Across = FMath::Lerp(X * Radius, Across, Shell);
+				Above = FMath::Lerp(Rise, Above, Shell);
+			}
 			Verts.Add(Line[M] - Origin + Side * Across + FVector::UpVector * Above + Forward * Lip);
 			if (Base && I)
 			{
@@ -102,9 +151,9 @@ void ARidePawn::BuildVaelCave()
 				Triangles.Append({B, A, A + 1, B, A + 1, B + 1});
 			}
 		}
-		if (!Shell && M % 14 == 4)
+		if (!Shell && M % 12 == 4)
 		{
-			const int S = (M / 14) % 2 ? 1 : -1;
+			const int S = (M / 12) % 2 ? 1 : -1;
 			const FVector Wall = Origin + Verts[Base + Sides / 2 + S * 12];
 			Lantern(this, Box, Glass, Metal, Wall - Side * S * 48, Side * S);
 		}
@@ -141,6 +190,29 @@ void ARidePawn::BuildVaelCave()
 	Stone->SetMaterial(0, Wet);
 	Stone->CreateMeshSection_LinearColor(0, Verts, Triangles, Normals, {}, {}, {}, true);
 	Stone->RegisterComponent();
+	CaveShell = Stone;
+	if (FParse::Param(FCommandLine::Get(), TEXT("RideCaveCheck")))
+	{
+		// Exercise the actual cooked triangles, not just the design radii.
+		// Sweep both lanes with room for seated head tracking and chase lift.
+		int Failures = 0;
+		for (int M = 1; M < Span; ++M)
+		{
+			const FVector Right = FVector::UpVector ^ (Line[M + 1] - Line[M - 1]).GetSafeNormal2D();
+			FHitResult Hit;
+			const FVector Eye = Line[M] + FVector::UpVector * 165;
+			if (!Stone->LineTraceComponent(Hit, Eye, Eye + FVector::UpVector * 1500, FCollisionQueryParams(NAME_None, true)))
+				++Failures;
+			for (int S : {-1, 1})
+			{
+				const FVector Seat = Eye + Right * (S * 100);
+				if (Stone->SweepComponent(Hit, Seat, Seat + FVector::UpVector * 155, FQuat::Identity,
+				                          FCollisionShape::MakeSphere(75.f), true))
+					++Failures;
+			}
+		}
+		UE_LOG(LogTemp, Display, TEXT("RIDE Lantern Cut: %d roof/clearance failures at %d stations"), Failures, Span - 1);
+	}
 	UE_LOG(LogTemp, Display, TEXT("RIDE Lantern Cut: %d m on VAEL_W to FJORD_N"), Span);
 }
 
