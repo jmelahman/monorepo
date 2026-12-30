@@ -28,76 +28,130 @@ static double Ride(double Watts, double Grade, double Seconds, double Start = 0.
 	return Speed;
 }
 
-// The same ride with the Climb difficulty at Feel (0..1).
-static double RideFelt(double Watts, double Grade, double Feel, double Seconds = 120.0, double Start = 0.0)
+// The same ride with Trainer difficulty Feel (0..1); Feel only gates the ~3 mph floor (<= 0.5).
+static double RideWithFloor(double Watts, double Grade, double Feel, double Seconds = 120.0, double Start = 0.0)
 {
 	const FRider Rider;
 	double Speed = Start;
 	for (double T = 0.0; T < Seconds; T += 1.0 / 120.0)
 	{
-		Speed = StepFelt(Rider, Speed, Watts, Grade, 1.0 / 120.0, Feel);
+		Speed = StepWithFloor(Rider, Speed, Watts, Grade, 1.0 / 120.0, Feel);
 	}
 	return Speed;
 }
 
-// Climb difficulty at 0, 50 and 100% on 5, 10 and 15%, at a low and a high power.
-static void ClimbDifficulty()
+// True road-grade climbing speed across 0%, 50%, 55%, and 100% difficulty, with the ~3 mph
+// anti-stall floor active only when Feel <= 0.5 while pedalling on flat or uphill.
+static void AntiStallAndRealClimbs()
 {
 	const FRider Rider;
+	const double FloorMph = EasyClimbSpeed * 3600.0 / 1609.344;
+	const double FloorKmh = EasyClimbSpeed * 3.6;
+	Check(std::abs(FloorMph - 3.0) < 1e-6, "anti-stall floor is 3.0 mph", FloorMph);
+
 	struct FCase
 	{
-		double Feel, Grade, Watts, Kmh; // the speed it settles on, from a standstill; 0 is stopped
+		double Feel, Grade, Watts, Kmh; // settled speed from standstill; 0 is stopped
 	};
 	const FCase Cases[] = {
-		{0.0, 0.05, 80.0, 18.0},  {0.0, 0.10, 80.0, 18.0},  {0.0, 0.15, 80.0, 18.0},
-		{0.0, 0.05, 300.0, 31.6}, {0.0, 0.10, 300.0, 31.6}, {0.0, 0.15, 300.0, 31.6},
-		{0.5, 0.05, 80.0, 9.0},   {0.5, 0.10, 80.0, 6.0},   {0.5, 0.15, 80.0, 6.0},
-		{0.5, 0.05, 300.0, 23.9}, {0.5, 0.10, 300.0, 17.7}, {0.5, 0.15, 300.0, 13.5},
-		{1.0, 0.05, 80.0, 5.4},   {1.0, 0.10, 80.0, 0.0},   {1.0, 0.15, 80.0, 0.0},
-		{1.0, 0.05, 300.0, 17.7}, {1.0, 0.10, 300.0, 10.7}, {1.0, 0.15, 300.0, 7.5},
+		// <= 50%: true road grade above floor, ~3 mph anti-stall floor below it
+		{0.0, 0.05, 80.0, 5.4},
+		{0.0, 0.10, 80.0, FloorKmh},
+		{0.0, 0.15, 80.0, FloorKmh},
+		{0.0, 0.04, 130.0, 10.09},
+		{0.0, 0.06, 130.0, 7.40},
+		{0.0, 0.08, 130.0, 5.80},
+		{0.0, 0.10, 130.0, FloorKmh},
+		{0.0, 0.05, 300.0, 17.7},
+		{0.0, 0.10, 300.0, 10.7},
+		{0.0, 0.15, 300.0, 7.5},
+		{0.5, 0.05, 80.0, 5.4},
+		{0.5, 0.10, 80.0, FloorKmh},
+		{0.5, 0.15, 80.0, FloorKmh},
+		{0.5, 0.04, 130.0, 10.09},
+		{0.5, 0.06, 130.0, 7.40},
+		{0.5, 0.08, 130.0, 5.80},
+		{0.5, 0.10, 130.0, FloorKmh},
+		{0.5, 0.05, 300.0, 17.7},
+		{0.5, 0.10, 300.0, 10.7},
+		{0.5, 0.15, 300.0, 7.5},
+		// > 50%: true road grade with NO anti-stall floor (can stall to 0)
+		{0.55, 0.05, 80.0, 5.4},
+		{0.55, 0.10, 80.0, 0.0},
+		{0.55, 0.15, 80.0, 0.0},
+		{0.55, 0.04, 130.0, 10.09},
+		{0.55, 0.06, 130.0, 7.40},
+		{0.55, 0.08, 130.0, 5.80},
+		{0.55, 0.10, 130.0, 4.76},
+		{0.55, 0.05, 300.0, 17.7},
+		{0.55, 0.10, 300.0, 10.7},
+		{0.55, 0.15, 300.0, 7.5},
+		{1.0, 0.05, 80.0, 5.4},
+		{1.0, 0.10, 80.0, 0.0},
+		{1.0, 0.15, 80.0, 0.0},
+		{1.0, 0.04, 130.0, 10.09},
+		{1.0, 0.06, 130.0, 7.40},
+		{1.0, 0.08, 130.0, 5.80},
+		{1.0, 0.10, 130.0, 4.76},
+		{1.0, 0.05, 300.0, 17.7},
+		{1.0, 0.10, 300.0, 10.7},
+		{1.0, 0.15, 300.0, 7.5},
 	};
 	for (const FCase& C : Cases)
 	{
-		const double Kmh = RideFelt(C.Watts, C.Grade, C.Feel) * 3.6;
+		const double Kmh = RideWithFloor(C.Watts, C.Grade, C.Feel) * 3.6;
 		char What[96];
-		std::snprintf(What, sizeof(What), "%.0f%% difficulty, %.0f W up %.0f%%: %.1f km/h", C.Feel * 100.0, C.Watts,
+		std::snprintf(What, sizeof(What), "%.0f%% difficulty, %.0f W up %.0f%%: %.2f km/h", C.Feel * 100.0, C.Watts,
 		              C.Grade * 100.0, C.Kmh);
 		Check(C.Kmh == 0.0 ? Kmh == 0.0 : std::abs(Kmh - C.Kmh) < 0.15, What, Kmh);
-		Check(std::abs(SteadyFeltSpeed(Rider, C.Watts, C.Grade, C.Feel) * 3.6 - Kmh) < 0.2 || C.Kmh == 0.0,
-		      "  the estimate agrees", SteadyFeltSpeed(Rider, C.Watts, C.Grade, C.Feel) * 3.6);
+		Check(C.Kmh == 0.0 || std::abs(SteadySpeedWithFloor(Rider, C.Watts, C.Grade, C.Feel) * 3.6 - Kmh) < 0.2,
+		      "  the estimate agrees", SteadySpeedWithFloor(Rider, C.Watts, C.Grade, C.Feel) * 3.6);
 	}
-	// At 100% too little power brings a moving bike to a stop.
-	const double Stop = RideFelt(120.0, 0.15, 1.0, 60.0, 5.0);
-	Check(Stop == 0.0, "100%: 120 W up 15% stops", Stop);
-	// At 0% any power at all climbs any gradient, comfortably; no power doesn't.
-	const double Tiny = RideFelt(1.0, 0.30, 0.0) * 3.6;
-	Check(std::abs(Tiny - 12.0) < 0.1, "0%: 1 W up 30% holds 12 km/h", Tiny);
-	const double Flat = RideFelt(1.0, 0.0, 0.0) * 3.6;
-	Check(std::abs(Flat - 12.0) < 0.1, "0%: and on the flat", Flat);
-	const double Idle = RideFelt(0.0, 0.10, 0.0, 60.0, 5.0);
-	Check(Idle == 0.0, "0%: not pedalling still comes to a stop", Idle);
-	// It sets off at a gentle pace rather than jumping to the floor.
-	const double First = RideFelt(100.0, 0.15, 0.0, 1.0);
-	Check(First > 0.5 && First < 1.3 * EasyClimbPickup, "0%: the first second is gentle", First);
-	// Smooth: a harder setting is never faster, and no step of 1% changes much.
-	for (const double Watts : {20.0, 80.0, 300.0})
+	// Above the floor, speed is bit-for-bit identical across 0%, 50%, 55%, and 100% difficulty.
+	for (const double Grade : {0.0, 0.04, 0.06, 0.08})
 	{
-		double Last = SteadyFeltSpeed(Rider, Watts, 0.10, 0.0), Worst = 0.0;
-		bool Falls = true;
-		for (int Pct = 1; Pct <= 99; ++Pct)
+		const double Ref = RideWithFloor(130.0, Grade, 1.0, 120.0, 2.0);
+		for (const double Feel : {0.0, 0.5, 0.55})
 		{
-			const double Now = SteadyFeltSpeed(Rider, Watts, 0.10, Pct / 100.0);
-			Falls = Falls && Now <= Last + 1e-9;
-			Worst = std::max(Worst, Last - Now);
-			Last = Now;
+			const double Got = RideWithFloor(130.0, Grade, Feel, 120.0, 2.0);
+			Check(std::abs(Got - Ref) < 1e-9, "above floor, difficulty never changes speed", Got * 3.6);
 		}
-		Check(Falls && Worst < 0.3, "harder is never faster, and changes gently (m/s a step)", Worst);
 	}
-	// Downhill is real whatever the setting.
-	for (const double Feel : {0.0, 0.5, 1.0})
+	// Floor gating at the 50% boundary: 0.5 holds ~3 mph; 0.55 and 1.0 come to a stop.
+	const double Floor50 = RideWithFloor(120.0, 0.15, 0.5, 60.0, 5.0) * 3.6;
+	Check(std::abs(Floor50 - FloorKmh) < 0.05, "50%: 120 W up 15% holds ~3 mph", Floor50);
+	const double Stop55 = RideWithFloor(120.0, 0.15, 0.55, 60.0, 5.0);
+	Check(Stop55 == 0.0, "55%: 120 W up 15% stops", Stop55);
+	const double Stop100 = RideWithFloor(120.0, 0.15, 1.0, 60.0, 5.0);
+	Check(Stop100 == 0.0, "100%: 120 W up 15% stops", Stop100);
+	// Very low power holds ~3 mph at <= 50%, and stops above 50%; zero power always stops.
+	for (const double Feel : {0.0, 0.5})
 	{
-		const double Down = RideFelt(100.0, -0.08, Feel);
+		const double Tiny = RideWithFloor(1.0, 0.30, Feel) * 3.6;
+		Check(std::abs(Tiny - FloorKmh) < 0.05, "<=50%: 1 W up 30% holds ~3 mph", Tiny);
+		const double Flat = RideWithFloor(1.0, 0.0, Feel) * 3.6;
+		Check(std::abs(Flat - FloorKmh) < 0.05, "<=50%: 1 W on the flat holds ~3 mph", Flat);
+		const double Idle = RideWithFloor(0.0, 0.10, Feel, 60.0, 5.0);
+		Check(Idle == 0.0, "<=50%: 0 W uphill still comes to a stop", Idle);
+	}
+	for (const double Feel : {0.55, 1.0})
+	{
+		const double Tiny = RideWithFloor(1.0, 0.30, Feel);
+		Check(Tiny == 0.0, ">50%: 1 W up 30% stops", Tiny);
+		const double Idle = RideWithFloor(0.0, 0.15, Feel, 60.0, 5.0);
+		Check(Idle == 0.0, ">50%: 0 W up 15% stops", Idle);
+	}
+	// Gentle pickup from standstill when floor is active.
+	const double First = RideWithFloor(100.0, 0.15, 0.5, 1.0);
+	Check(First > 0.5 && First < 1.3 * EasyClimbPickup, "50%: the first second is gentle", First);
+	// Downhill and coasting are always pure physics regardless of difficulty.
+	for (const double Feel : {0.0, 0.5, 0.55, 1.0})
+	{
+		const double Down = RideWithFloor(100.0, -0.08, Feel);
 		Check(std::abs(Down - Ride(100.0, -0.08, 120.0)) < 1e-9, "downhill is the real physics", Down * 3.6);
+		const double DownCoast = RideWithFloor(0.0, -0.05, Feel);
+		Check(std::abs(DownCoast - Ride(0.0, -0.05, 120.0)) < 1e-9, "coasting downhill is the real physics",
+		      DownCoast * 3.6);
 	}
 }
 
@@ -144,10 +198,14 @@ int main()
 	// Resistance is all rolling at a standstill on the flat.
 	Check(std::abs(Resistance(Rider, 0.0, 0.0) - Rider.MassKg * Gravity * Rider.Crr) < 1e-9,
 	      "standing on the flat only rolls", Resistance(Rider, 0.0, 0.0));
-	ClimbDifficulty();
-	// Pacers follow the same rule as the player.
+	AntiStallAndRealClimbs();
+	// Pacers follow the same rule as the player: ~3 mph floor at <= 50%, stalls above 50%.
+	Check(PacerMetres(0.0) > 75.0 && PacerMetres(0.0) < 95.0, "0%: a 75 W pacer up 15% holds ~3 mph",
+	      PacerMetres(0.0));
+	Check(PacerMetres(0.5) > 75.0 && PacerMetres(0.5) < 95.0, "50%: a 75 W pacer up 15% holds ~3 mph",
+	      PacerMetres(0.5));
+	Check(PacerMetres(0.55) < 10.0, "55%: a 75 W pacer can't ride 15%", PacerMetres(0.55));
 	Check(PacerMetres(1.0) < 10.0, "100%: a 75 W pacer can't ride 15%", PacerMetres(1.0));
-	Check(PacerMetres(0.0) > 190.0, "0%: it climbs it", PacerMetres(0.0));
 	std::printf("%s\n", Failures ? "FAILED" : "passed");
 	return Failures ? 1 : 0;
 }

@@ -38,7 +38,7 @@ struct FRideProfile
 	Veloverse::FPanelSlots Panel = Veloverse::DefaultPanelSlots; // the power panel's four stats
 	bool bPanelPower3s = false; // its big number is the last 3 s's mean, not the live power
 	float HudScale = 100.f;    // on-screen HUD & dock scale, % of 0.90x base (70..125)
-	float Difficulty = 50.f;   // %: the gradient the trainer gives and the bike feels (RidePhysics.h)
+	float Difficulty = 50.f;   // %: trainer resistance feel only; ~3 mph anti-stall floor when <= 50%
 	bool bErg = true;          // a workout's targets go to the trainer
 	int32 Weather = 0;         // 0 the route's own, 1 clear, 2 overcast, 3 rain
 	int32 TimeOfDay = 0;       // 0 the route's own, 1 morning, 2 midday, 3 evening, 4 night

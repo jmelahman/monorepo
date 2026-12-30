@@ -256,7 +256,7 @@ public:
 		FRider Phys;
 		Phys.MassKg = PacerMassKg + BikeMassKg;
 		const double BaseW = static_cast<double>(Cfg.TargetWkg) * PacerMassKg;
-		const double InitSpeed = std::max(SteadyFeltSpeed(Phys, BaseW, StartGrade, Feel), 4.0);
+		const double InitSpeed = std::max(SteadySpeedWithFloor(Phys, BaseW, StartGrade, Feel), 4.0);
 
 		// Staggered formation on the player's line and outside it, leaving the passing line clear.
 		static constexpr float OffsetsM[5] = {3.5f, 1.4f, 5.8f, -1.5f, 7.8f};
@@ -289,7 +289,7 @@ public:
 
 	template <typename GradeFn>
 	void Step(double Dt, double TrackLenCm, bool bClosed, double PlayerDistCm, float PlayerLaneCm,
-	          double PlayerWatts, GradeFn&& GradeAtCm, double Feel = 1.0) // Feel: the player's Climb difficulty
+	          double PlayerWatts, GradeFn&& GradeAtCm, double Feel = 1.0) // Feel: anti-stall floor gate (<= 0.5)
 	{
 		if (Riders.empty() || Dt <= 0.0 || TrackLenCm <= 100.0)
 		{
@@ -351,7 +351,7 @@ public:
 			Phys.MassKg = PacerMassKg + BikeMassKg;
 			Phys.CdA *= (1.0 - AiDraft);
 			R.Watts = TargetW;
-			R.Speed = StepFelt(Phys, R.Speed, R.Watts, Grade, Dt, Feel);
+			R.Speed = StepWithFloor(Phys, R.Speed, R.Watts, Grade, Dt, Feel);
 			R.DistanceCm = WrapTrack(R.DistanceCm + R.Speed * Dt * 100.0, TrackLenCm, bClosed);
 			if (!bClosed && R.DistanceCm >= TrackLenCm - 1.0)
 			{

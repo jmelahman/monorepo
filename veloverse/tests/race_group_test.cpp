@@ -64,7 +64,7 @@ struct FRide
 		Race.Step(Dt, DistCm, Lane, Watts, Speed, Grade);
 		FRider E = Me;
 		E.CdA *= 1.0 - Race.PlayerDraft();
-		Speed = Race.PlayerSpeedLimit(StepFelt(E, Speed, Watts, Grade(DistCm), Dt, 1.0), Dt);
+		Speed = Race.PlayerSpeedLimit(StepWithFloor(E, Speed, Watts, Grade(DistCm), Dt), Dt);
 		DistCm = WrapTrack(DistCm + Speed * Dt * 100.0, LapCm, true);
 		const auto& F = Race.Field();
 		for (size_t I = 0; I < F.size(); ++I)
@@ -247,7 +247,7 @@ void TestSameRules()
 			}
 			FRider Bike; // the player's, with this rider's shelter
 			Bike.CdA *= 1.0 - B.Draft;
-			CHECK(B.Speed <= StepFelt(Bike, A.Speed, B.Watts, Slope[I], Dt, 1.0) + 1e-9);
+			CHECK(B.Speed <= StepWithFloor(Bike, A.Speed, B.Watts, Slope[I], Dt) + 1e-9);
 			CHECK(std::abs((B.PosM - A.PosM) - B.Speed * Dt) < 1e-9);
 			CHECK(B.Draft >= 0.0 && B.Draft <= 0.28);
 

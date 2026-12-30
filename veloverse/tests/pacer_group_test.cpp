@@ -31,7 +31,7 @@ struct FRide
 	double Dist = 100000.0;
 	double Speed = 7.0;
 	double Grade = 0.0;
-	double Feel = 1.0; // Climb difficulty
+	double Feel = 1.0; // anti-stall floor gate (<= 0.5)
 	double Time = 0.0;
 	int Changes = 0; // pulled out or tucked in
 
@@ -53,7 +53,7 @@ struct FRide
 		Changes += bWas != Pacer.PlayerPassing();
 		FRider Eff = Me;
 		Eff.CdA *= 1.0 - static_cast<double>(Pacer.PlayerDraft());
-		Speed = Pacer.PlayerSpeedLimit(StepFelt(Eff, Speed, Watts, Grade, H, Feel), H);
+		Speed = Pacer.PlayerSpeedLimit(StepWithFloor(Eff, Speed, Watts, Grade, H, Feel), H);
 		Dist += Speed * H * 100.0;
 		Time += H;
 	}
@@ -259,11 +259,10 @@ void NeverWeaves()
 	}
 	CHECK(R.Changes <= 2);
 }
-// Below full Climb difficulty both ride a gentler hill, with a floor speed under it. Passing still
-// takes the effort: the pacer's own power doesn't get by, and more does.
-void PassingTakesEffortOnAnEasyClimb()
+// On real climbs passing still takes effort: the pacer's own power doesn't get by, and more does.
+void PassingTakesEffortOnAClimb()
 {
-	for (const double Feel : {0.0, 0.25, 0.5})
+	for (const double Feel : {0.0, 0.5, 0.55, 1.0})
 	{
 		for (const double Grade : {0.06, 0.12})
 		{
@@ -292,7 +291,7 @@ void PassingTakesEffortOnAnEasyClimb()
 
 int main()
 {
-	PassingTakesEffortOnAnEasyClimb();
+	PassingTakesEffortOnAClimb();
 	CrankTurnsAtCadence();
 	PackCadencesInRangeAndSpread();
 	SettlesAtThePacersPower();

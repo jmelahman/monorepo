@@ -2173,7 +2173,7 @@ void URideMenu::PaintSettings(FPaintContext& C) const
 		       {TEXT("Metric"), TEXT("Imperial")}, U::bImperial ? 1 : 0,
 		       [Edit](int32 I) { Edit([I](FRideProfile& Pr) { Pr.bImperial = I == 1; }); });
 		Slide(TEXT("difficulty"),
-		      Row(TEXT("Climb difficulty"), TEXT("0%: any power climbs. 100%: real, you can stall")),
+		      Row(TEXT("Trainer difficulty"), TEXT("Resistance feel only (3 mph floor at 50% or less)")),
 		      &FRideProfile::Difficulty, 0.f, 100.f, 5.f, TEXT("%"));
 		Choice(TEXT("erg"), TEXT("ERG in workouts"), TEXT("The trainer holds each step's power. Press E to toggle mid-ride"),
 		       {TEXT("On"), TEXT("Off")}, Pawn->bErg ? 0 : 1,
@@ -5892,14 +5892,16 @@ void URideMenu::PaintRouteBuilder(FPaintContext& C) const
 			{
 				const double StepM = Total / (N - 1);
 				const int32 Span = FMath::Max(1, FMath::RoundToInt(80.0 / FMath::Max(StepM, 1.0)));
+				Veloverse::FRider EstRider;
+				EstRider.MassKg = Pawn->Profile.WeightKg + Pawn->Profile.BikeKg;
 				for (int32 I = 0; I < N - 1; I += Span)
 				{
 					const int32 J = FMath::Min(I + Span, N - 1);
 					const double Run = (J - I) * StepM;
 					const double Grade = (R.Heights[J] - R.Heights[I]) / FMath::Max(Run, 1.0);
-					const double V = FMath::Min(Veloverse::SteadyFeltSpeed(Veloverse::FRider(), Watts, Grade,
-					                                                       Pawn->Profile.Difficulty / 100.0),
-					                            60.0 / 3.6);
+					const double V = FMath::Min(
+					    Veloverse::SteadySpeedWithFloor(EstRider, Watts, Grade, Pawn->Profile.Difficulty / 100.0),
+					    60.0 / 3.6);
 					EstSec += Run / FMath::Max(V, 1.0);
 				}
 			}

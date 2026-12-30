@@ -1,7 +1,7 @@
 // A race against robo riders on a loop: laps, a bunch that drafts, attacks, chases, tires and sprints,
 // and the order they finish in.
 //
-// Fairness: every rider, the player's included, goes by StepFelt (RidePhysics.h) with the same bike,
+// Fairness: every rider, the player's included, goes by StepWithFloor (RidePhysics.h) with the same bike,
 // weight, WheelShelter and speed limit behind a wheel (PacerGroup.h). Nobody is sped up or held back
 // by where the player is. A robo rider has only its own power: FTP from the race's W/kg, and a store of
 // work above it (JouleMax) that hard riding spends and easy riding, such as in shelter, refills.
@@ -261,7 +261,7 @@ public:
 		Show(PlayerLaneCm);
 	}
 
-	// Call before the player's own step, as FPacerGroup::Step. Feel is their Climb difficulty.
+	// Call before the player's own step, as FPacerGroup::Step. Feel only gates the ~3 mph floor (<= 0.5).
 	template <typename GradeFn>
 	void Step(double Dt, double PlayerDistCm, float PlayerLaneCm, double PlayerWatts, double PlayerSpeed,
 	          GradeFn&& GradeAtCm, double Feel = 1.0)
@@ -322,7 +322,7 @@ public:
 		Rank();
 		Show(PlayerLaneCm);
 
-		const double RefW = ClearWatts(WheelAheadOfPlayer(), GradeAtCm(PlayerDistCm), Feel);
+		const double RefW = ClearWatts(WheelAheadOfPlayer(), GradeAtCm(PlayerDistCm));
 		Line.Step(Riders, RefW, Dt, TrackCm, true, PlayerDistCm, PlayerLaneCm, PlayerWatts,
 		          {ColumnClear(PlayerIdx(), Passing), ColumnClear(PlayerIdx(), Home), true, -1.0});
 		Me.Draft = Line.Draft();
@@ -942,15 +942,15 @@ private:
 	}
 
 	// The power for a speed and an acceleration on a slope.
-	double PowerFor(double Speed, double Accel, double Grade, double Feel, double Draft) const
+	double PowerFor(double Speed, double Accel, double Grade, double Draft) const
 	{
 		const FRider B = Bike(Draft);
-		const double Push = Resistance(B, Speed, FeltGrade(Grade, Feel)) + (B.MassKg + B.WheelMassKg) * Accel;
+		const double Push = Resistance(B, Speed, Grade) + (B.MassKg + B.WheelMassKg) * Accel;
 		return std::max(Push * std::max(Speed, 1.0) / B.Drivetrain, 0.0);
 	}
-	double ClearWatts(double Speed, double Grade, double Feel) const
+	double ClearWatts(double Speed, double Grade) const
 	{
-		return Speed > 0.0 ? std::max(PowerFor(Speed, 0.0, Grade, Feel, 0.0), 60.0) : 60.0;
+		return Speed > 0.0 ? std::max(PowerFor(Speed, 0.0, Grade, 0.0), 60.0) : 60.0;
 	}
 
 	// The speed of the wheel in the player's line that they are behind or going round; 0 for none.
@@ -990,15 +990,15 @@ private:
 	}
 
 	// The power that brings I up to, or keeps it, Gap metres behind J.
-	double Follow(int32_t I, int32_t J, double Gap, double Grade, double Feel) const
+	double Follow(int32_t I, int32_t J, double Gap, double Grade) const
 	{
 		const FRacer& R = Racers[I];
 		const double Err = Racers[J].PosM - R.PosM - Gap;
 		const double Want = Racers[J].Speed + std::clamp(0.5 * Err, -1.5, 1.8);
-		return PowerFor(R.Speed, std::clamp((Want - R.Speed) / 0.8, -1.0, 1.2), Grade, Feel, R.Draft);
+		return PowerFor(R.Speed, std::clamp((Want - R.Speed) / 0.8, -1.0, 1.2), Grade, R.Draft);
 	}
 
-	double WantWatts(int32_t I, double Grade, double Feel) const
+	double WantWatts(int32_t I, double Grade) const
 	{
 		const FRacer& R = Racers[I];
 		if (R.Finished())
@@ -1015,14 +1015,14 @@ private:
 		{
 			const double Gap = Racers[R.Target].PosM - R.PosM;
 			const double Hard = (R.MoodS < 15.0 ? 1.7 : 1.35) * R.FtpW;
-			return Gap < 8.0 ? std::min(Hard, Follow(I, R.Target, FPlayerLine::HoldGapM, Grade, Feel)) : Hard;
+			return Gap < 8.0 ? std::min(Hard, Follow(I, R.Target, FPlayerLine::HoldGapM, Grade)) : Hard;
 		}
 		case ERaceMood::MoveUp:
 		{
 			// Past the others at a walking pace more than theirs, not in a rush.
 			const double Pace = Racers[FrontOf(GroupOf[I])].Speed + 1.0;
 			return std::min(1.6 * R.FtpW,
-			                PowerFor(R.Speed, std::clamp((Pace - R.Speed) / 0.8, -1.0, 1.0), Grade, Feel, R.Draft));
+			                PowerFor(R.Speed, std::clamp((Pace - R.Speed) / 0.8, -1.0, 1.0), Grade, R.Draft));
 		}
 		case ERaceMood::Ease:
 		{
@@ -1034,7 +1034,7 @@ private:
 			}
 			const double Pace = Racers[Puller].Speed - (Tucked(R.Column) ? 0.0 : 0.8);
 			return std::min(0.9 * R.FtpW,
-			                PowerFor(R.Speed, std::clamp((Pace - R.Speed) / 0.8, -1.0, 1.0), Grade, Feel, R.Draft));
+			                PowerFor(R.Speed, std::clamp((Pace - R.Speed) / 0.8, -1.0, 1.0), Grade, R.Draft));
 		}
 		case ERaceMood::Sit:
 			if (const int32_t W = WheelFor(I); W >= 0 && Clock > SetOffS)
@@ -1044,7 +1044,7 @@ private:
 				Gap += !Tucked(R.Column) && R.ColumnS > 3.0 ? 1.5 : 0.0; // back to where there is room
 				// Going with an attack is a decision (WakeFor), not something a wheel does to them.
 				const double Most = (R.Fresh() > 0.25 ? SitMost : 1.08) * R.FtpW;
-				return std::min(Most, Follow(I, W, Gap, Grade, Feel));
+				return std::min(Most, Follow(I, W, Gap, Grade));
 			}
 			return Front;
 		default: return Front;
@@ -1058,7 +1058,7 @@ private:
 		const double Grade = std::clamp(static_cast<double>(GradeAtCm(LineCm + R.PosM * 100.0)), -0.20, 0.25);
 
 		// Legs: work above FTP comes out of the store, and below it goes back, slower as it fills.
-		const double Goal = std::min(WantWatts(I, Grade, Feel), MaxPower(R));
+		const double Goal = std::min(WantWatts(I, Grade), MaxPower(R));
 		R.Watts += (Goal - R.Watts) * (1.0 - std::exp(-Dt / 0.35));
 		const double Over = R.Watts - R.FtpW;
 		R.Joules -= Over > 0.0 ? Over * Dt : Over * (1.0 - R.Fresh()) * Dt;
@@ -1082,7 +1082,7 @@ private:
 			}
 		}
 		R.Draft += (Shelter - R.Draft) * (1.0 - std::exp(-Dt * 3.0));
-		const double Next = StepFelt(Bike(R.Draft), R.Speed, R.Watts, Grade, Dt, Feel);
+		const double Next = StepWithFloor(Bike(R.Draft), R.Speed, R.Watts, Grade, Dt, Feel);
 		R.Speed = Held(Cap, R.Speed, Next, Dt);
 		R.PosM += R.Speed * Dt;
 		if (!R.Finished() && R.PosM >= LengthM())

@@ -3357,7 +3357,7 @@ void ARidePawn::Ride(float Dt)
 		{
 			EffRider.CdA *= (1.0 - static_cast<double>(PacerDraft()));
 		}
-		Speed = Veloverse::StepFelt(EffRider, Speed, Reading.Watts, Grade, H, Profile.Difficulty / 100.0);
+		Speed = Veloverse::StepWithFloor(EffRider, Speed, Reading.Watts, Grade, H, Profile.Difficulty / 100.0);
 		if (bPacerOn && Pacer.LeadInRemaining() > 0.0 && RouteLoadTimer <= 0.f && Reading.Watts > 10.0)
 		{
 			// 10-second RoboPacer roll-in assist: help match the Lead Pacer's speed once pedalling.
