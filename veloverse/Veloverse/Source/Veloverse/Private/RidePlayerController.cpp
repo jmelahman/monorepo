@@ -1593,11 +1593,11 @@ bool ARidePlayerController::InMenu() const { return Menu && Menu->IsInViewport()
 
 void ARidePlayerController::Open(ERideMenuPage Page)
 {
-	if (ARidePawn* Pawn = Rider(); Pawn && Pawn->HasRideVR())
+	if (ARidePawn* RiderPawn = Rider(); RiderPawn && RiderPawn->HasRideVR())
 	{
 		if (Page == ERideMenuPage::Pause || Page == ERideMenuPage::Summary)
 		{
-			Pawn->OpenRideVRMenu();
+			RiderPawn->OpenRideVRMenu();
 		}
 		return; // Never put a focus-grabbing desktop menu over a stereo ride.
 	}
