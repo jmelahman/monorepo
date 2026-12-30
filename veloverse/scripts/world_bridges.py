@@ -119,28 +119,21 @@ def main():
     if not world or world.get_path_name().split(".")[0] != LEVEL:
         raise RuntimeError("Not Ride Hub")
     wp = unreal.WorldPartitionBlueprintLibrary
-    labels = {
-        *banks.OLD,
+    original = {*banks.OLD, "Bridges_SM_feat_bridge_0", "Bridges_SM_feat_bridge_1"}
+    installed = {
         "EastSound",
         "WestSound",
         "road_bridge_EastBanks",
         "road_bridge_WestWings",
         *(n + "_Sound" for n in banks.BANKS),
     }
-    descs = [
-        d
-        for d in wp.get_actor_descs()
-        if str(d.label) in labels or str(d.label).startswith("Bridges_")
-    ]
+    labels = original | installed
+    descs = [d for d in wp.get_actor_descs() if str(d.label) in labels]
     unreal.log(f"Sound actors: {[str(d.label) for d in descs]}")
-    if len(descs) not in (8, 6):
+    if {str(d.label) for d in descs} not in (original, installed) or len(descs) not in (8, 6):
         raise RuntimeError("Unexpected bridge actor set")
     wp.load_actors([d.guid for d in descs])
-    old = [
-        a
-        for a in lib.actors.get_all_level_actors()
-        if a.get_actor_label() in labels or a.get_actor_label().startswith("Bridges_")
-    ]
+    old = [a for a in lib.actors.get_all_level_actors() if a.get_actor_label() in labels]
     if len(old) != len(descs):
         raise RuntimeError("Could not load all old spans")
     for actor in old:

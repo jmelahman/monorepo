@@ -39,10 +39,14 @@ def ribbon(mesh, label, rings):
             corners = (a[i], b[i], b[i + 1], a[i + 1])
             u, v = [[p[j] - a[i][j] for j in range(3)] for p in (b[i], a[i + 1])]
             n = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+            # Keep half-precision UVs local without introducing a phase jump.
+            u0, v0 = (math.floor((a[i][axis] + a[i][2]) / 4) for axis in (0, 1))
             part.quad(
                 *(
                     part.vertex(
-                        tuple(t * 100 for t in p), n, ((p[0] + p[2]) / 4, (p[1] + p[2]) / 4)
+                        tuple(t * 100 for t in p),
+                        n,
+                        ((p[0] + p[2]) / 4 - u0, (p[1] + p[2]) / 4 - v0),
                     )
                     for p in corners
                 )
@@ -83,17 +87,24 @@ def build(src, out):
             ribbon(mesh, material, rings)
 
         strip("Macadam", lambda t: [(-1.75, 0), (1.75, 0)])
-        strip(
-            "Ashlar",
-            lambda t: [
-                (-3.4, -0.32),
-                (-3.4, -0.88),
-                (-2.6, -2),
-                (2.6, -2),
-                (3.4, -0.88),
-                (3.4, -0.32),
-            ][::-1],
-        )
+
+        # The FBX slab has a level soffit 1.01 m below the pivot, not a
+        # constant depth under the graded deck. Haunch into it over 18 m.
+        def girder(t, end_depth=z - EAST[2] + 1.01):
+            bottom = -2 + (2 - end_depth) * t
+            half = 3.4 - 0.125 * t
+            toe = 2.6 + 0.675 * t
+            bevel = -0.88 + 0.42 * t
+            return [
+                (half, -0.32),
+                (half, bevel),
+                (toe, bottom),
+                (-toe, bottom),
+                (-half, bevel),
+                (-half, -0.32),
+            ]
+
+        strip("Ashlar", girder)
         for side in (-1, 1):
 
             def rail(t, side=side):
@@ -105,8 +116,8 @@ def build(src, out):
                     (side * 1.75, -0.01),
                     (y - side * 0.22, -0.01),
                     (y - side * 0.22, 0.70 - 0.30 * t),
-                    (y + side * 0.12, 0.70 - 0.30 * t),
-                    (y + side * 0.12, -0.32),
+                    (y + side * (0.12 + 0.155 * t), 0.70 - 0.30 * t),
+                    (y + side * (0.12 + 0.155 * t), -0.32),
                     (side * 1.75, -0.32),
                     (side * 1.75, -0.01),
                 ][::side]
