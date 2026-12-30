@@ -90,16 +90,20 @@ def assign_stage(src):
             raise RuntimeError(f"Cannot import {stem}")
     if editor.get_lod_count(mesh) != 3 or not editor.set_lod_screen_sizes(mesh, [1.0, 0.19, 0.078]):
         raise RuntimeError("Could not set up Harbour basalt LODs")
-    g = lib.Graph("M_BasaltHeadland", FOLDER)
+    mesh.set_material(0, make_material(colour, normal, orm))
+    lib.assets.save_loaded_asset(mesh, False)
+
+
+def make_material(colour, normal, orm):
+    g = lib.Graph("M_BasaltHeadland", FOLDER, in_place=True)
     masks = g.sample(orm, kind="masks")
     g.output(
-        colour=g.mul(g.sample(colour), g.world_noise(0.32, 0.4, 1.6, levels=3)),
+        colour=g.mul(g.sample(colour), g.world_noise(0.32, 0.12, 0.48, levels=3)),
         normal=g.sample(normal, kind="normal"),
         ao=g.mask(masks, "r"),
         rough=g.mask(masks, "g"),
     )
-    mesh.set_material(0, g.finish())
-    lib.assets.save_loaded_asset(mesh, False)
+    return g.finish()
 
 
 if __name__ == "__main__":

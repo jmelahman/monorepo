@@ -943,7 +943,10 @@ def trees():
     placed = {}
     # The hamlets' and the tower's ground (features.json "clear", m) kept clear of trees.
     clear = [(x * 100, y * 100, r * 100) for x, y, r in (_features() or {}).get("clear", [])]
+    landmarks = sibling("world_landmarks") if LEVEL == "/Game/World/L_World" else None
     for kind, x, y, z, yaw, scale in stems:
+        if landmarks and landmarks.obscures("Trees", x, y):
+            continue
         if any(math.hypot(x - cx, y - cy) < r for cx, cy, r in clear):
             placed["cleared"] = placed.get("cleared", 0) + 1
             continue
@@ -2717,7 +2720,10 @@ def features(paints):
         meshes[key] = mesh
     groups = {name: lib.Instances(f"Features/{name}") for name in spec["groups"]}
     count = 0
+    landmarks = sibling("world_landmarks") if LEVEL == "/Game/World/L_World" else None
     for group, key, x, y, z, yaw, scale, pitch, roll in spec["items"]:
+        if landmarks and landmarks.obscures(group, x, y):
+            continue
         if key not in meshes:
             continue
         groups[group].add(meshes[key], (x, y, z), yaw, scale, pitch=pitch, roll=roll)

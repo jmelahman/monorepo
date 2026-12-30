@@ -123,7 +123,7 @@ def make_material(label):
             lib.assets.save_loaded_asset(tex, False)
         return tex
 
-    g = lib.Graph("M_Vael_" + label, FOLDER)
+    g = lib.Graph("M_Vael_" + label, FOLDER, in_place=True)
     colour, normal = texture(""), texture("_N")
     if label == "Cascade":
         g.material.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
@@ -145,8 +145,17 @@ def make_material(label):
         )
         return g.finish(two_sided=True)
     orm = g.sample(texture("_ORM"), kind="masks")
+    # Cool the dry apron and banks into Vael's grey rock. Keep the wet
+    # central granite, lichen and spray untouched. Break up the transition
+    # over 12 m at the basin and 17 m approaching the lip.
+    z = g.mask(g.node(unreal.MaterialExpressionWorldPosition), "b")
+    height = g.add(g.mul(z, 0.01), g.world_noise(0.001, -3, 3))
+    toe = g.saturate(g.mul(g.add(height, -371), -1 / 12))
+    bank = g.saturate(g.mul(g.add(height, -400), 1 / 17))
+    granite = g.sample(colour)
+    edge = g.mul(granite, g.const((0.54, 0.63, 0.79)))
     g.output(
-        colour=g.sample(colour),
+        colour=g.lerp(granite, edge, g.add(toe, bank)),
         normal=g.sample(normal, kind="normal"),
         ao=g.mask(orm, "r"),
         rough=g.mask(orm, "g"),

@@ -64,6 +64,42 @@ def place(lib):
         unreal.log(f"Placed {name}: {actor.get_actor_bounds(False)}")
 
 
+def obscures(group, x, y):
+    """Centimetres. Keep scatter out of the pool and two short road sightlines."""
+    x, y = x / 100, y / 100
+    if group == "Stacks":
+        return (x - 854) ** 2 + (y - 4895) ** 2 < 12**2
+    if group == "Trees":
+        if (x + 6547) ** 2 + (y + 3176) ** 2 < 12**2:
+            return True
+        # Six metres either side of the ray from vael_high to the cascade.
+        return -6680 < x < -6555 and abs(y + 3251 - (x + 6680) * 0.65) < 7
+    return False
+
+
+def clear_existing(lib, wp):
+    """Apply the same exclusions to the saved dress without rebuilding it."""
+    prefixes = ("Trees_", "Stacks_")
+    wp.load_actors([d.guid for d in wp.get_actor_descs() if str(d.label).startswith(prefixes)])
+    for actor in lib.actors.get_all_level_actors():
+        if not actor.get_actor_label().startswith(prefixes):
+            continue
+        group = str(actor.get_folder_path()).split("/")[-1]
+        for comp in actor.get_components_by_class(unreal.InstancedStaticMeshComponent):
+            remove = []
+            for i in range(comp.get_instance_count()):
+                pos = comp.get_instance_transform(i, True).translation
+                if obscures(group, pos.x, pos.y):
+                    remove.append(i)
+            if remove:
+                actor.modify()
+                comp.modify()
+                for i in reversed(remove):
+                    if not comp.remove_instance(i):
+                        raise RuntimeError("Landmark sightline clearance failed")
+                unreal.log(f"Cleared {len(remove)} instances of {actor.get_actor_label()}")
+
+
 def main():
     spec = importlib.util.spec_from_file_location("ue_lib", Path(__file__).with_name("ue_lib.py"))
     lib = importlib.util.module_from_spec(spec)
@@ -82,6 +118,7 @@ def main():
         for actor in lib.actors.get_all_level_actors():
             if actor.get_actor_label() in labels and not lib.actors.destroy_actor(actor):
                 raise RuntimeError("Could not replace " + actor.get_actor_label())
+    clear_existing(lib, wp)
     place(lib)
     if not utils.save_dirty_packages(True, False):
         raise RuntimeError("Could not save landmark actors")

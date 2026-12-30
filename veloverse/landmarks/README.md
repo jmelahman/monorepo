@@ -71,3 +71,24 @@ and OC_STAGE=assign sessions. The importer flips the normal's green
 channel for Unreal. Verify scale, tangent shading and screen-size changes
 in motion under /Game/World/Landmarks/SeaArch before placement. No
 collision or lightmap UV generation intended.
+
+## Ride Hub installation and checks
+
+The approved exports live under shared scratch
+`each-region-has-a-large-natural-landmark-as-a-3d-asset/`. Use **v2/final**
+for the arch and **ice/clean** for the glacier, not the older parent builds.
+The other directories are **falls**, **tors/jointed** and **basalt**.
+Each individual importer's `--check DIR` verifies the manifest without UE.
+
+Inside separate full-editor jobs, use `OC_EDITOR=1` and
+`OC_START_MAP=/Engine/Maps/Templates/OpenWorld` with `scripts/ue_run.sh`:
+run `import_landmarks.py` once with `OC_STAGE=import`, then once with
+`OC_STAGE=assign`. Run `world_landmarks.py` in a third session to verify the
+saved assets and replace just the six named actors and clear their sightlines.
+No ground rebuild. Normal L_World features and trees dress passes also apply
+the placements and exclusions. The arch and basalt share the harbour coast.
+
+Run `bash scripts/landmark_stills.sh road` and `bash scripts/landmark_stills.sh far`
+in separate vv jobs for Medium in-game views. The road batch includes both
+overcast checks. Set OC_OUT to a fresh scratch directory for each revision;
+existing shots are skipped so interrupted batches can resume.
