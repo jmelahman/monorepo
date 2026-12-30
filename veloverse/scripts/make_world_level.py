@@ -336,10 +336,12 @@ def frost_gorge(h, legs):
         x, y = np.meshgrid(coords(np.arange(RES)[cols]), coords(np.arange(RES)[rows]))
         d, j = cKDTree(xy).query(np.stack([x, y], axis=-1))
         width = mi.fbm(x, y, 135, 3, SEED + 71) - 0.5
-        rise = np.maximum(d - 16 - 24 * width, 0) * 0.72
-        # Warp the strata so ledges peter out rather than tracing the road.
-        strata = rise + 30 * (mi.fbm(x, y, 95, 3, SEED + 72) - 0.5)
-        rise += mi.smoothstep(0, 18, rise) * 3.5 * np.sin(strata / 6)
+        rise = np.maximum(d - 14 - 24 * width, 0) * 0.67
+        # Break the slopes along world-space ribs, not at regular heights:
+        # contour steps make stripes of rock and snow around the whole bend.
+        ribs = mi.ridged(x, y, 90, 3, SEED + 72)
+        shelves = mi.smoothstep(0.35, 0.75, ribs) - 0.5
+        rise += mi.smoothstep(0, 32, rise) * (12 * shelves + 18 * width)
         bank = ndimage.gaussian_filter(line[j, 2] + rise, 0.8)
         patch = h[rows, cols]
         patch -= np.maximum(patch - bank, 0) * (1 - mi.smoothstep(400, reach, d))
