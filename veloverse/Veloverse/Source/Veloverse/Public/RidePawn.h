@@ -103,6 +103,10 @@ public:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<class UProceduralMeshComponent> AuroraMesh;
 	FRideRainField RainField;
 	bool bUseRainParticles = false;
+	void BuildVaelCave();
+	float CaveDepth(const FVector& Eye) const;
+	TArray<FVector> CaveSpine;
+	float CaveCover = 0.f;
 	// The bike seen from behind, on the road under the rider, and its bars seen from the saddle,
 	// fixed to the camera. Each is loaded from its path if it's there (/Game/Rider).
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Bike;

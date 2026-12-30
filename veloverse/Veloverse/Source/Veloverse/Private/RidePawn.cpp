@@ -642,6 +642,8 @@ void ARidePawn::BeginPlay()
 	else
 	{
 		Routes.Add(Track);
+		if (LevelPackage == TEXT("/Game/World/L_World"))
+			BuildVaelCave();
 		for (const TSoftObjectPtr<URideTrack>& Other : Track->Routes)
 		{
 			if (URideTrack* Loaded = Other.LoadSynchronous(); Loaded && Loaded->Length() > 0.f)
@@ -4083,7 +4085,8 @@ void ARidePawn::Place()
 			AState.RideMetres = Distance / 100.0;
 			AState.LapMetres = Track->bClosed ? Track->Length() / 100.0 : 0.0;
 			AState.SegmentStarts = Segments.Starts();
-			AState.Rain = CurrentRain;
+			AState.bInCave = CaveCover > 0.f;
+			AState.Rain = AState.bInCave ? 0.f : CurrentRain;
 			AState.Wet = CurrentWet;
 			// Songbirds by the time of day: a chorus in the morning, the day's calls at midday,
 			// fewer in the evening and none once the sun is down. The town has no woodland birds
@@ -6681,6 +6684,25 @@ bool ARidePawn::Sheltered(float Dt)
 
 void ARidePawn::PlaceRain(float Dt)
 {
+	const UCameraComponent* Eye = VRCamera ? VRCamera : Camera;
+	const float Depth = CaveDepth(Eye->GetComponentLocation());
+	const bool bCovered = Depth > 0.f;
+	const bool bChanged = bCovered != (CaveCover > 0.f);
+	CaveCover = FMath::Clamp(Depth / 12.f, 0.f, 1.f);
+	if (bChanged)
+	{
+		if (Fog.IsValid())
+			Fog->SetVisibility(!bCovered);
+		UE_LOG(LogTemp, Display, TEXT("RIDE Lantern Cut: %s at %.1f m"),
+		       bCovered ? TEXT("covered") : TEXT("outside"), Distance / 100.0);
+		ApplyWeather();
+	}
+	if (bCovered)
+	{
+		Rain->SetVisibility(false);
+		RainParticles->SetVisibility(false);
+		return;
+	}
 	if (bUseRainParticles)
 	{
 		Rain->SetVisibility(false);
@@ -7328,7 +7350,7 @@ void ARidePawn::ApplyWeather()
 	CurrentRain = W.Rain;
 	CurrentWet = EffWet;
 	// Legacy rain shells only draw if 3D RainParticles is not active.
-	Rain->SetVisibility(!bUseRainParticles && W.Rain > 0.001f);
+	Rain->SetVisibility(CaveCover == 0.f && !bUseRainParticles && W.Rain > 0.001f);
 	const bool bNight = !bOwn && Veloverse::IsNight(RideTimeOfDay());
 	const float Cloud =
 	    Veloverse::CloudCoverFor(bOwn ? 0 : RideTimeOfDay(), RideWeather(), W.Lux, W.Elevation);
@@ -7463,6 +7485,7 @@ void ARidePawn::ApplyWeather()
 	{
 		float SkyMul = 1.f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideSkyMul="), SkyMul);
+		SkyMul *= 1.f - CaveCover;
 		if (bNight)
 		{
 			SkyLight->SetIntensity(NightL.SkyIntensity * NightL.SkyFill * SkyMul);
@@ -8028,8 +8051,8 @@ void ARidePawn::UpdateNightSky(float Dt)
 	static const bool bStarGain = FParse::Value(FCommandLine::Get(), TEXT("RideStarGain="), StarGain);
 	(void)bStarGain;
 
-	const float StarsTarget = (CurrentClearNight > 0.005f) ? CurrentClearNight * StarGain : 0.f;
-	const float AuroraTarget = (DisableAurora == 0 && CurrentAurora > 0.005f) ? CurrentAurora * AuroraGain : 0.f;
+	const float StarsTarget = (CaveCover == 0.f && CurrentClearNight > 0.005f) ? CurrentClearNight * StarGain : 0.f;
+	const float AuroraTarget = (CaveCover == 0.f && DisableAurora == 0 && CurrentAurora > 0.005f) ? CurrentAurora * AuroraGain : 0.f;
 	if (StarsTarget <= 0.005f && AuroraTarget <= 0.005f)
 	{
 		if (NightStarsMesh->IsVisible())
