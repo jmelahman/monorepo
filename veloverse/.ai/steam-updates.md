@@ -110,9 +110,12 @@ The `.ucas` grows from 6.54 to 7.11 GB (padding, which downloads as almost nothi
 ## Settings
 
 1. **Alignment.** `-AdditionalIoStoreOptions=-blocksize=1048576` in `scripts/package.sh` and
-   `scripts/windows/build.ps1`. **The Windows change is untested** (no VM build), and unmeasured.
-   Valve's page names `-patchpaddingalign=1048576`; for IoStore that option can only lower the
-   alignment (`IoStoreUtilities.cpp`), so it does nothing.
+   `-AdditionalIoStoreOptions=-iostorepatchpaddingalign=1048576` in `scripts/windows/build.ps1`.
+   On Windows, `WinPlatform.Automation.cs` adds `-patchpaddingalign=2048`, which can only lower
+   `CompressionBlockAlignment` in `IoStoreUtilities.cpp` and silently clamped `-blocksize=1048576`
+   down to `2048` (observed on BuildIDs `27766054` and `27773360`). `-iostorepatchpaddingalign=`
+   runs afterward and overrides `CompressionBlockAlignment` directly. **The Windows fix awaits
+   verification on the next VM package build** (where `vm_package.sh` now retains `build.log`).
 2. **Chunks.** `bGenerateChunks`, `bForceOneChunkPerFile` (an asset two chunks want goes to the
    lower one only) and `bDeterministicShaderCodeOrder` in `DefaultGame.ini`.
    - `L_World` is chunk 1 by a `PrimaryAssetRules` line there.

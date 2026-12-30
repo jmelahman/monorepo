@@ -63,6 +63,7 @@ for arg in "\$@"; do
 	case "\$step" in
 	prepare) printf 'GUEST_IP=127.0.0.1\r\nHOST_IP=127.0.0.1\r\n' ;;
 	build)
+		printf '%s\n' "\$script" >"\$FAKE_DIR/build.ps1.sent"
 		touch "\$FAKE_DIR/building"
 		# A build that lasts until guest_stop ends it.
 		if [ -n "\${FAKE_BUILD_HANGS:-}" ]; then
@@ -97,7 +98,8 @@ mkdir -p "$guest/Windows/Veloverse/Content/Paks" "$guest/symbols"
 printf 'exe' >"$guest/Windows/Veloverse.exe"
 printf 'pak data' >"$guest/Windows/Veloverse/Content/Paks/Veloverse Win.pak"
 printf 'pdb' >"$guest/symbols/Veloverse.pdb"
-(cd "$guest" && find Windows symbols -type f | while read -r f; do
+printf 'LogIoStore: Display: Using compression block alignment 1048576\n' >"$guest/build.log"
+(cd "$guest" && find Windows symbols build.log -type f | while read -r f; do
 	printf '%s\t%s\t%s\r\n' "$(sha256sum "$f" | cut -d' ' -f1)" "$(stat -c %s "$f")" "$f"
 done >manifest.tsv)
 
@@ -138,9 +140,16 @@ off() {
 # 1. Happy path: builds, copies every file intact, drops the guest's copy, shuts down.
 run_vm
 [ "$rc" -eq 0 ] || fail "happy path: exit $rc"
-for f in Windows/Veloverse.exe "Windows/Veloverse/Content/Paks/Veloverse Win.pak" symbols/Veloverse.pdb; do
+for f in Windows/Veloverse.exe "Windows/Veloverse/Content/Paks/Veloverse Win.pak" symbols/Veloverse.pdb build.log; do
 	cmp -s "$guest/$f" "$final/$f" || fail "happy path: $f differs"
 done
+[ ! -e "$final/Windows/build.log" ] || fail "happy path: build.log leaked into Windows/"
+grep -qF "Join-Path \$out 'build.log'" "$tmp/build.ps1.sent" || fail "happy path: build script does not retain build.log in \$out"
+grep -qF "Using compression block (size|alignment)" "$tmp/build.ps1.sent" || fail "happy path: build script does not print IoStore alignment"
+grep -qF '"-AdditionalIoStoreOptions=-iostorepatchpaddingalign=1048576"' "$repo/scripts/windows/build.ps1" ||
+	fail "build.ps1 missing -iostorepatchpaddingalign=1048576"
+grep -qF 'AdditionalIoStoreOptions=-blocksize=1048576' "$repo/scripts/windows/build.ps1" &&
+	fail "build.ps1 still passes -blocksize=1048576 (clamped to 2048 by WinPlatform.Automation.cs)"
 for step in prepare build manifest serve guest_stop drop cleanup; do
 	grep -q "vm_exec:$step" "$log" || fail "happy path: no $step step"
 done

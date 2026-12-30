@@ -151,10 +151,12 @@ if (Test-Path $Out) { Remove-Item -Recurse -Force $Out }
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 [Environment]::SetEnvironmentVariable('UE-LocalDataCachePath', (Join-Path $Work 'ddc'), 'Process')
 Invoke-Checked 'BuildCookRun Win64' {
+	# WinPlatform.Automation.cs adds -patchpaddingalign=2048, which clamps -blocksize= down in
+	# IoStoreUtilities.cpp; -iostorepatchpaddingalign= overrides CompressionBlockAlignment afterward.
 	& "$Batch\RunUAT.bat" BuildCookRun "-project=$Proj\Veloverse.uproject" -platform=Win64 `
 		-clientconfig=Development -build -cook -stage -pak -archive "-archivedirectory=$Out" `
 		-nop4 -utf8output -unattended -ubtargs=-NoUBA `
-		"-AdditionalIoStoreOptions=-blocksize=1048576"
+		"-AdditionalIoStoreOptions=-iostorepatchpaddingalign=1048576"
 }
 if (-not (Test-Path "$Out\Windows\Veloverse.exe")) { throw "no Veloverse.exe in $Out\Windows" }
 foreach ($Chart in $Charts) {

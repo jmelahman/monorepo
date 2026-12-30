@@ -233,9 +233,16 @@ if (\$c -ne 0) {
 	Get-Content \$log | Select-String -Pattern 'error\b|fatal|unresolved external|LNK\d+|failed|cannot open|Exception' |
 		Select-Object -First 80 | ForEach-Object { \$_.Line }
 }
+'---- iostore'
+Get-Content \$log | Select-String -Pattern 'Using compression block (size|alignment)' |
+	ForEach-Object { \$_.Line }
 '---- tail'
 Get-Content \$log | Select-Object -Last 30
-if (\$c -eq 0) { Set-Content (Join-Path \$out 'commit.txt') '$commit' }
+if (\$c -eq 0) {
+	Set-Content (Join-Path \$out 'commit.txt') '$commit'
+	\$utf8 = New-Object System.Text.UTF8Encoding \$false
+	[IO.File]::WriteAllLines((Join-Path \$out 'build.log'), [IO.File]::ReadLines(\$log), \$utf8)
+}
 exit \$c
 EOF
 	say "package exit $rc after $((SECONDS - build_start))s; $(free_gb) GB free on the host"
