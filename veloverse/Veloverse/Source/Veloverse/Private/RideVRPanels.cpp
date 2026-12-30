@@ -118,16 +118,24 @@ void ARidePawn::PlaceVRPanels(const FVector& NeutralEye, float Yaw)
 {
 	const FRotator Level(0.f, Yaw, 0.f);
 	// Both panels use the neutral seat, so an eye adjustment or a head turn moves the viewer,
-	// not the panel. The small HUD is down by the stem; the paused menu sits farther ahead.
-	const auto Place = [&](UWidgetComponent* Panel, FVector Offset, float Pitch)
+	// not the panel. The paused menu sits farther ahead than the ride HUD.
+	const auto Place = [&](UWidgetComponent* Panel, FVector Offset, float Pitch, float SideYaw = 0.f)
 	{
 		if (Panel && Panel->IsVisible())
 		{
 			Panel->SetWorldLocationAndRotation(NeutralEye + Level.RotateVector(Offset),
-			                                   FRotator(Pitch, Yaw + 180.f, 0.f));
+			                                   FRotator(Pitch, Yaw + 180.f + SideYaw, 0.f));
 		}
 	};
-	Place(VRHud, FVector(87.f, 0.f, -19.f), 20.f);
+	// The raised TT extensions occupy the centre. Keep the HUD to their right, facing the seat.
+	if (Veloverse::Shapes::IsAero(Veloverse::Shapes::Bikes[LookBike]))
+	{
+		Place(VRHud, FVector(95.f, 48.f, -16.f), 9.f, 27.f);
+	}
+	else
+	{
+		Place(VRHud, FVector(87.f, 0.f, -19.f), 20.f);
+	}
 	Place(VRMenu, FVector(125.f, 0.f, -2.f), 2.f);
 }
 
