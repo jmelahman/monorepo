@@ -20,10 +20,15 @@ import time
 
 DOMAIN = os.environ.get("VM_DOMAIN", "windows")
 VIRSH = ["virsh", "-c", "qemu:///system", "qemu-agent-command", DOMAIN]
+STATUS_RETRIES = 10
+STATUS_RETRY_DELAY = 2.0
 
 
 def agent(cmd: dict) -> dict:
-    run = subprocess.run([*VIRSH, json.dumps(cmd)], check=True, capture_output=True, text=True)
+    run = subprocess.run([*VIRSH, json.dumps(cmd)], check=False, capture_output=True, text=True)
+    if run.returncode != 0:
+        detail = (run.stderr or run.stdout).strip()
+        raise RuntimeError(f"virsh guest agent failed ({run.returncode}): {detail}")
     return json.loads(run.stdout)["return"]
 
 
@@ -42,8 +47,21 @@ def main() -> int:
         }
     )["pid"]
     deadline = time.monotonic() + timeout
+    failures = 0
     while True:
-        status = agent({"execute": "guest-exec-status", "arguments": {"pid": pid}})
+        try:
+            status = agent({"execute": "guest-exec-status", "arguments": {"pid": pid}})
+            failures = 0
+        except RuntimeError as exc:
+            failures += 1
+            if failures > STATUS_RETRIES or time.monotonic() > deadline:
+                raise
+            print(
+                f"vm_exec: transient guest-exec-status error ({failures}/{STATUS_RETRIES}): {exc}",
+                file=sys.stderr,
+            )
+            time.sleep(STATUS_RETRY_DELAY)
+            continue
         if status["exited"]:
             break
         if time.monotonic() > deadline:
