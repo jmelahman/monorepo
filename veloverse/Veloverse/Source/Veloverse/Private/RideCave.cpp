@@ -3,6 +3,7 @@
 #include "RidePawn.h"
 #include "RideTrack.h"
 #include "Engine/StaticMesh.h"
+#include "LandscapeProxy.h"
 #include "Components/PointLightComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -14,7 +15,7 @@ constexpr int Start = 1820; // one-metre samples from the snapped VAEL_W mouth
 constexpr int Span = 260;
 constexpr int Sides = 32;
 
-void Lantern(AActor* Owner, UStaticMesh* Box, UMaterialInterface* Glass, UMaterialInterface* Metal,
+UPointLightComponent* Lantern(AActor* Owner, UStaticMesh* Box, UMaterialInterface* Glass, UMaterialInterface* Metal,
              FVector Foot, FVector Out)
 {
 	// Hood, glass and a deep footplate let into the uneven wall.
@@ -44,6 +45,7 @@ void Lantern(AActor* Owner, UStaticMesh* Box, UMaterialInterface* Glass, UMateri
 	Light->SetSourceRadius(12.f);
 	Light->SetCastShadows(false);
 	Light->RegisterComponent();
+	return Light;
 }
 }
 
@@ -126,7 +128,7 @@ void ARidePawn::BuildVaelCave()
 			const float Vein = FMath::PerlinNoise2D({M * 0.13f + I * 0.08f, I * 0.27f});
 			const float Chip = FMath::PerlinNoise2D({M * 0.73f, I * 0.65f});
 			const float Relief = 82 * Vein + 35 * Chip;
-			const float Width = 412 + FMath::Max(-62.f, Relief) + Chamber * (190 + X * 145);
+			const float Width = 412 + FMath::Max(-62.f, Relief) + Chamber * (97 + X * 72);
 			const float Height = 340 + Relief + Chamber * 390;
 			const float Ridge = 1.f + 0.32f * FMath::PerlinNoise2D({M * 0.039f, I * 0.12f});
 			const float Skirt = Shell * (1.f - Z * 0.65f);
@@ -155,7 +157,12 @@ void ARidePawn::BuildVaelCave()
 		{
 			const int S = (M / 12) % 2 ? 1 : -1;
 			const FVector Wall = Origin + Verts[Base + Sides / 2 + S * 12];
-			Lantern(this, Box, Glass, Metal, Wall - Side * S * 48, Side * S);
+			auto* Lamp = Lantern(this, Box, Glass, Metal, Wall - Side * S * 33, Side * S);
+			// One exclusion per lighting bay, keyed by its component lifetime.
+			FBox Bay(Line[FMath::Max(0, M - 6)], Line[FMath::Max(0, M - 6)]);
+			Bay += Line[FMath::Min(Span, M + 6)];
+			CaveGrassBoxes.Emplace(Lamp);
+			ALandscapeProxy::AddExclusionBox(CaveGrassBoxes.Last(), Bay.ExpandBy(700.));
 		}
 	};
 	for (int M = 0; M <= Span; M += 2)

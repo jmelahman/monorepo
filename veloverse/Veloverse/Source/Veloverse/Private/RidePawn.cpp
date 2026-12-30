@@ -1413,6 +1413,9 @@ void ARidePawn::ReleaseTrainer()
 
 void ARidePawn::EndPlay(const EEndPlayReason::Type Reason)
 {
+	for (const FWeakObjectPtr& Bay : CaveGrassBoxes)
+		ALandscapeProxy::RemoveExclusionBox(Bay);
+	CaveGrassBoxes.Reset();
 	if (GActiveRidePawn.Get() == this)
 	{
 		GActiveRidePawn.Reset();
@@ -7421,7 +7424,9 @@ void ARidePawn::ApplyWeather()
 	                           : D;
 	if (Sun.IsValid())
 	{
-		Sun->SetIntensity(W.Lux);
+		// The dynamic shell is not in Lumen’s baked distance field. Keep
+		// exterior bounce out of the deep cut, fading before each mouth.
+		Sun->SetIntensity(W.Lux * (1.f - CaveCover));
 		SunLux = W.Lux;
 		Sun->SetVolumetricScatteringIntensity(EffD.Shafts);
 		Sun->SetUseTemperature(true);
@@ -7587,7 +7592,7 @@ void ARidePawn::ApplyWeather()
 		// Meter the lanterns rather than the exterior sun/moon. Open the
 		// histogram limits over the first twelve metres in either direction.
 		auto& PP = Post->Settings;
-		PP.AutoExposureMinBrightness = FMath::Lerp(PP.AutoExposureMinBrightness, 5.2f, CaveCover);
+		PP.AutoExposureMinBrightness = FMath::Lerp(PP.AutoExposureMinBrightness, 5.8f, CaveCover);
 		PP.AutoExposureMaxBrightness = FMath::Lerp(PP.AutoExposureMaxBrightness, 7.f, CaveCover);
 	}
 	// A cloud sky is a white dome filling the top of the frame, and the histogram exposed for it left
@@ -7748,7 +7753,8 @@ void ARidePawn::UpdateHeadlight(float Dt, const FString& StretchName)
 	const float BaseCandelas = bNight
 	                               ? Veloverse::NightHeadlightCandelas(RideWeather())
 	                               : ((SunLux > 1000.f) ? FMath::Clamp(SunLux * 4.5f, 120000.f, 360000.f) : 280.f);
-	const float PeakCandelas = FMath::Max(0.f, FMath::Lerp(BaseCandelas, 18000.f, CaveCover) * HeadlightGain);
+	const float PeakCandelas = FMath::Max(0.f, FMath::Lerp(bLowLight ? BaseCandelas : 18000.f,
+		                                                    18000.f, CaveCover) * HeadlightGain);
 	Headlight->SetIntensity(PeakCandelas * HeadlightAlpha);
 	Headlight->SetVisibility(HeadlightAlpha > 0.01f);
 	// What it actually ran at, once it's fully up: k2's gains 1, 2 and 4 (1 Dec) shot identical frames.
