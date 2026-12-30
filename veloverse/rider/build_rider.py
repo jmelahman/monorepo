@@ -3302,6 +3302,40 @@ def straighten_hem(rider):
     return most
 
 
+def shape_upper_arms(mesh, rig):
+    """Shape the sleeve and bare arm together, without moving the elbow or shoulder."""
+    co = mesh_co(mesh, world=False)
+    for s, _side in SIDES:
+        name = f"upperarm_{s}"
+        bone = rig.data.bones[name]
+        elbow = np.array(bone.tail_local)
+        axis = np.array(bone.head_local) - elbow
+        axis /= np.linalg.norm(axis)
+        # The standing rider faces +X. Project that direction into the arm's
+        # cross section rather than relying on the mirrored bones' local roll.
+        front = np.array([1.0, 0.0, 0.0]) - axis[0] * axis
+        front /= np.linalg.norm(front)
+        weight = vertex_weights(mesh, [name])[:, 0]
+        arm = weight > 0
+        delta = co[arm] - elbow
+        along = delta @ axis
+        radial = delta - along[:, None] * axis
+        radial /= np.maximum(np.linalg.norm(radial, axis=1, keepdims=True), 1e-6)
+        facing = radial @ front
+
+        # A short anterior belly tapering into the elbow, with a shallow
+        # hollow on either flank. Flatten the longer rear sweep under the kit.
+        belly = ridge(along - 0.097, 0.050) * smoothstep(0.12, 0.95, facing)
+        rear = ridge(along - 0.125, 0.085) * smoothstep(0.0, 0.90, -facing)
+        flank = ridge(along - 0.092, 0.070) * ridge(facing - 0.15, 0.36)
+        fade = smoothstep(0.015, 0.055, along) * (1 - smoothstep(0.15, 0.21, along))
+        scale = 0.75 if FEMALE else 1.0
+        move = scale * weight[arm] * fade * (0.006 * belly - 0.009 * rear - 0.003 * flank)
+        co[arm] += move[:, None] * radial
+    mesh.data.vertices.foreach_set("co", co.astype(np.float32).ravel())
+    mesh.data.update()
+
+
 def glove_finish(p, rig, grain):
     """A knit back inset into a suede palm and knuckle guard. Hand-local metres keep
     the seam continuous across UV islands. Return tint multiplier, height and roughness."""
@@ -4491,6 +4525,7 @@ def stage_all(opts):
     paint_shoes(shoes, rider, out, min(tex, 1024))
     hook_textures(mats, out)
     assign_body_materials(rider, bmap, mats)
+    shape_upper_arms(rider.mesh, rider.rig)
     bend_knees(rider)  # after painting: the leg labels use the original weights
     for ob in parts:
         if not ob.modifiers:

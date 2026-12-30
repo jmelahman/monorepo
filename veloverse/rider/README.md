@@ -196,7 +196,10 @@ The body is MPFB 2's base human, built with these settings:
     flattened so the upper back doesn't bulge from behind;
   - a shorter neck;
   - flatter deltoids, so the shoulders run into the arms instead of standing off them like
-    pads, with defined biceps and triceps;
+    pads. After cutting and painting the sleeve, `shape_upper_arms` trims the rear
+    of the arm and raises a shorter biceps contour on the front. The shape runs
+    through the cuff, fades before either joint and uses 75% strength on the
+    smaller female arm. It changes neither skin weights nor grip roll;
   - a rider's legs: more thigh and calf muscle and girth, with little fat on them;
   - a toned stomach.
 - **The kit is cloth, not skin** (it's painted on the body, so the body is shaped for it):
