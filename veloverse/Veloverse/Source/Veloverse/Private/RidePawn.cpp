@@ -3702,6 +3702,11 @@ void ARidePawn::ResetMotion()
 // whichever sinks deeper. Lifts only, at most 15 cm, eased so a seam never makes it hop.
 namespace
 {
+bool IsSoundDeck(const FString& Name)
+{
+	return Name == TEXT("EastSound") || Name == TEXT("WestSound");
+}
+
 // Whether a trace hit what a bike rides on or beside: the bare landscape, a road or a bridge.
 bool IsGround(const UPrimitiveComponent* Comp)
 {
@@ -3709,7 +3714,7 @@ bool IsGround(const UPrimitiveComponent* Comp)
 	{
 		const UStaticMesh* SM = SMC->GetStaticMesh();
 		const FString Name = SM ? SM->GetName() : FString();
-		return Name.Contains(TEXT("road"), ESearchCase::IgnoreCase) ||
+		return IsSoundDeck(Name) || Name.Contains(TEXT("road"), ESearchCase::IgnoreCase) ||
 		       Name.Contains(TEXT("junction"), ESearchCase::IgnoreCase) ||
 		       Name.Contains(TEXT("bridge"), ESearchCase::IgnoreCase);
 	}
@@ -3975,6 +3980,14 @@ void ARidePawn::Place()
 						if (const UStaticMesh* SM = SMC->GetStaticMesh())
 						{
 							const FString MName = SM->GetName();
+							if (IsSoundDeck(MName))
+							{
+								if (Found)
+								{
+									*Found = EProbe::Bridge;
+								}
+								return ERoadSurfaceKind::Asphalt;
+							}
 							if (Found && MName.Contains(TEXT("road"), ESearchCase::IgnoreCase))
 							{
 								*Found = MName.Contains(TEXT("road_bridge"), ESearchCase::IgnoreCase) ? EProbe::Bridge
@@ -7791,6 +7804,60 @@ float ARidePawn::CurrentExposureInverse() const
 	return FMath::Clamp(BikeScreenGain / 0.7f, 1.f, 1.0e6f);
 }
 
+// Both bridge actors are always loaded. Share the ten nearest-lamp lights with town;
+// only the tightly bounded, shadowless architectural washes need dedicated spots.
+void ARidePawn::AddBridgeLights(UStaticMeshComponent* Deck, bool bWest)
+{
+	const FTransform Frame = Deck->GetComponentTransform();
+	auto Wash = [&](FVector Source, FVector Aim)
+	{
+		USpotLightComponent* L = NewObject<USpotLightComponent>(this);
+		L->SetMobility(EComponentMobility::Movable);
+		L->SetWorldLocation(Frame.TransformPosition(Source * 100.0));
+		L->SetWorldRotation(Frame.TransformVector(Aim - Source).Rotation());
+		L->SetIntensityUnits(ELightUnits::Candelas);
+		L->SetLightColor(FLinearColor(1.f, 0.48f, 0.21f));
+		L->SetInnerConeAngle(6.f);
+		L->SetOuterConeAngle(bWest ? 27.f : 42.f);
+		L->SetAttenuationRadius(bWest ? 3600.f : 1900.f);
+		L->SetCastShadows(false);
+		L->SetVolumetricScatteringIntensity(0.f);
+		L->SetVisibility(false);
+		L->RegisterComponent();
+		BridgeWashes.Add(L);
+	};
+	const int Extent = bWest ? 600 : 60;
+	for (int X = -Extent; X <= Extent; X += bWest ? 30 : 24)
+	{
+		for (int S : {-1, 1})
+		{
+			if (bWest && FMath::Abs(X) == 330)
+			{
+				for (int Face : {-1, 1})
+				{
+					for (double Z : {0., 30., 62.})
+					{
+						Wash(FVector(X + Face * 5.2, S * 6, Z), FVector(X + Face * 3, S * 6, Z + 13));
+					}
+				}
+				continue;
+			}
+			if (!bWest)
+			{
+				Wash(FVector(X, S * 3.84, -1.69), FVector(X, S * 3.29, -8));
+			}
+			// Read the grade from the actual asphalt, not a second copy of the profile.
+			const FVector At = Frame.TransformPosition(FVector(X * 100, 0, 0));
+			FHitResult Hit;
+			if (Deck->LineTraceComponent(Hit, At + FVector(0, 0, 300), At - FVector(0, 0, 1400),
+			                             FCollisionQueryParams(SCENE_QUERY_STAT(BridgeLamp), true)))
+			{
+				LampBulbs.Add(Hit.ImpactPoint + Frame.TransformVector(FVector(0, S * (bWest ? 254 : 264), bWest ? 347 : 403)));
+			}
+		}
+	}
+}
+
 void ARidePawn::UpdateLampLights(float Dt)
 {
 	// The lamps' bulbs: the trail's swan necks (M_TrailGlow) and the city's iron lamps
@@ -7806,6 +7873,14 @@ void ARidePawn::UpdateLampLights(float Dt)
 		LampPickTimer = 5.f;
 		for (TActorIterator<AActor> It(GetWorld()); It; ++It)
 		{
+			if (UStaticMeshComponent* Deck = Cast<UStaticMeshComponent>(It->GetRootComponent()))
+			{
+				const UStaticMesh* Mesh = Deck->GetStaticMesh();
+				if (Mesh && IsSoundDeck(Mesh->GetName()))
+				{
+					AddBridgeLights(Deck, Mesh->GetName() == TEXT("WestSound"));
+				}
+			}
 			TInlineComponentArray<UInstancedStaticMeshComponent*> Groups(*It);
 			for (UInstancedStaticMeshComponent* Group : Groups)
 			{
@@ -7868,6 +7943,15 @@ void ARidePawn::UpdateLampLights(float Dt)
 		return;
 	}
 	const float On = bOnBackdrop ? 0.f : FMath::Clamp(LampsSet, 0.f, 1.f);
+	for (USpotLightComponent* L : BridgeWashes)
+	{
+		const bool bTower = L->AttenuationRadius > 2000.f;
+		const float WashDistance = FVector::Dist(GetActorLocation(), L->GetComponentLocation());
+		const float Fade = 1.f - FMath::SmoothStep(140000.f, 180000.f, WashDistance);
+		const float Gain = Veloverse::IsNight(RideTimeOfDay()) ? 0.36f : 1.f;
+		L->SetIntensity((bTower ? 180000.f : 18000.f) * Gain * On * Fade);
+		L->SetVisibility(On * Fade > 0.01f);
+	}
 	// The nearest lamps within 90 m, picked four times a second. A light keeps its lamp while it
 	// stays among them, and a lamp fades in from 90 m to 60 m, so a swap at the edge doesn't pop.
 	constexpr float Reach = 9000.f, Full = 6000.f;

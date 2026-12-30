@@ -91,6 +91,11 @@ class Bridge:
         for slot, label in enumerate(labels):
             material = self.make_material(label)
             mesh.set_material(slot, material)
+        body = mesh.get_editor_property("body_setup")
+        body.set_editor_property(
+            "collision_trace_flag", unreal.CollisionTraceFlag.CTF_USE_COMPLEX_AS_SIMPLE
+        )
+        unreal.log(f"{self.stem}: {mesh.get_bounding_box()} {labels}")
         lib.assets.save_loaded_asset(mesh, False)
 
     def make_material(self, label):
@@ -110,10 +115,18 @@ class Bridge:
             )
             return g.finish()
         if label == "Lantern":
+            lamps = g.node(
+                unreal.MaterialExpressionCollectionParameter,
+                collection=unreal.load_asset("/Game/Climb/Grass/MPC_Grass"),
+                parameter_name="Lamps",
+            )
+            # Match the trail lamps: limit the lit glass to ~4 after eye adaptation.
+            lit = g.mul(g.param("Glow", 24), g.node(unreal.MaterialExpressionEyeAdaptationInverse))
+            brightness = g.lerp(g.const(0.12), g.mul(lit, 0.175), lamps)
             g.output(
                 colour=(0.94, 0.65, 0.34),
                 rough=0.32,
-                emissive=g.mul(g.const((1, 0.43, 0.11)), g.param("Glow", 0.12)),
+                emissive=g.mul(g.const((1, 0.43, 0.11)), brightness),
             )
             return g.finish()
         colour, normal, orm = [
