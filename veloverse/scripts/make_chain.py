@@ -533,7 +533,8 @@ GRAPH_EDGES = [
     # Clean, non-overlapping ~3.5 km Frostholm crit circuit off FROST_S (NW of FROST_E->FROST_S)
     ("FROST_S", "FROST_VAL", "land", 0.0),
     ("FROST_VAL", "FROST_BAY", "land", 0.0),
-    ("FROST_BAY", "FROST_S", "land", 0.0),
+    # Swing east of the valley approach rather than crossing it near the bridgehead.
+    ("FROST_BAY", "FROST_S", "land", -260.0),
     ("VAEL_S", "PASS", "land", 300.0),
     ("PASS", "FROST_S", "land", 300.0),
     ("VAEL_W", "PASS", "land", -260.0),
