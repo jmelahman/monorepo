@@ -15,8 +15,13 @@ out = Path(sys.argv[-1])
 road = np.array(json.loads((out / "profile.json").read_text()))
 
 
+mid = len(road) // 2
+stations = np.arange(len(road))
+verts, faces, mats = [], [], []
+
+
 def grade(x):
-    return float(np.interp(x + 66, np.arange(133), road[:, 2]) - road[66, 2])
+    return float(np.interp(x + mid, stations, road[:, 2]) - road[mid, 2])
 
 
 slots = ["Ashlar", "Freestone", "Macadam", "Iron", "Brass", "Lantern", "Tide"]
@@ -209,74 +214,100 @@ def export(name):
     return len(mesh.polygons)
 
 
-stats = {}
-for lod in range(3):
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    verts, faces, mats = [], [], []
+def east(level):
+    global lod
+    lod = level
     for x in range(-60, 61, 24):
         pier(x)
     for x in range(-48, 49, 24):
         arch(x)
     deck()
-    name = "EastSound" + (f"_LOD{lod}" if lod else "")
-    count = export(name)
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    bpy.ops.import_scene.fbx(filepath=str(out / (name + ".fbx")))
-    (obj,) = bpy.context.scene.objects
-    mesh = obj.data
-    assert not mesh.validate() and len(mesh.polygons) == count
-    assert [m.name for m in mesh.materials] == slots
-    mesh.calc_tangents()
-    assert all(loop.tangent.length > 0.99 for loop in mesh.loops)
-    assert {f.material_index for f in mesh.polygons} == set(range(len(slots)))
-    bm = bmesh.new()
-    bm.from_mesh(mesh)
-    bm.transform(obj.matrix_world)
-    bm.normal_update()
-    assert all(e.is_manifold and e.is_contiguous for e in bm.edges)
-    assert all(v.is_manifold for v in bm.verts)
-    assert min(f.calc_area() for f in bm.faces) > 1e-7
-    shells = 0
-    shell_ids = [0] * len(bm.faces)
-    for v in bm.verts:
-        if v.tag:
-            continue
-        shells += 1
-        queue = [v]
-        volume = 0
-        while queue:
-            u = queue.pop()
-            if u.tag:
+
+
+def build(stem, materials, tiles, generate):
+    global slots
+    slots = materials
+    stats = {}
+    for lod in range(3):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        verts.clear()
+        faces.clear()
+        mats.clear()
+        generate(lod)
+        name = stem + (f"_LOD{lod}" if lod else "")
+        count = export(name)
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.import_scene.fbx(filepath=str(out / (name + ".fbx")))
+        (obj,) = bpy.context.scene.objects
+        mesh = obj.data
+        assert not mesh.validate() and len(mesh.polygons) == count
+        assert [m.name for m in mesh.materials] == slots
+        mesh.calc_tangents()
+        assert all(loop.tangent.length > 0.99 for loop in mesh.loops)
+        assert {f.material_index for f in mesh.polygons} == set(range(len(slots)))
+        bm = bmesh.new()
+        bm.from_mesh(mesh)
+        bm.transform(obj.matrix_world)
+        bm.normal_update()
+        assert all(e.is_manifold and e.is_contiguous for e in bm.edges)
+        assert all(v.is_manifold for v in bm.verts)
+        assert min(f.calc_area() for f in bm.faces) > 1e-7
+        shells = 0
+        shell_ids = [0] * len(bm.faces)
+        for v in bm.verts:
+            if v.tag:
                 continue
-            u.tag = True
-            queue.extend(e.other_vert(u) for e in u.link_edges)
-            for f in u.link_faces:
-                if not f.tag:
-                    f.tag = True
-                    shell_ids[f.index] = shells
-                    a, b, c = [p.co for p in f.verts]
-                    volume += (b - a).cross(c - a).dot(a) / 6
-        assert volume > 0
-    # Masonry and hardware bed into one another, but no solid may cross itself.
-    tree = BVHTree.FromBMesh(bm)
-    bm.faces.ensure_lookup_table()
-    for a, b in tree.overlap(tree):
-        if shell_ids[a] == shell_ids[b]:
-            # Coplanar triangle fans can register contact at a common vertex.
-            assert set(bm.faces[a].verts).intersection(bm.faces[b].verts)
-    for x in np.arange(-66, 66.1, 0.5):
-        for y in (-1.74, 0, 1.74):
-            hit, pt, normal, face = obj.ray_cast((x * 0.999999, y, 6), (0, 0, -1))
-            assert hit and abs(pt.z - grade(x)) < 0.001 and normal.z > 0.99
-            assert mesh.polygons[face].material_index == slots.index("Macadam")
-    stats[name] = dict(triangles=count, solids=shells, size=list(obj.dimensions), slots=slots)
-    print(name, stats[name], flush=True)
-    bm.free()
-files = [stem + ".fbx" for stem in stats] + ["profile.json"]
-files.extend(
-    slot + suffix + ".png"
-    for slot in ["Ashlar", "Freestone", "Macadam", "Tide"]
-    for suffix in ("", "_N", "_ORM")
-)
-stats["sha256"] = {file: hashlib.sha256((out / file).read_bytes()).hexdigest() for file in files}
-(out / "geometry.json").write_text(json.dumps(stats, indent=2))
+            shells += 1
+            origin = v.co
+            queue = [v]
+            volume = 0
+            while queue:
+                u = queue.pop()
+                if u.tag:
+                    continue
+                u.tag = True
+                queue.extend(e.other_vert(u) for e in u.link_edges)
+                for f in u.link_faces:
+                    if not f.tag:
+                        f.tag = True
+                        shell_ids[f.index] = shells
+                        a, b, c = [p.co for p in f.verts]
+                        volume += (b - a).cross(c - a).dot(a - origin) / 6
+            assert volume > 0
+        # Masonry and hardware bed into one another, but no solid may cross itself.
+        tree = BVHTree.FromBMesh(bm)
+        bm.faces.ensure_lookup_table()
+        for a, b in tree.overlap(tree):
+            if shell_ids[a] == shell_ids[b]:
+                # Coplanar triangle fans can register contact at a common vertex.
+                assert set(bm.faces[a].verts).intersection(bm.faces[b].verts)
+        max_error = 0.0
+        for x in np.arange(-mid, mid + 0.1, 0.5):
+            for y in (-1.74, 0, 1.74):
+                hit, pt, normal, face = obj.ray_cast(
+                    (min(mid - 0.0001, max(-mid + 0.0001, x)), y, grade(x) + 6), (0, 0, -1)
+                )
+                assert hit and normal.z > 0.99
+                max_error = max(max_error, abs(pt.z - grade(x)))
+                assert max_error < 0.001
+                assert mesh.polygons[face].material_index == slots.index("Macadam")
+        stats[name] = dict(
+            max_error_mm=1000 * max_error,
+            triangles=count,
+            solids=shells,
+            size=list(obj.dimensions),
+            slots=slots,
+        )
+        print(name, stats[name], flush=True)
+        bm.free()
+    files = [stem + ".fbx" for stem in stats] + ["profile.json"]
+    files.extend(slot + suffix + ".png" for slot in tiles for suffix in ("", "_N", "_ORM"))
+    stats["sha256"] = {
+        file: hashlib.sha256((out / file).read_bytes()).hexdigest() for file in files
+    }
+    (out / "geometry.json").write_text(json.dumps(stats, indent=2))
+
+
+if __name__ == "__main__":
+    assert mid == 66
+    build("EastSound", slots, ["Ashlar", "Freestone", "Macadam", "Tide"], east)

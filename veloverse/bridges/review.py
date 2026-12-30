@@ -9,8 +9,9 @@ from mathutils import Vector  # ty: ignore[import-not-found]
 
 args = sys.argv[sys.argv.index("--") + 1 :]
 out = Path(args[0])
+west = "--west" in args
 bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.import_scene.fbx(filepath=str(out / "EastSound.fbx"))
+bpy.ops.import_scene.fbx(filepath=str(out / ("WestSound.fbx" if west else "EastSound.fbx")))
 (obj,) = bpy.context.scene.objects
 scene = bpy.context.scene
 scene.render.engine = "CYCLES"
@@ -45,6 +46,11 @@ def shader(m):
 
 for m in obj.data.materials:
     new, link, p = shader(m)
+    if m.name == "Beacon":
+        p["Base Color"].default_value = (1, 0.01, 0.004, 1)
+        p["Emission Color"].default_value = (1, 0.01, 0.004, 1)
+        p["Emission Strength"].default_value = 35
+        continue
     if m.name in ["Iron", "Brass", "Lantern"]:
         p["Base Color"].default_value = {
             "Iron": (0.024, 0.047, 0.049, 1),
@@ -73,7 +79,7 @@ for m in obj.data.materials:
     link(tex("_ORM"), split.inputs[0])
     link(split.outputs[1], p["Roughness"])
 
-bpy.ops.mesh.primitive_plane_add(size=6000, location=(0, 0, -19.95))
+bpy.ops.mesh.primitive_plane_add(size=12000, location=(0, 0, -19.22 if west else -19.95))
 sea = bpy.context.object
 water = bpy.data.materials.new("Water")
 sea.data.materials.append(water)
@@ -103,32 +109,69 @@ sun.data.angle = 0.075
 sun.data.color = (1, 0.82, 0.62)
 lamps = []
 profile = json.loads((out / "profile.json").read_text())
-for x in range(-60, 61, 24):
-    for s in [-1, 1]:
-        bpy.ops.object.light_add(
-            type="POINT", location=(x, s * 2.64, profile[x + 66][2] - 19.95 + 3.78)
-        )
-        light = bpy.context.object.data
-        light.color = (1, 0.46, 0.14)
-        light.shadow_soft_size = 0.42
-        lamps.append((light, 620))
-        bpy.ops.object.light_add(type="SPOT", location=(x, s * 3.84, -1.69))
-        wash = bpy.context.object
-        aim(wash, (x, s * 3.29, -8))
-        wash.data.spot_size = 1.46
-        wash.data.spot_blend = 0.85
-        wash.data.color = (1, 0.51, 0.2)
-        wash.data.shadow_soft_size = 0.23
-        lamps.append((wash.data, 410))
+if west:
+    for x in range(-600, 601, 30):
+        for side in (-1, 1):
+            if abs(x) == 330:
+                for face in (-1, 1):
+                    for height in (0, 30, 62):
+                        bpy.ops.object.light_add(
+                            type="SPOT", location=(x + face * 5.2, 6 * side, height)
+                        )
+                        wash = bpy.context.object
+                        aim(wash, (x + face * 3, 6 * side, height + 13))
+                        wash.data.spot_size = 0.94
+                        wash.data.spot_blend = 0.88
+                        wash.data.color = (1, 0.44, 0.22)
+                        lamps.append((wash.data, 10000))
+                continue
+            bpy.ops.object.light_add(
+                type="POINT", location=(x, 2.54 * side, profile[x + 651][2] - 19.22 + 3.22)
+            )
+            light = bpy.context.object.data
+            light.color = (1, 0.56, 0.29)
+            light.shadow_soft_size = 0.15
+            lamps.append((light, 520))
+else:
+    for x in range(-60, 61, 24):
+        for s in [-1, 1]:
+            bpy.ops.object.light_add(
+                type="POINT", location=(x, s * 2.64, profile[x + 66][2] - 19.95 + 3.78)
+            )
+            light = bpy.context.object.data
+            light.color = (1, 0.46, 0.14)
+            light.shadow_soft_size = 0.42
+            lamps.append((light, 620))
+            bpy.ops.object.light_add(type="SPOT", location=(x, s * 3.84, -1.69))
+            wash = bpy.context.object
+            aim(wash, (x, s * 3.29, -8))
+            wash.data.spot_size = 1.46
+            wash.data.spot_blend = 0.85
+            wash.data.color = (1, 0.51, 0.2)
+            wash.data.shadow_soft_size = 0.23
+            lamps.append((wash.data, 410))
 bpy.ops.object.camera_add()
 cam = scene.camera = bpy.context.object
-for name, eye, target, lens in [
-    ("day", (-76, -118, 12), (-6, 0, -8), 35),
-    ("dusk", (-57, -48, -13), (-19, 0, -7), 32),
-    ("lit", (-63, -1.27, 1.12), (-41, 1, 1.12), 24),
-    ("ride", (-56, -1.1, 1.25), (-22, -0.1, 0.64), 26),
-    ("soffit", (0, -9, -18), (10, 1, -7), 22),
-]:
+if west:
+    cam.data.clip_end = 10000
+views = (
+    [
+        ("day", (-908, -445, 173), (-338, 0, 12), 39),
+        ("dusk", (-518, -164, 17), (-312, 0, 31), 36),
+        ("ride", (-368, -0.85, profile[283][2] - 19.22 + 1.35), (-330, 0, 1.7), 23),
+        ("lit", (-353, -0.78, profile[298][2] - 19.22 + 1.35), (-330, 0, 3.6), 19),
+        ("soffit", (-381, -6, -16), (-346, 0, -7), 26),
+    ]
+    if west
+    else [
+        ("day", (-76, -118, 12), (-6, 0, -8), 35),
+        ("dusk", (-57, -48, -13), (-19, 0, -7), 32),
+        ("lit", (-63, -1.27, 1.12), (-41, 1, 1.12), 24),
+        ("ride", (-56, -1.1, 1.25), (-22, -0.1, 0.64), 26),
+        ("soffit", (0, -9, -18), (10, 1, -7), 22),
+    ]
+)
+for name, eye, target, lens in views:
     if name not in args:
         continue
     dark = name in ("dusk", "lit")

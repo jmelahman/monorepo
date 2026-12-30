@@ -1,4 +1,4 @@
-"""Sample (never rewrite) Ride Hub and make seamless 2K stone and asphalt PBR sets."""
+"""Sample (never rewrite) Ride Hub and make seamless 2K bridge PBR sets."""
 
 import json
 import sys
@@ -8,22 +8,31 @@ import numpy as np  # ty: ignore[import-not-found]
 from PIL import Image  # ty: ignore[import-not-found]
 from scipy.ndimage import gaussian_filter  # ty: ignore[import-not-found]
 
-out, hub = map(Path, sys.argv[1:])
+out, hub = map(Path, sys.argv[1:3])
+west = sys.argv[3:] == ["--west"]
 info = json.loads((hub / "info.json").read_text())
 r = json.loads((hub / "routes.json").read_text())
-road = np.array(r["island"][53886:54019])
-assert [53462, 54381] in r["bridges"] and info["road_half"] == 1.75
-assert np.allclose(road[66], [2036.81, -3514.18, 19.95])
-axis = (road[-1, :2] - road[0, :2]) / 132
-assert np.max(abs(road[:, :2] - road[66, :2] - np.arange(-66, 67)[:, None] * axis)) < 0.015
+start, end = (26493, 27795) if west else (53886, 54018)
+road = np.array(r["island"][start : end + 1])
+span = [start, end] if west else [53462, 54381]
+assert span in r["bridges"] and info["road_half"] == 1.75
+mid = (end - start) // 2
+assert road[mid].tolist() == ([-3649.15, 189.90, 19.22] if west else [2036.81, -3514.18, 19.95])
+axis = (road[-1, :2] - road[0, :2]) / (end - start)
+assert np.max(abs(road[:, :2] - road[mid, :2] - np.arange(-mid, mid + 1)[:, None] * axis)) < 0.015
 n = info["size"]
 h = np.fromfile(hub / "height.r16", "<u2").reshape(n, n)
-# Include all cell corners around each footing (max horizontal radius 5.5 m).
-for x, y, z in road[6:-6:24]:
+# Cover the projected footprint and all bordering heightfield cells.
+radius = 3 if west else 1
+for x, y, z in road[[321, 981]] if west else road[6:-6:24]:
     i, j = np.floor(np.array([x, y]) * 100 / info["spacing"]).astype(int) + n // 2
-    bed = (h[j - 1 : j + 3, i - 1 : i + 3].astype(float) - 32768) * info["z_scale"] / 12800
+    bed = (
+        (h[j - radius : j + radius + 2, i - radius : i + radius + 2].astype(float) - 32768)
+        * info["z_scale"]
+        / 12800
+    )
     print(x, y, z, bed.min(), bed.max())
-    assert bed.min() > road[66, 2] - 28 and bed.max() < 0
+    assert bed.min() > road[mid, 2] - (26 if west else 28) and bed.max() < 0
 (out / "profile.json").write_text(json.dumps(road.tolist()))
 
 rng = np.random.default_rng(1441)
@@ -59,22 +68,48 @@ def write(name, c, relief, rough, ao):
         ).save(out / (name + suffix + ".png"))
 
 
-# Ten coursed lifts per 4 m; vary joint position, block colour and erosion.
-v = (y + 0.0009 * vein + 0.00045 * pits) * 10
-row = np.floor(v).astype(int) % 10
-u = (x + 0.001 * vein + 0.0004 * pits) * 5 + rng.random(10)[row]
-tone = rng.normal(1, 0.105, (10, 5))[row, np.floor(u).astype(int) % 5]
-dist = np.minimum(abs((u + 0.5) % 1 - 0.5) * 0.8, abs((v + 0.5) % 1 - 0.5) * 0.4)
-edge = np.clip((dist - 0.005) / 0.016, 0, 1)
-damp = np.clip(0.28 * cloud + 0.2 * vein - 0.25, 0, 1)
-colour = (tone * (1 + rock) * (0.58 + 0.42 * edge))[:, :, None] * [151, 137, 117] - damp[
-    :, :, None
-] * [29, 18, 24]
-write("Ashlar", colour, rock * 2 + edge * 4, 0.78 + rock, 0.66 + 0.34 * edge)
-write("Tide", colour * [0.46, 0.53, 0.49], rock * 2 + edge * 4, 0.42 + rock, 0.66 + 0.34 * edge)
-write(
-    "Freestone", (1 + rock)[:, :, None] * [192, 171, 137], rock * 2, 0.76 + rock, 0.94 + rock * 0.4
-)
+if west:
+    # Subtle orange peel in the enamel, darker mill scale on the deck steel.
+    for name, tint, rough in [
+        ("Vermilion", [183, 55, 34], 0.38),
+        ("Marine", [42, 66, 76], 0.44),
+        ("Ivory", [219, 210, 184], 0.42),
+    ]:
+        write(
+            name,
+            (1 + rock * 0.32)[:, :, None] * tint,
+            grain * 0.048 + pits * 0.04,
+            rough + 0.42 * rock,
+            0.98 + grain * 0.015,
+        )
+    write(
+        "Concrete",
+        (1 + rock)[:, :, None] * [157, 152, 140],
+        rock * 1.6,
+        0.78 + rock,
+        0.93 + rock * 0.4,
+    )
+else:
+    # Ten coursed lifts per 4 m; vary joint position, block colour and erosion.
+    v = (y + 0.0009 * vein + 0.00045 * pits) * 10
+    row = np.floor(v).astype(int) % 10
+    u = (x + 0.001 * vein + 0.0004 * pits) * 5 + rng.random(10)[row]
+    tone = rng.normal(1, 0.105, (10, 5))[row, np.floor(u).astype(int) % 5]
+    dist = np.minimum(abs((u + 0.5) % 1 - 0.5) * 0.8, abs((v + 0.5) % 1 - 0.5) * 0.4)
+    edge = np.clip((dist - 0.005) / 0.016, 0, 1)
+    damp = np.clip(0.28 * cloud + 0.2 * vein - 0.25, 0, 1)
+    colour = (tone * (1 + rock) * (0.58 + 0.42 * edge))[:, :, None] * [151, 137, 117] - damp[
+        :, :, None
+    ] * [29, 18, 24]
+    write("Ashlar", colour, rock * 2 + edge * 4, 0.78 + rock, 0.66 + 0.34 * edge)
+    write("Tide", colour * [0.46, 0.53, 0.49], rock * 2 + edge * 4, 0.42 + rock, 0.66 + 0.34 * edge)
+    write(
+        "Freestone",
+        (1 + rock)[:, :, None] * [192, 171, 137],
+        rock * 2,
+        0.76 + rock,
+        0.94 + rock * 0.4,
+    )
 write(
     "Macadam",
     (1 + grain * 0.22 + pits * 0.1 + cloud * 0.045)[:, :, None] * [64, 65, 66],
