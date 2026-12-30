@@ -1,7 +1,42 @@
 # Signature crossings · East and West Sound
 
-Phase 1 is an asset review, not a placement. Coordinates below are plan metres,
-in Grand Tour order in the existing Ride Hub snapshot. Recheck after regeneration.
+Both kits are installed in L_World. Coordinates below are plan metres, in Grand
+Tour order. The FBX decks have the grade baked in; do not pitch, scale or overlay
+them on the generated roads.
+
+## Reinstalling in Ride Hub
+
+1. Run the two offline `--check` commands below against the separate approved
+   kit directories. In vv the scratch root is `/workspace/ue/scratch`.
+2. For a fresh import, use the full editor (`OC_EDITOR=1`), setting
+   `OC_EAST_SOUND` and `OC_WEST_SOUND` to the respective kit directories.
+   Run each importer via `bash scripts/ue_run.sh import_east_sound.py LOG`
+   or `import_west_sound.py`, first with `OC_STAGE=import`, then in a fresh
+   editor with `OC_STAGE=assign`. Check the Python log, not just the exit code.
+3. Road dressing places the installed kits automatically; feature dressing
+   skips both original girders. To patch the existing map without regenerating
+   anything, use a fresh editor job from veloverse (set LOG to a scratch path
+   visible inside vv):
+
+   ```sh
+   kanban job submit --resource unreal --expect 5m -- nix run --offline .#vv -- \
+     env OC_EDITOR=1 OC_START_MAP=/Game/World/L_World timeout 600 \
+     bash scripts/ue_run.sh world_bridges.py "$LOG"
+   ```
+
+   Require `Saved Sound bridges` after both zero-miss checks. This checks three
+   wheel lines per metre, from 2.5 m above the road, including 4 m beyond each
+   joint. No landscape or ground material build is needed.
+4. After a road regeneration, run `nix develop -c pytest -q scripts/test_sound_approaches.py`
+   on the new OC_SRC before dressing. The four original road_bridge pieces
+   remain in Ride Hub as survey input for road_cover; they are **not** placed.
+   The bank generator fits the two East approaches and trims the last ring of
+   road_asphalt_108 and first of 109 at West. Re-survey if those cuts move.
+
+The lanterns share MPC_Grass's Lamps switch and the ten pooled road lights.
+RidePawn places the architectural spots in kit-local metres. Verify the Grand
+Tour and its reverse with `-RideBridgeLog`: probe=2, deck=1 on both decks.
+East stays on bridge sound beyond the arches; West fades back to road at the banks.
 
 ## Crossing survey
 
@@ -62,7 +97,7 @@ the kit directory inside vv and run scripts/import_east_sound.py with
 OC_STAGE=import and then OC_STAGE=assign in separate editor sessions. The
 target is /Game/World/Bridges/EastSound only. Lantern Glow defaults to 0.12;
 the dusk rig uses 24 plus warm deck lights and shielded pier spots (positions
-in review.py). Editor import, night switching and placement are pending.
+in review.py). The in-game material compensates for eye adaptation.
 
 ## West Sound · twin-tower suspension bridge
 
@@ -113,7 +148,7 @@ Ride Hub profile. Five 2048² sets (vermilion enamel, marine blue steel paint,
 ivory cable coating, cast concrete, macadam) each include colour, OpenGL
 normal and ORM. Brass, beacon and lantern use separate material slots.
 
-No Unreal work in Phase 1. Later, use OC_WEST_SOUND and import_west_sound.py
+For editor import, use OC_WEST_SOUND and import_west_sound.py
 with the same two stages as East Sound, targeting /Game/World/Bridges/WestSound.
 Keep the 3.50 m asphalt, blend shoulders and rails at ±2.52 m, and remove
 the old road, stays, pylons and overlapping approach furniture. Recheck banks,
