@@ -64,6 +64,7 @@ FString PickName(int32 Part, int32 Pick)
 	{
 		return TEXT("Original"); // the colour the body came in, which no swatch has
 	}
+	Pick = K::CanonicalSwatchIndex(Part, Pick);
 	if (Pick < Kp.Swatches.Num())
 	{
 		return Kp.Swatches[Pick].Name;
@@ -144,6 +145,10 @@ void URideMenu::PlanKitTiles(int32 WidthPx, int32 Skin)
 		const FString Name = K::Part(Which).Key;
 		for (int32 I = 0; I < K::SwatchCount(Which); ++I)
 		{
+			if (K::CanonicalSwatchIndex(Which, I) != I)
+			{
+				continue;
+			}
 			if (Which == K::Gloves && I == 0)
 			{
 				PlanBareHand(Skin, KitPlan.Num());
@@ -511,15 +516,10 @@ void URideMenu::PaintKit(FPaintContext& C) const
 	{
 		const K::FPart& Kp = K::Part(Which);
 		const int32 Worn = Pawn->KitWorn(Which);
-		const auto Same = [Which](int32 A, int32 B)
-		{
-			return PickName(Which, A) == PickName(Which, B) &&
-			       K::SwatchColour(Which, A).ToFColorSRGB() == K::SwatchColour(Which, B).ToFColorSRGB();
-		};
-		const int32 WornAs = Worn >= 0 && Worn < K::SwatchCount(Which) ? KS::DrawnAs(Worn, Same) : Worn;
+		const int32 WornAs = Worn >= 0 && Worn < K::SwatchCount(Which) ? K::CanonicalSwatchIndex(Which, Worn) : Worn;
 		for (int32 I = 0; I < K::SwatchCount(Which); ++I)
 		{
-			if (KS::DrawnAs(I, Same) != I)
+			if (K::CanonicalSwatchIndex(Which, I) != I)
 			{
 				continue;
 			}

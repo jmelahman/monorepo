@@ -10,6 +10,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "KitSections.h"
 #include "RideRewards.h"
 
 namespace Veloverse::Kit
@@ -173,19 +174,44 @@ inline FLinearColor SwatchColour(int32 PartIndex, int32 Index)
 // A swatch's colour is SwatchColour; its name is the palette's own (FSwatch::Name), or the
 // colourway's (FReward::Name) once the index reaches past the palette.
 
-// The swatch index the KitIndex'th colourway wears on a part: what picking the colourway sets.
-inline int32 KitSwatchIndex(int32 PartIndex, int32 KitIndex)
+// Raw slot index for the KitIndex'th colourway on a part (base palette size + KitIndex).
+// Preserved so legacy saved profile indices remain valid without renumbering.
+inline int32 RawKitSwatchIndex(int32 PartIndex, int32 KitIndex)
 {
 	return Part(PartIndex).Swatches.Num() + KitIndex;
 }
 
-// Is the rider already wearing the KitIndex'th colourway on every part it colours? The Kit page
-// rings it as the colourway worn.
+// Canonical swatch index for Index on a part: prefers the closest base palette swatch (so "Black"
+// beats "Crit", "White" beats "Tide"/"Coast"/"Polka", etc.) and deduplicates distinct kit-only
+// colours across kits (KitSections::CanonicalSwatch). Base swatches and non-kit parts stay as-is.
+inline int32 CanonicalSwatchIndex(int32 PartIndex, int32 Index)
+{
+	const FPart& P = Part(PartIndex);
+	if (!IsKitPart(PartIndex) || Index < P.Swatches.Num() || Index >= SwatchCount(PartIndex))
+	{
+		return Index;
+	}
+	return KitSections::CanonicalSwatch(Index, P.Swatches.Num(), SwatchCount(PartIndex),
+	                                    [PartIndex](int32 I)
+	                                    {
+		                                    const FLinearColor C = SwatchColour(PartIndex, I);
+		                                    return KitSections::FLinearRgb{C.R, C.G, C.B};
+	                                    });
+}
+
+// The canonical swatch index the KitIndex'th colourway wears on a part: what picking the colourway sets.
+inline int32 KitSwatchIndex(int32 PartIndex, int32 KitIndex)
+{
+	return CanonicalSwatchIndex(PartIndex, RawKitSwatchIndex(PartIndex, KitIndex));
+}
+
+// Is the rider already wearing the KitIndex'th colourway on every part it colours? Compares
+// canonical indices so both newly equipped outfits and legacy saved duplicate indices match.
 inline bool KitWorn(const int32 (&Picks)[Parts], int32 KitIndex)
 {
 	for (int32 Part = static_cast<int32>(Jersey); Part <= static_cast<int32>(Shoes); ++Part)
 	{
-		if (Picks[Part] != KitSwatchIndex(Part, KitIndex))
+		if (CanonicalSwatchIndex(Part, Picks[Part]) != KitSwatchIndex(Part, KitIndex))
 		{
 			return false;
 		}
@@ -193,10 +219,11 @@ inline bool KitWorn(const int32 (&Picks)[Parts], int32 KitIndex)
 	return true;
 }
 
-// The colour a profile's pick wears: the palette's own swatch, a colourway's colour past the
-// palette, or the part's default for anything unset or out of range.
+// The colour a profile's pick wears: resolves legacy duplicate kit indices to their canonical
+// swatch so old profiles render identically to the canonical pick, or the part's default when unset.
 inline FLinearColor PickColour(int32 PartIndex, int32 Chosen)
 {
-	return SwatchColour(PartIndex, Chosen >= 0 ? Chosen : Part(PartIndex).Default);
+	const int32 Raw = Chosen >= 0 ? Chosen : Part(PartIndex).Default;
+	return SwatchColour(PartIndex, CanonicalSwatchIndex(PartIndex, Raw));
 }
 } // namespace Veloverse::Kit
