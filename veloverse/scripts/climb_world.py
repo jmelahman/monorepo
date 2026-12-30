@@ -607,7 +607,10 @@ def roads(material, path=None, trail=None):
     count = 0
     # Check before importing any piece so commandlet runs fail right away instead of after imports.
     editor = None if TEST else lib.editor_subsystem(unreal.StaticMeshEditorSubsystem)
+    crossings = sibling("world_bridges") if LEVEL == "/Game/World/L_World" else None
     for name in sorted(os.listdir(SRC)):
+        if crossings and name.removesuffix(".gltf") in crossings.banks.OLD:
+            continue
         if not (name.startswith("road_") and name.endswith(".gltf")):
             continue
         surface = path if (path is not None and name.startswith("road_path_")) else material
@@ -646,6 +649,8 @@ def roads(material, path=None, trail=None):
             # laid the tarmac's shadow down the bank's far side as a dark stripe.
             actor.static_mesh_component.set_editor_property("cast_shadow", False)
         count += 1
+    if crossings:
+        crossings.place(lib, SRC)
     log(f"roads: {count} pieces")
 
 
@@ -2825,6 +2830,8 @@ def features(paints):
     count = 0
     landmarks = sibling("world_landmarks") if LEVEL == "/Game/World/L_World" else None
     for group, key, x, y, z, yaw, scale, pitch, roll in spec["items"]:
+        if LEVEL == "/Game/World/L_World" and key in ("bridge_0", "bridge_1"):
+            continue  # Both Sounds are dressed with the road, including the East banks.
         if landmarks and landmarks.obscures(group, x, y):
             continue
         if key not in meshes:
