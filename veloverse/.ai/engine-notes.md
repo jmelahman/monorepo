@@ -122,6 +122,7 @@ Default layout is `${OC_SCRATCH_ROOT:-/workspace/ue/scratch}/<ticket>/<area>/...
 - Files older than `OC_SCRATCH_MAX_AGE_DAYS` (default 7) go first, then the oldest untracked files until the root fits `OC_SCRATCH_MAX_GB` (default 5; `OC_SCRATCH_MAX_BYTES` overrides).
 - Files that arrived less than 24 hours ago are never pruned, even over the cap; cleanup warns and names the largest ticket folders. Delete what you no longer need from your own.
 - `touch <scratch>/<ticket>/.keep` holds a ticket folder past 24 hours. Cleanup only unlinks regular untracked files inside the root (never symlinks, `.git` or tracked files) and never touches worktrees or paths outside the root.
+- Set that marker **before** moving an old directory into scratch: renaming a directory does not refresh the arrival times of the files inside it.
 
 ## Packaging
 
@@ -314,11 +315,12 @@ Thin or fake-looking grass is a structural problem; tints and densities won't fi
   - "Road clear" is the road's half width plus a reach per kind (`ROAD_REACH`): blades 0.24 m, plants 0.34 m,
     props 1.35 m.
   - `out/qa/road_dist_check.py` decodes the map across the road at each view.
-  - **New road maps need a reimport, not a rebuild.** `build-level` doesn't reimport
-    `road_dist.png` or `road_fine.png`, and `rebuild-grass` trips the Vulkan bindless assert,
-    so the fold ran on stale maps (zd43). `probe out/qa/reimport_road_maps.py` on the empty map
-    (after a restart) reimports the two textures with `_map_texture`'s settings, and the
-    materials pick them up uncompiled (zd45, 5 Dec).
+  - **Road maps and dressing:** `build-level` does not reimport `road_dist.png` or `road_fine.png`.
+    For terrain-only changes, compare these with the last import and retain their timestamps
+    if identical. Use `patch-ground` then `build-level --stage dress --only features,trees`;
+    the dress refreshes `log_dist.png` on the empty map. Do not rebuild the ground material
+    just to refresh this mask: even without `--rebuild-grass`, job 1066 hit the Vulkan
+    bindless assertion after importing the maps. Probes are read-only.
   - M_Blade's "Road debug", "Road debug sample" and "Road debug uv" (0..1) colour the blades
     by the decoded distance, the raw texel and the UV. Raise `--post ev` about 4 so the colours
     don't clip in the sun.

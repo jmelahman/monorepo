@@ -2572,10 +2572,14 @@ def op_build_level(stage, stills=True, only=None):
         raise RuntimeError("build-level needs a fresh editor; run it through `oc.py build-level`")
     # Fresh tree placements move fallen logs even when the roads haven't changed.
     # Refresh their grass mask on the empty map, without rebuilding the ground material.
-    if stage == "dress" and LEVEL == "/Game/World/L_World" and (not only or "features" in only):
-        if os.path.exists(LOG_DIST):
-            _map_texture(LOG_DIST, grey=True)
-            yield 15
+    if (
+        stage == "dress"
+        and LEVEL == "/Game/World/L_World"
+        and (not only or "features" in only)
+        and os.path.exists(LOG_DIST)
+    ):
+        _map_texture(LOG_DIST, grey=True)
+        yield 15
     unreal._oc_opened_hero = True
     cw = _old_build()
     cw.STAGE = stage
