@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np  # ty: ignore[unresolved-import]
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from moor_outcrop import BED_CYCLE, BEDS, DIP, FRONT
+from moor_outcrop import BED_CYCLE, BEDS, DIP, FRONT  # ty: ignore[unresolved-import]
 
 ORIGIN = np.array([5264.0, -574.0, 131.0])
 STEP = 0.225
@@ -24,7 +24,7 @@ def bedding(x, y):
 def field():
     """Positive inside the tor. Work locally around each joint-bounded
     stack so even the small detached-looking clitter joins its parent bed."""
-    from scipy import ndimage as ndi
+    from scipy import ndimage as ndi  # ty: ignore[unresolved-import]
 
     rng = np.random.default_rng(1419)
     axes = [np.arange(n, dtype="f") * STEP + float(low) for n, low in zip(DIMS, LOW, strict=True)]
@@ -197,7 +197,7 @@ def surface(f):
 def weather(verts):
     """Erode each sloping contact laterally after joining the cores. Shear
     along the bed, retaining its height coordinate even at an undercut."""
-    from scipy.ndimage import map_coordinates
+    from scipy.ndimage import map_coordinates  # ty: ignore[unresolved-import]
 
     x, y, z = verts.T
     rng = np.random.default_rng(643)

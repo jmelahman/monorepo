@@ -62,7 +62,7 @@ def granite():
     planes = rng.uniform(-4, 5, (20, 20))[j, b] + rng.uniform(-0.66, 0.66, (20, 20))[j, b] * r
     blocks = rng.uniform(-5, 5, 20)[j] + planes + 0.25 * h
     blocks -= 3.8 * sat(1 - edge * 1.45) + 2.9 * sat(1 - seam * 2)
-    from scipy.ndimage import gaussian_filter, map_coordinates
+    from scipy.ndimage import gaussian_filter, map_coordinates  # ty: ignore[unresolved-import]
 
     grid = rng.normal(size=(150, 150))
 

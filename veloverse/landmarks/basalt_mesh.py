@@ -45,7 +45,8 @@ for level, budget in enumerate((100000, 19600, 4990)):
     mesh.update()
     if not level:
         unwrap(obj, out)
-    stats[obj.name] = export(out, obj)
-    stats[obj.name]["slots"] = [m.name for m in mesh.materials]
+    entry = export(out, obj)
+    entry["slots"] = [m.name for m in mesh.materials]
+    stats[obj.name] = entry
     print(obj.name, stats[obj.name], flush=True)
 (out / "geometry.json").write_text(json.dumps(stats, indent=2))
