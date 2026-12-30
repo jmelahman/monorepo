@@ -3047,6 +3047,8 @@ def main():
         yield
     if paints:
         yield from features(paints)
+        if LEVEL == "/Game/World/L_World":
+            sibling("world_landmarks").place(lib)
         yield
         save(world)
         _save_stamp("features", hashes["features"])
