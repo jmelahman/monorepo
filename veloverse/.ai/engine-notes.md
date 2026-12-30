@@ -389,6 +389,9 @@ Megascans with FBX meshes go in three steps, chained in one background run:
 
 ## Builds and the editor
 
+- The editor loads Python modules by file path, without the scripts directory on `sys.path`.
+  Add it before loading modules with sibling imports (e.g. `scratch` -> `cache_dir`).
+
 - `rebuild-ground --rebuild-grass` builds the 1M-triangle prop meshes one at a time (all at
   once crashed Vulkan). Give it `--timeout 2400`. It takes ~10 min (h9c, h9d, 30 Nov), with
   the editor log silent for ~6 min after "Failed to find object M_WorldGround": that's the

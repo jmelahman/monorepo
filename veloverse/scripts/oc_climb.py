@@ -28,6 +28,8 @@ def _load_scratch():
     here = os.path.dirname(
         os.path.abspath(globals().get("__file__") or "/workspace/ue/scripts/oc_climb.py")
     )
+    if here not in sys.path:  # The editor loads scratch by path; it imports sibling cache_dir.
+        sys.path.append(here)
     spec = importlib.util.spec_from_file_location("scratch", os.path.join(here, "scratch.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
