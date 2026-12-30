@@ -4,8 +4,8 @@ import json
 import sys
 from pathlib import Path
 
-import bpy  # ty: ignore[import-not-found]
-from mathutils import Vector  # ty: ignore[import-not-found]
+import bpy  # ty: ignore[unresolved-import]
+from mathutils import Vector  # ty: ignore[unresolved-import]
 
 args = sys.argv[sys.argv.index("--") + 1 :]
 out = Path(args[0])

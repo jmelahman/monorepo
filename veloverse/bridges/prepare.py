@@ -4,9 +4,9 @@ import json
 import sys
 from pathlib import Path
 
-import numpy as np  # ty: ignore[import-not-found]
-from PIL import Image  # ty: ignore[import-not-found]
-from scipy.ndimage import gaussian_filter  # ty: ignore[import-not-found]
+import numpy as np  # ty: ignore[unresolved-import]
+from PIL import Image  # ty: ignore[unresolved-import]
+from scipy.ndimage import gaussian_filter  # ty: ignore[unresolved-import]
 
 out, hub = map(Path, sys.argv[1:3])
 west = sys.argv[3:] == ["--west"]

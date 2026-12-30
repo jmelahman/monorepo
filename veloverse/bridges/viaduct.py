@@ -6,15 +6,16 @@ import sys
 from math import cos, pi, sin
 from pathlib import Path
 
-import bmesh  # ty: ignore[import-not-found]
-import bpy  # ty: ignore[import-not-found]
-import numpy as np  # ty: ignore[import-not-found]
-from mathutils.bvhtree import BVHTree  # ty: ignore[import-not-found]
+import bmesh  # ty: ignore[unresolved-import]
+import bpy  # ty: ignore[unresolved-import]
+import numpy as np  # ty: ignore[unresolved-import]
+from mathutils.bvhtree import BVHTree  # ty: ignore[unresolved-import]
 
 out = Path(sys.argv[-1])
 road = np.array(json.loads((out / "profile.json").read_text()))
 
 
+lod: int = 0
 mid = len(road) // 2
 stations = np.arange(len(road))
 verts, faces, mats = [], [], []

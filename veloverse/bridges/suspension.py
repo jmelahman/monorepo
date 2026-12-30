@@ -4,7 +4,7 @@ import sys
 from math import cos, pi, sin
 from pathlib import Path
 
-from mathutils import Vector  # ty: ignore[import-not-found]
+from mathutils import Vector  # ty: ignore[unresolved-import]
 
 sys.path.insert(0, str(Path(__file__).parent))
 from viaduct import box, build, drum, grade, mid, solid
