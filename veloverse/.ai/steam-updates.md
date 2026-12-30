@@ -114,8 +114,9 @@ The `.ucas` grows from 6.54 to 7.11 GB (padding, which downloads as almost nothi
    On Windows, `WinPlatform.Automation.cs` adds `-patchpaddingalign=2048`, which can only lower
    `CompressionBlockAlignment` in `IoStoreUtilities.cpp` and silently clamped `-blocksize=1048576`
    down to `2048` (observed on BuildIDs `27766054` and `27773360`). `-iostorepatchpaddingalign=`
-   runs afterward and overrides `CompressionBlockAlignment` directly. **The Windows fix awaits
-   verification on the next VM package build** (where `vm_package.sh` now retains `build.log`).
+   runs afterward and overrides `CompressionBlockAlignment` directly. Verified at `e65b91b0b`:
+   the retained Windows `build.log` reports `1048576`, and all 1,133 gaps over 2 KiB in
+   `pakchunk1-Windows.utoc` end at 1 MiB boundaries.
 2. **Chunks.** `bGenerateChunks`, `bForceOneChunkPerFile` (an asset two chunks want goes to the
    lower one only) and `bDeterministicShaderCodeOrder` in `DefaultGame.ini`.
    - `L_World` is chunk 1 by a `PrimaryAssetRules` line there.
@@ -140,12 +141,13 @@ The `.ucas` grows from 6.54 to 7.11 GB (padding, which downloads as almost nothi
 The first release with these settings moves nearly every piece once: a full download. Ship it with
 the official release (19 January) or earlier, not as a patch afterwards.
 
-Still to do, by the user (needs the Steam login): a preview build (`"Preview" "1"` in the app build
-script, then `steamcmd +run_app_build`), and note its reported update size here.
+For actual SteamPipe upload deltas, see the [release records](../steam-release/README.md).
+The first aligned Windows upload changed 2.07 GB against BuildID `27773360`, including
+1,569,309 KB in `pakchunk1-Windows.ucas`. Compare subsequent builds against the aligned baseline.
 
 ## Not shown
 
-- Steam's real numbers: no preview build was run.
+- Player download sizes: SteamPipe's changed bytes are not a client download measurement.
 - A content change. Only a code change was measured, the best case: how much a mesh, material or
   map edit resends with these settings is not known.
 - A cook days later or after other work: both cooks ran minutes apart. Zero mesh builds here does

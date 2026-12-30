@@ -25,11 +25,10 @@ Steam is the only place new versions come from. Build each platform from the sam
   (its header shows the command). It packages and smoke-tests; the game is in
   `out/package_<date>/Linux` under the Unreal folder (`bash scripts/cache_dir.sh` prints it).
   `scripts/package_snapshot.sh`, inside `vv`, packages without the checks, into `out/package_snap`.
-- **Windows**, on the VM ([.ai/windows-build.md](../.ai/windows-build.md)): in Actions, run the
-  `windows` workflow in mode `package`, or run
-  `scripts\windows\build.ps1 -Mode package -Version 1.1.0`. The game is in
-  `C:\veloverse\out\<version>\Windows`. Nothing copies it off the VM: do that by hand, without
-  adding a writable share.
+- **Windows**, on the VM ([.ai/windows-build.md](../.ai/windows-build.md)): run
+  `bash scripts/windows/vm_package.sh COMMIT` as an Unreal kanban job. It copies the package
+  back to `out/package_win_<date>/Windows` under the Unreal folder and checks every hash.
+  The retained `build.log` and `symbols/` sit beside `Windows/`, outside the game.
 
 Then run `make_depot.py` on each of the two folders.
 
@@ -42,12 +41,46 @@ must exist, or remove the missing depot's line from the app script.
 
 Still missing:
 
-- A launch through Steam on either platform (BuildID `27773360` is uploaded but **not** set live on the default branch).
+- A launch through Steam on either platform.
 - `WINDOWS-TRAINER-TEST`, real Windows GPU launch, and real VR headset verification (`-RideVR` was only smoke-tested with no headset attached).
-- Windows 1 MiB IoStore block alignment check (`pakchunk1-Windows.utoc` has 0 gaps > 2,048 bytes despite `build.ps1:157` passing `"-AdditionalIoStoreOptions=-blocksize=1048576"`; friction `#520`).
 - The unknowns listed at the end of `STORE-FACTS.md`.
 
-### Uploaded build: BuildID `27773360` (2026-12-29)
+### Uploaded build: BuildID `27777204` (2026-12-29)
+
+Both depots were built from `e65b91b0b` and uploaded together via SteamCMD. **No branch was set
+live.** Changes include rider wrist and upper-arm twist, rounded sleeves, TT chest and VR HUD
+clearance, climbing speed independent of trainer difficulty, 46 distinct kit swatches and the
+Windows IoStore alignment fix. The rider mesh hashes start with `b663a93c4bd8` and `baa8f815eea0`.
+
+| Depot | Platform | Staged size | ManifestID | SteamPipe delta vs `27773360` |
+| --- | --- | --- | --- | --- |
+| `5971811` | Windows x64 | 141 files, 5,663,025,250 B | `7751912627119773263` | 12 changed (2.07 GB), 2,464 chunks uploaded |
+| `5971812` | Linux x86-64 | 131 files, 7,704,395,922 B | `5791073634366422442` | 8 changed (299.43 MB), 308 chunks uploaded |
+
+Neither depot added or removed files. These are SteamPipe changed bytes, not player download sizes.
+Both depots exclude symbols, `build.log` and `Saved/`. Archived under
+`~/.cache/veloverse/steam/symbols/27777204/`: `Veloverse.pdb` (400M), `Veloverse.debug` (180M)
+and `Veloverse.sym` (129M).
+
+- **Windows (job 1062):** All 166 transferred files passed hash verification. The retained
+  `out/package_win_20261229/build.log` says `LogIoStore: Display: Using compression block alignment '1048576'`.
+  In `pakchunk1-Windows.utoc`, all 1,133 gaps larger than 2,048 bytes ended at 1 MiB boundaries
+  (122,046 compression blocks). This confirms the fix for #520.
+- **Windows VM (job 1064):** The null-renderer ride exited cleanly after loading `L_World` in
+  1.95 s, loading all audio beds, bird sounds and cues, and logging shots at 5 and 30 s.
+  Job 1063 failed before launch with a VM share in-page error (#564); the same depot passed
+  on a fresh mount. No GPU or WARP test was run for this build.
+- **Linux (job 1060):** Contents passed (16 picker bodies/folders, 313 rider assets), as did
+  the 21-still menu tour, four rider/bike rides and six harbour, coast and Vael rides.
+  LogIoStore reported `1048576`; all 1,484 gaps over 2,048 bytes in `pakchunk1-Linux.utoc`
+  ended at 1 MiB boundaries.
+- **Linux VR (job 1061):** With `bStartInVR=False`, explicit `-RideVR` selected 70% scale,
+  disabled OpenXR depth submission, stayed on desktop without a headset and wrote `ride_00.png`.
+- **Both:** Both Unreal notice lines and the platform OpenXR loader were present. The 5.003 s
+  `bike_pedal_loop.wav` matched shared Content byte-for-byte (SHA-256 prefix `41b73cd3`).
+  No update checks appeared in the packaged smoke logs.
+
+### Previous build: BuildID `27773360` (2026-12-29)
 
 Uploaded via `steamcmd` (no branch set live; select a branch in Steamworks before testing/releasing).
 Includes VR Steps 2–7 (`998b22645`..`abd7e6d0a`: 70% default scale, floating VR menus/HUD, 3D bike
