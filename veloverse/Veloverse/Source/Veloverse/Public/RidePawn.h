@@ -201,6 +201,12 @@ public:
 	float PinnedEffort = -1.f; // chosen from stills at 40, 57 and 75: past 50 the fingers stand up off the hoods
 	UPROPERTY(Transient) TObjectPtr<UAnimSequence> RiderPedal;
 	UPROPERTY(Transient) TObjectPtr<URideAudio> Audio;
+	TWeakObjectPtr<URideTrack> AudioTrack;
+	TWeakObjectPtr<UWorld> AudioWorld;
+	FVector AudioRiderCm = FVector::ZeroVector;
+	FVector AudioCameraCm = FVector::ZeroVector;
+	ERideView AudioView = ERideView::Eyes;
+	bool bAudioMoving = false;
 	UPROPERTY(Transient) TObjectPtr<URideWorldLife> WorldLife;
 	const Veloverse::FMapDef* MapDef = &Veloverse::Maps::DefaultMap();
 	const Veloverse::FMapDef& CurrentMap() const { return MapDef ? *MapDef : Veloverse::Maps::DefaultMap(); }

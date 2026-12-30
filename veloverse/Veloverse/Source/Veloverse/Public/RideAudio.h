@@ -8,6 +8,7 @@
 #include "RideFeed.h"
 #include "RideSounds.h"
 #include "UObject/Object.h"
+#include "WorldLifeAudio.h"
 #include "RideAudio.generated.h"
 
 class UAudioComponent;
@@ -22,6 +23,9 @@ enum class ERideMusicCue : uint8
 
 struct FRideAudioState
 {
+	Veloverse::WorldLifeAudio::FSnapshot Life;
+	bool bResetLife = false;
+	bool bLifeActive = false;
 	float Speed = 0.f;      // m/s
 	float Cadence = 0.f;    // rpm (0 when coasting)
 	float Watts = 0.f;
@@ -63,7 +67,7 @@ class VELOVERSE_API URideAudio : public UObject
 
 public:
 	void Start(AActor* Owner);
-	void Update(float Dt, const FRideAudioState& State);
+	void Update(float Dt, FRideAudioState& State);
 	void PlayCue(ERideMusicCue Cue);
 	void Stop();
 	virtual void BeginDestroy() override;
@@ -146,7 +150,7 @@ private:
 		}
 	};
 
-	// Mono 44.1 kHz one-shot clips for 3D spatialized birds & coastal gulls.
+	// Mono 44.1 kHz samples for spatial calls and independently phased spot loops.
 	struct FWavOneShot
 	{
 		TArray<float> Samples; // mono [-1, 1]
@@ -169,8 +173,15 @@ private:
 		const FWavOneShot* Clip = nullptr;
 		double Pos = 0.0;
 		double Rate = 1.0;
-		float BaseGain = 0.f;
-		FVector WorldPos = FVector::ZeroVector; // world cm
+		uint64 Id = 0;
+		Veloverse::WorldLifeAudio::FVec3 SourceM;
+		Veloverse::WorldLifeAudio::FSpatial Target;
+		float GainL = 0.f, GainR = 0.f;
+		float TargetL = 0.f, TargetR = 0.f;
+		float LpAlpha = 1.f;
+		void Aim();
+		void Mix(float Sample, float& Left, float& Right);
+		void Log(const TCHAR* Event, const Veloverse::WorldLifeAudio::FListener& Ear) const;
 		float LpState = 0.f;
 		bool Active() const { return Clip != nullptr && Pos < static_cast<double>(Clip->Frames - 1); }
 	};
@@ -214,22 +225,41 @@ private:
 	float MenuMusicLevel = 0.f;
 	static constexpr int32 WoodCalls = 6;
 	FWavOneShot BirdWood[WoodCalls];
-	int32 LastWoodPick = -1;
+	struct FFamily
+	{
+		TArray<const FWavOneShot*> Clips;
+		int32 Last = -1;
+	};
+	FFamily Families[5];
+	FWavOneShot Stock[3][3];
+	FWavOneShot CarRoll, HullLap;
+	struct FTrackedCall
+	{
+		Veloverse::WorldLifeAudio::FCallEmitter Emitter;
+		double SeenSec;
+	};
+	TMap<uint64, FTrackedCall> Tracked;
+	Veloverse::WorldLifeAudio::FCallScheduler Scheduler;
+	double RegionalReadySec = 0;
+	TMap<FIntPoint, FVector> CanopyCm; // game thread only
+	void GatherCanopy(FRideAudioState& State);
+	void ResetLife();
+	void UpdateLife(float ForestProx, float OceanM);
+	void UpdateLoops(const Veloverse::WorldLifeAudio::FLoopSource* Sources, int32 Count,
+	                 const FWavOneShot& Clip, FActiveVoice* Slots, int32 Budget);
+	FActiveVoice Rolls[2], Lap;
+	void MixLoop(FActiveVoice& Voice, float& Left, float& Right);
 	// -RideSurfLog: what each part added to the mix since the last line (sums of squares).
 	double WindSq = 0.0, BikeSq = 0.0, BirdSq = 0.0;
 	int64 SqFrames = 0;
 	FWavOneShot BirdGull[2];
-	static constexpr int32 MaxVoices = 3;
+	static constexpr int32 MaxVoices = Veloverse::WorldLifeAudio::FCallScheduler::MaxVoices;
 	FActiveVoice Voices[MaxVoices];
-	float NextWoodBirdSec = 4.0f;
-	float NextGullSec = 9.0f;
 
 	void LoadLoops();
 	static bool LoadWavFile(const FString& Path, FWavLoop& Out);
 	static bool LoadMonoWavFile(const FString& Path, FWavOneShot& Out);
 	static bool LoadSoundField(const FString& Path, FSoundField& Out);
-	void TrySpawnSpatialBirds(float ChunkSec, float ForestProx, const FVector2D& ForestDir,
-	                          float OceanProx, const FVector2D& OceanDir);
 
 	// Deterministic fast PRNG & stereo pink-noise filter states
 	uint32 Rng = 0x5A17C391u;

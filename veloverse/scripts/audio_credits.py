@@ -31,6 +31,13 @@ BIRD = "excerpt, mixed to mono, filtered, faded, level set"
 
 FREESOUND = (
     Source(
+        522222,
+        "Vehicle_Car_Passby_Exterior_Mono.wav",
+        "Nox_Sound",
+        "CC0 1.0",
+        (("car_roll.wav", "excerpt, resampled, high-passed, levelled, looped"),),
+    ),
+    Source(
         743342,
         "Gentle lapping waves - Sand Point Beach 6-20-24",
         "Ambient-X",

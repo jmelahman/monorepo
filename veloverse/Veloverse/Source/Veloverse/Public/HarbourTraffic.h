@@ -360,6 +360,11 @@ struct FCar
 	bool bStoppedForObstacle = false;
 };
 
+inline double LaneOf(const FCar& C)
+{
+	return (C.Dir >= 0 ? 1.0 : -1.0) * std::clamp(std::abs(C.LaneOffsetM), LaneMinAbsM, LaneMaxAbsM);
+}
+
 struct FCarPose
 {
 	FPoint3 Pos;
@@ -1178,7 +1183,7 @@ public:
 			return {};
 		}
 		const FCorridor& Corr = Avenues[C.AvenueIdx].Corridor;
-		const double Lane = (C.Dir >= 0 ? 1.0 : -1.0) * std::clamp(std::abs(C.LaneOffsetM), LaneMinAbsM, LaneMaxAbsM);
+		const double Lane = LaneOf(C);
 		const FPoint3 Pos = Corr.PointAt(C.S, Lane);
 		const double YawDeg = Corr.TangentYawDeg(C.S, C.Dir);
 		const double S0 = std::max(0.0, C.S - 2.0);

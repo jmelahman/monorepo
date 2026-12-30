@@ -1,8 +1,24 @@
 # World-life audio (#1431)
 
 Step 1 is engine-free: [WorldLifeAudio.h](../Veloverse/Source/Veloverse/Public/WorldLifeAudio.h)
-and its [unit test](../tests/world_life_audio_test.cpp) define call scheduling and spatial
-parameters. Nothing new plays in Unreal until Step 2.
+and its [unit test](../tests/world_life_audio_test.cpp) define call scheduling, bounded snapshots
+and spatial parameters. Step 2 now feeds them from the ride tick into the existing stereo
+Ambience mixer. No level edits or sound-field rebuild are needed.
+
+## Runtime status and QA
+
+- Visible flying herring gulls and fixed canopy sites use the gull and wood cuts below.
+  No regional WAVs means a procedural fallback in forest only. Moving, visible simulated
+  HarbourCars share two rolling slots; parked meshes and stopped traffic have no source.
+- Adult Highland cattle and moored hull positions are live, **not their recordings**.
+  Add credited mono `cow_1.wav` through `cow_3.wav` (any subset) and/or a seamless mono
+  `hull_lap.wav`. The mixer checks for each optional filename in the generated credits
+  before loading it. The same numbered slots exist for `goat` and `sheep`, but they need
+  actual herds calling `FSnapshot::AddCall` before they can sound. No calf or boat motor.
+- Launch a normal ride with `-RideLifeAudioLog`; filter the log for `RIDE life`.
+  Compare IDs, world metres, gain and pitch on start and release. Call ID high nibbles
+  0–4 mean gull, regional, cow, goat and sheep. Turn Bike down and leave Ambience up;
+  muting Ambience should remove every spot. See the listening checklist below.
 
 ## What is available
 
@@ -21,12 +37,20 @@ Keep recordings out of git.
 | `bed_coast_surf.wav`, `bed_forest.wav`, `bed_moor.wav`, `bed_desert.wav`, `bed_bridge.wav`, `bed_rain.wav` | Existing environmental beds; don't substitute them for individual calls or play them per entity. |
 | `tire_{asphalt,gravel}.wav`, `bike_*.wav` | Bicycle layers, not car audio. Leave them on the bike bus. Menu music and ride cues are also separate. |
 
-No car runtime WAV is prepared. The raw library already has pass-bys in
-`oneshots/car_pass/`: slow (237337), fast Golf (425868), speeding (465397), and medium
-mono (522222). The fast Golf has a local CC BY 3.0 credit; confirm the other licenses and
-audition the slow/mono takes before cutting them. A pass-by recording already has a loudness
-envelope and Doppler: prefer a clean steady rolling extract or a new onboard/steady exterior
-recording if those cuts don't work. Don't apply a pronounced second pass-by to a baked one.
+The shared cache now has `car_roll.wav` (1.1 s, mono 44.1 kHz PCM16). Rebuild only it with:
+
+```sh
+cache=$(bash scripts/cache_dir.sh)
+OC_FAB_AUDIO="$cache/fab/audio" OC_AUDIO_OUT="$cache/Veloverse/Content/Audio" \
+  nix develop -c python3 scripts/prepare_audio.py --only car_roll.wav
+```
+
+[Nox_Sound 522222](https://freesound.org/people/Nox_Sound/sounds/522222/) is CC0 1.0.
+Use 4.9–6.3 s of the approaching Peugeot, before the crossing, high-pass at 65 Hz,
+remove the level ramp and crossfade 300 ms. Only the mixer applies relative radial
+Doppler. [Soundholder 425868](https://freesound.org/people/Soundholder/sounds/425868/)
+is CC BY 3.0 but fast and accelerating. Skip 237337 and 465397: no verified license.
+No further car recording is required for this pass.
 
 **User-side Freesound searches** (suggested queries, not candidate links): filter to CC0
 or CC BY; audition recordings without speech, music, or competing activity. Supply the
@@ -48,11 +72,11 @@ not engines or low moos). Load only prepared, credited files. Update
 [Private/SoundCredits.h](../Veloverse/Source/Veloverse/Private/SoundCredits.h) together;
 `scripts/test_audio_credits.py` checks parity.
 
-## Runtime audit and Step 2 wiring
+## Runtime contracts (Step 2)
 
-1. **Publish positions after the world-life tick.** In `ARidePawn`, move the existing
-   `Audio->Update(Dt, AState)` after `URideWorldLife::Tick`, and add a bounded, value-only
-   world-life snapshot to the state. The game thread gathers and range-filters sources;
+1. **Publish positions after the world-life tick.** In `ARidePawn`, keep the
+   `Audio->Update(Dt, AState)` after `URideWorldLife::Tick`, with a bounded, value-only
+   world-life snapshot in the state. The game thread gathers and range-filters sources;
    the audio callback must not touch actors, components, traces or simulation containers.
    Pass positions in world metres to the helper (camera listener XYZ and normalized
    horizontal right vector; the existing audio state and many entity transforms use cm).

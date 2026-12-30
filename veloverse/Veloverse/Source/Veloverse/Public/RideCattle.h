@@ -5,6 +5,7 @@
 #include "CattlePlacement.h"
 #include "CoreMinimal.h"
 #include "UObject/Object.h"
+#include "WorldLifeAudio.h"
 #include "RideCattle.generated.h"
 
 class ARidePawn;
@@ -41,6 +42,7 @@ struct FRideCow
 	bool bCanWalk = false;
 	int32 Lod = -1;
 	double PoseWait = 0.0;
+	uint32 AudioMember = 0;
 	bool bCalf = false;
 	int32 Mother = INDEX_NONE; // a calf's, in the group's Cows
 };
@@ -89,8 +91,10 @@ public:
 	void Init(UWorld* World, ARidePawn* Owner, const class URideTrack* Graph);
 	void Tick(float Dt, const FVector& RiderLoc, int32 Tier);
 	void Shutdown();
+	void CollectAudio(Veloverse::WorldLifeAudio::FSnapshot& Out) const;
 
 private:
+	uint32 NextAudioMember = 0;
 	UPROPERTY(Transient) TObjectPtr<ARidePawn> Pawn;
 	UPROPERTY(Transient) TObjectPtr<USkeletalMesh> Mesh;
 	UPROPERTY(Transient) TObjectPtr<UAnimSequence> Anims[4]; // Veloverse::Cattle::EClip

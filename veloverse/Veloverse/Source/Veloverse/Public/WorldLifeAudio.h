@@ -221,3 +221,72 @@ inline FSpatial CarPassBy(const FListener& Listener, const FVec3& CarM, const FV
 	return {Gain, PanAt(Listener, DeltaM), Pitch};
 }
 }
+
+namespace Veloverse::WorldLifeAudio
+{
+// Game-thread handoff. No simulation references or heap storage cross the feed lock.
+struct FCallSource
+{
+	std::uint64_t Id;
+	ECallKind Kind;
+	FVec3 PositionM;
+	double Activity;
+};
+
+struct FLoopSource
+{
+	std::uint64_t Id;
+	FVec3 PositionM;
+	FSpatial Spatial;
+};
+
+template <std::size_t Capacity>
+struct FLoopCandidates
+{
+	std::array<FLoopSource, Capacity> Items{};
+	std::size_t Count = 0;
+
+	void Add(FLoopSource Source)
+	{
+		if (Source.Spatial.Gain < 0.0001)
+			return;
+		std::size_t I = Count;
+		while (I && Items[I - 1].Spatial.Gain < Source.Spatial.Gain)
+		{
+			if (I < Capacity)
+				Items[I] = Items[I - 1];
+			--I;
+		}
+		if (I < Capacity)
+		{
+			Items[I] = Source;
+			Count = std::min(Count + 1, Capacity);
+		}
+	}
+};
+
+struct FSnapshot
+{
+	FListener Listener;
+	std::array<FCallSource, 64> Calls{};
+	std::size_t Count = 0;
+	FLoopCandidates<8> Cars;
+	FLoopCandidates<4> Hulls;
+
+	void AddCall(ECallKind Kind, std::uint32_t Group, std::uint32_t Member, FVec3 PositionM,
+	             double Activity = 1.0)
+	{
+		if (Count == Calls.size() || (PositionM - Listener.PositionM).Length() >= Profile(Kind).FarM)
+			return;
+		const auto Id = (std::uint64_t(Kind) << 60) | (std::uint64_t(Group & 0x0fffffff) << 32) | Member;
+		Calls[Count++] = {Id, Kind, PositionM, Activity};
+	}
+
+	void AddHull(std::uint32_t Generation, std::uint32_t Index, FVec3 PositionM)
+	{
+		const auto Delta = PositionM - Listener.PositionM;
+		Hulls.Add({(std::uint64_t(Generation) << 32) | Index, PositionM,
+		           {0.08 * Falloff(Delta.Length(), 4, 36), PanAt(Listener, Delta), 1.0}});
+	}
+};
+}

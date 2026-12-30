@@ -15,6 +15,7 @@ struct FRideCredit
 };
 
 inline const FRideCredit RideSoundCredits[] = {
+	{TEXT("Vehicle_Car_Passby_Exterior_Mono.wav"), TEXT("Nox_Sound"), TEXT("CC0 1.0"), TEXT("cut, resampled, high-passed, levelled, looped"), TEXT("freesound.org/s/522222")},
 	{TEXT("Gentle lapping waves - Sand Point Beach 6-20-24"), TEXT("Ambient-X"), TEXT("CC BY 4.0"), TEXT("cut, filtered, looped, re-levelled"), TEXT("freesound.org/s/743342")},
 	{TEXT("Cliffside Ocean Waves"), TEXT("black_trillium"), TEXT("CC0 1.0"), TEXT("cut, filtered, looped, re-levelled"), TEXT("freesound.org/s/711903")},
 	{TEXT("Wind in Pine Trees, Soft Rustle, Slaley Forest, ORTF Stereo"), TEXT("Hear_it_use_it"), TEXT("CC BY 4.0"), TEXT("cut, filtered, looped, re-levelled"), TEXT("freesound.org/s/849627")},

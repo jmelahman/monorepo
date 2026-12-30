@@ -1,6 +1,7 @@
 Veloverse Audio Credits (Freesound.org)
 ========================================
 
+[car_roll.wav] "Vehicle_Car_Passby_Exterior_Mono.wav" by Nox_Sound (https://freesound.org/people/Nox_Sound/sounds/522222/), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). Changes: excerpt, resampled, high-passed, levelled, looped.
 [bed_harbour_lake.wav] "Gentle lapping waves - Sand Point Beach 6-20-24" by Ambient-X (https://freesound.org/people/Ambient-X/sounds/743342/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: excerpt, filtered, made into a loop, level set.
 [bed_coast_surf.wav] "Cliffside Ocean Waves" by black_trillium (https://freesound.org/people/black_trillium/sounds/711903/), CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/). Changes: excerpt, filtered, made into a loop, level set.
 [bed_forest.wav] "Wind in Pine Trees, Soft Rustle, Slaley Forest, ORTF Stereo" by Hear_it_use_it (https://freesound.org/people/Hear_it_use_it/sounds/849627/), licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Changes: excerpt, filtered, made into a loop, level set.

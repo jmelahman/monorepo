@@ -162,8 +162,27 @@ static void TestCarPassBy()
 	assert(Audio::CarPassBy(Listener, CarM, {-1000, 0, 0}, 4, false).Pitch == 1.03);
 }
 
+static void TestSnapshot()
+{
+	Audio::FSnapshot S;
+	S.AddCall(ECallKind::Cow, 1, 1, {90, 0, 0});
+	assert(!S.Count);
+	S.AddCall(ECallKind::Gull, 1, 1, {});
+	S.AddCall(ECallKind::Gull, 1, 2, {});
+	S.AddCall(ECallKind::Cow, 1, 1, {});
+	assert(S.Calls[0].Id != S.Calls[1].Id && S.Calls[0].Id != S.Calls[2].Id);
+	for (unsigned I = 0; I < 100; ++I)
+	{
+		S.AddCall(ECallKind::RegionalBird, I, 0, {});
+		S.AddHull(7, I, {0, 100.0 - I, 0});
+	}
+	assert(S.Count == S.Calls.size() && S.Hulls.Count == 4);
+	assert(S.Hulls.Items[0].Spatial.Pan == 1 && S.Hulls.Items[3].Spatial.Gain == 0.08);
+}
+
 int main()
 {
+	TestSnapshot();
 	TestBirdSpatialization();
 	TestPerEmitterTiming();
 	TestLivestockApproach();

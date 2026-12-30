@@ -165,7 +165,7 @@ def write_wav(name: str, audio: np.ndarray) -> None:
     pcm = np.clip(audio * 32767.0, -32768.0, 32767.0).astype(np.int16)
     path = os.path.join(OUT, name)
     with wave.open(path, "wb") as wf:
-        wf.setnchannels(2)
+        wf.setnchannels(audio.shape[1])
         wf.setsampwidth(2)
         wf.setframerate(TARGET_SR)
         wf.writeframes(pcm.tobytes())
@@ -323,8 +323,26 @@ def write_rain() -> None:
     write_wav("bed_rain.wav", loop)
 
 
+def write_car_roll() -> None:
+    # Before the Peugeot crosses the mic (~6.5 s), not the pass or retreat.
+    # Remove the approaching level ramp; position and Doppler come from the sim.
+    x = load_stereo_f32(
+        "oneshots/car_pass/car_pass_medium_mono/"
+        "522222__nox_sound__vehicle_car_passby_exterior_mono.wav"
+    )[:, :1]
+    x = signal.sosfiltfilt(signal.butter(2, 65, "highpass", fs=TARGET_SR, output="sos"), x, axis=0)
+    power = ndimage.uniform_filter1d(x * x, TARGET_SR // 5, axis=0)
+    x /= np.sqrt(np.maximum(power, 1e-9))
+    loop = make_seamless_loop(x, 1.1, start_sec=4.9, xfade_sec=0.3, hp_hz=None, target_rms=0.12)
+    measure_loop_seam(loop, "car_roll.wav")
+    write_wav("car_roll.wav", loop)
+
+
 def main() -> None:
     only = sys.argv[sys.argv.index("--only") + 1] if "--only" in sys.argv[1:] else None
+    if only == "car_roll.wav":
+        write_car_roll()
+        return
     if only == "bed_rain.wav":
         write_rain()
         return
@@ -525,6 +543,7 @@ def main() -> None:
         sys.exit(f"no bed or one-shot called {only}")
 
     if built_beds:
+        write_car_roll()
         write_rain()
         for bed in sources:
             write_bed(*bed)

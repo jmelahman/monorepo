@@ -3,11 +3,14 @@
 #include "RideSurf.h"
 
 #include "Components/AudioComponent.h"
+#include "Engine/World.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "Sound/SoundWaveProcedural.h"
+
+namespace Life = Veloverse::WorldLifeAudio;
 
 namespace
 {
@@ -289,6 +292,36 @@ void URideAudio::LoadLoops()
 	TryOneShot(TEXT("bird_gull_1.wav"), BirdGull[0]);
 	TryOneShot(TEXT("bird_gull_2.wav"), BirdGull[1]);
 
+	LoadMonoWavFile(Dir / TEXT("car_roll.wav"), CarRoll);
+	// Optional spot recordings must be prepared AND credited before they can play.
+	FString Credits;
+	FFileHelper::LoadFileToString(Credits, *(Dir / TEXT("CREDITS.txt")));
+	auto Optional = [&](const FString& Stem, FWavOneShot& Dst)
+	{
+		const FString Name = Stem + TEXT(".wav");
+		if (Credits.Contains(TEXT("[") + Name + TEXT("]")))
+			LoadMonoWavFile(Dir / Name, Dst);
+	};
+	Optional(TEXT("hull_lap"), HullLap);
+	const TCHAR* Species[] = {TEXT("cow"), TEXT("goat"), TEXT("sheep")};
+	for (int32 K = 0; K < 3; ++K)
+		for (int32 I = 0; I < 3; ++I)
+			Optional(FString::Printf(TEXT("%s_%d"), Species[K], I + 1), Stock[K][I]);
+
+	auto Register = [&](Life::ECallKind Kind, const auto& Bank)
+	{
+		auto& Family = Families[static_cast<int32>(Kind)];
+		Family = {};
+		for (const auto& Clip : Bank)
+			if (Clip.Loaded())
+				Family.Clips.Add(&Clip);
+	};
+	Register(Life::ECallKind::Gull, BirdGull);
+	Register(Life::ECallKind::RegionalBird, BirdWood);
+	Register(Life::ECallKind::Cow, Stock[0]);
+	Register(Life::ECallKind::Goat, Stock[1]);
+	Register(Life::ECallKind::Sheep, Stock[2]);
+
 	const bool bMenuMusic = LoadWavFile(Dir / TEXT("menu_alt.wav"), MenuMusic);
 	int32 CueCount = 0;
 	auto TryCue = [&](const TCHAR* Name, FWavLoop& Dst)
@@ -370,6 +403,8 @@ void URideAudio::Stop()
 	{
 		Feed->Detach();
 		Feed.Reset();
+		ResetLife();
+		Cur = {};
 	}
 	if (Component)
 	{
@@ -403,125 +438,308 @@ float URideAudio::NextPink(float& b0, float& b1, float& b2, float& b3, float& b4
 	return out;
 }
 
-void URideAudio::TrySpawnSpatialBirds(float ChunkSec, float ForestProx, const FVector2D& ForestDir,
-                                      float OceanProx, const FVector2D& OceanDir)
+// Fixed canopy sites, sampled on the game thread only. Heading never moves a site.
+void URideAudio::GatherCanopy(FRideAudioState& State)
 {
-	if (!Cur.bActive)
-	{
+	if (State.bResetLife)
+		CanopyCm.Reset();
+	if (!State.bLifeActive || Families[static_cast<int32>(Life::ECallKind::RegionalBird)].Clips.IsEmpty() || !Component || !Component->GetWorld())
 		return;
-	}
 
-	auto FindFreeVoice = [&]() -> FActiveVoice*
+	constexpr double Cell = 6000.0;
+	const FIntPoint Centre(FMath::FloorToInt(State.ListenerPos.X / Cell), FMath::FloorToInt(State.ListenerPos.Y / Cell));
+	for (auto It = CanopyCm.CreateIterator(); It; ++It)
 	{
-		for (int32 V = 0; V < MaxVoices; ++V)
+		if (FMath::Abs(It.Key().X - Centre.X) > 3 || FMath::Abs(It.Key().Y - Centre.Y) > 3)
+			It.RemoveCurrent();
+	}
+	for (int32 X = Centre.X - 2; X <= Centre.X + 2; ++X)
+	{
+		for (int32 Y = Centre.Y - 2; Y <= Centre.Y + 2; ++Y)
 		{
-			if (!Voices[V].Active())
+			const FIntPoint Key(X, Y);
+			FRandomStream Seed(GetTypeHash(Key));
+			FVector P((X + Seed.FRandRange(0.2f, 0.8f)) * Cell, (Y + Seed.FRandRange(0.2f, 0.8f)) * Cell, 0);
+			if (FVector::DistSquared2D(P, State.ListenerPos) > 9500.0 * 9500.0)
+				continue;
+			float Forest = State.bForest ? 0.85f : 0.f;
+			if (SoundField.Loaded())
 			{
-				return &Voices[V];
+				float Water;
+				FVector2D Dir, Trees;
+				SoundField.Sample(P, Water, Dir, Forest, Trees);
+			}
+			if (Forest <= 0.25f)
+				continue;
+			if (const FVector* Cached = CanopyCm.Find(Key))
+				P = *Cached;
+			else
+			{
+				P.Z = State.ListenerPos.Z;
+				const FVector Up(0, 0, 12000);
+				FHitResult Hit;
+				if (!Component->GetWorld()->LineTraceSingleByChannel(Hit, P + Up, P - Up, ECC_WorldStatic))
+					continue;
+				P.Z = Hit.ImpactPoint.Z + Seed.FRandRange(400.f, 950.f);
+				CanopyCm.Add(Key, P);
+			}
+			State.Life.AddCall(Life::ECallKind::RegionalBird, X, Y, {P.X * .01, P.Y * .01, P.Z * .01}, Forest);
+		}
+	}
+}
+
+void URideAudio::FActiveVoice::Aim()
+{
+	const float Angle = (1.f + 0.92f * Target.Pan) * PI * 0.25f;
+	TargetL = Target.Gain * FMath::Cos(Angle) * 1.41421356f;
+	TargetR = Target.Gain * FMath::Sin(Angle) * 1.41421356f;
+}
+
+void URideAudio::FActiveVoice::Mix(float Sample, float& Left, float& Right)
+{
+	constexpr float Slew = InvSampleRate / 0.035f;
+	GainL += (TargetL - GainL) * Slew;
+	GainR += (TargetR - GainR) * Slew;
+	Rate += (Target.Pitch - Rate) * Slew;
+	Left += Sample * GainL;
+	Right += Sample * GainR;
+}
+
+void URideAudio::FActiveVoice::Log(const TCHAR* Event, const Life::FListener& Ear) const
+{
+	static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("RideLifeAudioLog"));
+	if (bLog)
+	{
+		UE_LOG(LogTemp, Display, TEXT("RIDE life %s id=%llu src=%.1f,%.1f,%.1f ear=%.1f,%.1f,%.1f gain=%.4f pitch=%.4f"),
+		       Event, static_cast<unsigned long long>(Id), SourceM.X, SourceM.Y, SourceM.Z,
+		       Ear.PositionM.X, Ear.PositionM.Y, Ear.PositionM.Z, Target.Gain, Rate);
+	}
+}
+
+void URideAudio::ResetLife()
+{
+	for (auto& Voice : Voices)
+	{
+		if (Voice.Clip)
+			Voice.Log(TEXT("cancel call"), Cur.Life.Listener);
+		Voice = {};
+	}
+	for (auto& Voice : Rolls)
+	{
+		if (Voice.Clip)
+			Voice.Log(TEXT("cancel car"), Cur.Life.Listener);
+		Voice = {};
+	}
+	if (Lap.Clip)
+		Lap.Log(TEXT("cancel hull"), Cur.Life.Listener);
+	Lap = {};
+	Scheduler = {};
+	Tracked.Reset();
+	RegionalReadySec = 0;
+	SmoothBirds = 0;
+	BirdNotesLeft = 0;
+	NextBirdSec = 2.8f;
+}
+
+void URideAudio::UpdateLife(float ForestProx, float OceanM)
+{
+	if (!Cur.bLifeActive)
+		return;
+
+	namespace Birds = Veloverse::Birds;
+	const auto& Scene = Cur.Life;
+	const auto& Ear = Scene.Listener;
+	const float Woods = Birds::Woods(ForestProx, OceanM);
+	const float Level = Birds::Level(Cur.bHarbour, Cur.BirdLevel, Cur.WoodsBirdLevel, Woods);
+	const bool bDense = Cur.bForest || (Cur.bHarbour && Woods > 0.5f);
+	const auto& Habitat = bDense ? Birds::Forest : Birds::Sparse;
+	// A newly loaded sparse region should not start with a guaranteed chorus.
+	if (RegionalReadySec == 0 && !bDense)
+		RegionalReadySec = TimeSec + Birds::Gap(Habitat, Level, 0.5f + 0.5f * NextRand());
+	RegionalReadySec = FMath::Min(RegionalReadySec, TimeSec + Birds::Gap(Habitat, Level, 1.f));
+
+	struct FCandidate
+	{
+		const Life::FCallSource* Source;
+		double Activity;
+		Life::FSpatial Spatial;
+	};
+	TArray<FCandidate, TInlineAllocator<64>> Candidates;
+	for (auto& Voice : Voices)
+		Voice.Target.Gain = 0;
+	for (size_t I = 0; I < Scene.Count; ++I)
+	{
+		const auto& Source = Scene.Calls[I];
+		if (Families[static_cast<int32>(Source.Kind)].Clips.IsEmpty())
+			continue;
+		double Activity = Source.Activity;
+		if (Source.Kind == Life::ECallKind::RegionalBird)
+		{
+			Activity *= ForestProx > 0.25f && Cur.Rain < 0.01f && SmoothRain < 0.05f &&
+			            Cur.AltitudeM < 240.f && Level > 0.05f ? Level * (bDense ? 1.f : 0.6f) : 0.f;
+		}
+		else if (Source.Kind == Life::ECallKind::Gull)
+		{
+			const float Exposure = SoundField.Loaded() ? SmoothStep01(220.f, 15.f, OceanM) : 1.f;
+			Activity *= Cur.bCoastal && !Cur.bMoor && Exposure > 0.35f && Cur.BirdLevel > 0.05f &&
+			            SmoothRain < 0.30f ? Exposure * (1.f - SmoothRain * 2.5f) : 0.f;
+		}
+		const auto Spatial = Life::SpatializeCall(Source.Kind, Ear, Source.PositionM, Activity);
+		Candidates.Add(FCandidate{&Source, Activity, Spatial});
+		for (auto& Voice : Voices)
+		{
+			if (Voice.Clip && Voice.Id == Source.Id)
+			{
+				Voice.SourceM = Source.PositionM;
+				Voice.Target = Spatial;
 			}
 		}
-		return nullptr;
-	};
-
-	// 1. Woodland birds: only when actually near trees, below alpine treeline, and not raining.
-	namespace Birds = Veloverse::Birds;
-	float OceanM = MaxOceanDistM;
-	if (SoundField.Loaded())
-	{
-		FVector2D Unused, Unused2;
-		float UnusedForest = 0.f;
-		SoundField.Sample(Cur.ListenerPos, OceanM, Unused, UnusedForest, Unused2);
 	}
-	const float WoodsHere = Cur.bHarbour ? Birds::Woods(ForestProx, OceanM) : 0.f;
-	const float BirdLevel = Birds::Level(Cur.bHarbour, Cur.BirdLevel, Cur.WoodsBirdLevel, WoodsHere);
-	if (BirdWood[0].Loaded() && ForestProx > 0.25f && Cur.Rain < 0.01f && SmoothRain < 0.05f &&
-	    Cur.AltitudeM < 240.f && BirdLevel > 0.05f)
+	Candidates.Sort([](const FCandidate& A, const FCandidate& B)
 	{
-		const bool bInWoods = Cur.bForest || WoodsHere > 0.5f;
-		const Birds::FCalls& Calls = bInWoods ? Birds::Forest : Birds::Sparse;
-		auto Rand01 = [this] { return 0.5f + 0.5f * NextRand(); };
-		// A long wait drawn out in the open doesn't follow the rider into the woods.
-		NextWoodBirdSec = FMath::Min(NextWoodBirdSec, Birds::Gap(Calls, BirdLevel, 1.f)) - ChunkSec;
-		if (NextWoodBirdSec <= 0.f)
+		return A.Spatial.Gain == B.Spatial.Gain ? A.Source->Id < B.Source->Id : A.Spatial.Gain > B.Spatial.Gain;
+	});
+	for (const auto& Candidate : Candidates)
+	{
+		const auto& Source = *Candidate.Source;
+		auto* Entry = Tracked.Find(Source.Id);
+		if (!Entry)
+			Entry = &Tracked.Add(Source.Id, FTrackedCall{Life::FCallEmitter(Source.Kind, Source.Id), TimeSec});
+		Entry->SeenSec = TimeSec;
+		const bool bRegional = Source.Kind == Life::ECallKind::RegionalBird;
+		// Long supplied takes must not overlap themselves even if their cooldown expires.
+		bool bPlaying = false;
+		for (const auto& Voice : Voices)
+			bPlaying |= Voice.Clip && Voice.Id == Source.Id;
+		const double Activity = bPlaying || (bRegional && TimeSec < RegionalReadySec) ? 0 : Candidate.Activity;
+		if (const auto Start = Scheduler.TryStart(Entry->Emitter, Ear, Source.PositionM, Activity, TimeSec))
 		{
-			NextWoodBirdSec = Birds::Gap(Calls, BirdLevel, Rand01());
+			auto& Family = Families[static_cast<int32>(Source.Kind)];
+			NextRand();
+			Family.Last = Birds::Pick(Family.Clips.Num(), Family.Last, Rng >> 8);
+			auto& Voice = Voices[Start->Slot];
+			Voice = {};
+			Voice.Id = Source.Id;
+			Voice.Clip = Family.Clips[Family.Last];
+			Voice.SourceM = Source.PositionM;
+			Voice.Target = Start->Spatial;
+			Voice.Log(TEXT("start call"), Ear);
+			if (bRegional)
+				RegionalReadySec = TimeSec + Birds::Gap(Habitat, Level, 0.5f + 0.5f * NextRand());
+		}
+	}
+	for (auto It = Tracked.CreateIterator(); It; ++It)
+	{
+		if (It.Value().SeenSec != TimeSec)
+		{
+			Scheduler.TryStart(It.Value().Emitter, Ear, {}, 0, TimeSec);
+			// Longest regional cooldown is 28 / 0.25 seconds.
+			if (TimeSec - It.Value().SeenSec > 120.0)
+				It.RemoveCurrent();
+		}
+	}
+	for (auto& Voice : Voices)
+	{
+		if (!Voice.Clip)
+			continue;
+		Voice.Aim();
+		const auto D = Voice.SourceM - Ear.PositionM;
+		const float Dist = FMath::Max(D.Length(), 2.0);
+		const float Forward = FVector::DotProduct(FVector(D.X, D.Y, D.Z), Cur.ListenerForward) / Dist;
+		const float Cutoff = FMath::Clamp(7500.f - Dist * 55.f - FMath::Max(-Forward, 0.f) * 1800.f, 1400.f, 8000.f);
+		Voice.LpAlpha = FMath::Clamp(TwoPi * Cutoff * InvSampleRate, 0.08f, 0.95f);
+	}
+	UpdateLoops(Scene.Cars.Items.data(), Scene.Cars.Count, CarRoll, Rolls, 2);
+	UpdateLoops(Scene.Hulls.Items.data(), Scene.Hulls.Count, HullLap, &Lap, 1);
+}
 
-			if (FActiveVoice* Voice = FindFreeVoice())
+void URideAudio::UpdateLoops(const Life::FLoopSource* Sources, int32 Count, const FWavOneShot& Clip,
+                             FActiveVoice* Slots, int32 Budget)
+{
+	if (!Clip.Loaded())
+		return;
+	// Keep close ties on their current slot. Match retained IDs before filling vacancies.
+	const Life::FLoopSource* Best[2]{};
+	double Scores[2]{};
+	for (int32 I = 0; I < Count; ++I)
+	{
+		double Score = Sources[I].Spatial.Gain;
+		for (int32 V = 0; V < Budget; ++V)
+			if (Slots[V].Clip && Slots[V].Id == Sources[I].Id)
+				Score *= 1.12;
+		if (Score > Scores[0])
+		{
+			Best[1] = Best[0];
+			Scores[1] = Scores[0];
+			Best[0] = &Sources[I];
+			Scores[0] = Score;
+		}
+		else if (Score > Scores[1])
+		{
+			Best[1] = &Sources[I];
+			Scores[1] = Score;
+		}
+	}
+	for (int32 V = 0; V < Budget; ++V)
+	{
+		auto& Voice = Slots[V];
+		Voice.Target.Gain = 0;
+		for (int32 I = 0; I < Budget; ++I)
+		{
+			if (Best[I] && Voice.Clip && Voice.Id == Best[I]->Id)
 			{
-				int32 Count = 0;
-				while (Count < WoodCalls && BirdWood[Count].Loaded())
-				{
-					++Count;
-				}
-				NextRand();
-				const int32 Pick = Birds::Pick(Count, LastWoodPick, Rng >> 8);
-				LastWoodPick = Pick;
-				// Spawn biased toward the actual tree direction.
-				FVector2D Dir2D;
-				if (ForestDir.SizeSquared() > 0.04f)
-				{
-					const float BaseAng = FMath::Atan2(ForestDir.Y, ForestDir.X);
-					const float Ang = BaseAng + NextRand() * 0.95f; // +-54 deg around tree direction
-					Dir2D = FVector2D(FMath::Cos(Ang), FMath::Sin(Ang));
-				}
+				Voice.Target = Best[I]->Spatial;
+				Voice.SourceM = Best[I]->PositionM;
+				Best[I] = nullptr;
+			}
+		}
+	}
+	for (int32 V = 0; V < Budget; ++V)
+	{
+		auto& Voice = Slots[V];
+		if (!Voice.Target.Gain)
+		{
+			for (int32 I = 0; I < Budget; ++I)
+			{
+				if (!Best[I])
+					continue;
+				// Same recording on both sides: crossfade its stereo gains at continuous
+				// phase and slew the read rate, without a third car or a second Doppler.
+				if (Voice.Clip)
+					Voice.Log(TEXT("release loop (replaced)"), Cur.Life.Listener);
 				else
 				{
-					// Surrounded by trees: spawn anywhere around the rider (slightly biased ahead so it passes by).
-					const float FwdAng = FMath::Atan2(Cur.ListenerForward.Y, Cur.ListenerForward.X);
-					const float Ang = FwdAng + NextRand() * 2.1f;
-					Dir2D = FVector2D(FMath::Cos(Ang), FMath::Sin(Ang));
+					Voice.Pos = V * 0.47 * Clip.Frames;
+					Voice.Rate = Best[I]->Spatial.Pitch;
 				}
-				const float DistM = FMath::Lerp(Calls.NearM, Calls.FarM, Rand01());
-				const float HeightM = FMath::Lerp(Calls.LowM, Calls.HighM, Rand01());
-				Voice->Clip = &BirdWood[Pick];
-				Voice->Pos = 0.0;
-				Voice->Rate = 0.92 + 0.18 * static_cast<double>(Rand01());
-				Voice->BaseGain = Calls.Gain * FMath::Clamp(ForestProx * 1.15f, bInWoods ? 0.7f : 0.3f, 1.f);
-				// About a second's ride ahead, so the call is not behind the rider at once.
-				const FVector Ahead = Cur.ListenerForward * (SmoothSpeed * 100.f);
-				Voice->WorldPos = Cur.ListenerPos + Ahead +
-				                  FVector(Dir2D.X * DistM * 100.f, Dir2D.Y * DistM * 100.f, HeightM * 100.f);
-				Voice->LpState = 0.f;
-				if (FParse::Param(FCommandLine::Get(), TEXT("RideSurfLog")))
-				{
-					UE_LOG(LogTemp, Display,
-					       TEXT("RIDE bird t=%.0f m=%.0f call=%d level=%.2f woods=%d dist=%.0f gain=%.3f"), TimeSec,
-					       Cur.RideMetres, Pick + 1, BirdLevel, bInWoods ? 1 : 0, DistM, Voice->BaseGain);
-				}
+				Voice.Clip = &Clip;
+				Voice.Id = Best[I]->Id;
+				Voice.Target = Best[I]->Spatial;
+				Voice.SourceM = Best[I]->PositionM;
+				Voice.Log(&Clip == &CarRoll ? TEXT("start car") : TEXT("start hull"), Cur.Life.Listener);
+				Best[I] = nullptr;
+				break;
 			}
 		}
+		Voice.Aim();
 	}
+}
 
-	// 2. Coastal seagulls: strictly coastal/harbor at low elevation during daylight, rare & distant.
-	if (BirdGull[0].Loaded() && Cur.bCoastal && !Cur.bMoor && OceanProx > 0.35f && Cur.AltitudeM < 60.f &&
-	    Cur.BirdLevel > 0.05f && SmoothRain < 0.30f)
+void URideAudio::MixLoop(FActiveVoice& Voice, float& Left, float& Right)
+{
+	if (!Voice.Clip)
+		return;
+	const auto& Samples = Voice.Clip->Samples;
+	const int32 I = static_cast<int32>(Voice.Pos);
+	const int32 J = I + 1 == Samples.Num() ? 0 : I + 1;
+	Voice.Mix(FMath::Lerp(Samples[I], Samples[J], static_cast<float>(Voice.Pos - I)), Left, Right);
+	Voice.Pos += Voice.Rate;
+	if (Voice.Pos >= Samples.Num())
+		Voice.Pos -= Samples.Num();
+	if (!Voice.Target.Gain && Voice.GainL + Voice.GainR < 0.00001f)
 	{
-		NextGullSec -= ChunkSec;
-		if (NextGullSec <= 0.f)
-		{
-			NextGullSec = 34.0f + 34.0f * (0.5f + 0.5f * NextRand());
-			if (FActiveVoice* Voice = FindFreeVoice())
-			{
-				int32 Pick = static_cast<int32>(Rng & 1u);
-				if (!BirdGull[Pick].Loaded())
-				{
-					Pick = 0;
-				}
-				const float BaseAng = (OceanDir.SizeSquared() > 0.04f)
-				                          ? FMath::Atan2(OceanDir.Y, OceanDir.X)
-				                          : FMath::Atan2(Cur.ListenerRight.Y, Cur.ListenerRight.X);
-				const float Ang = BaseAng + NextRand() * 0.75f; // +-43 deg over the water
-				const float DistM = 50.f + 45.f * (0.5f + 0.5f * NextRand());
-				const float HeightM = 16.f + 22.f * (0.5f + 0.5f * NextRand());
-				Voice->Clip = &BirdGull[Pick];
-				Voice->Pos = 0.0;
-				Voice->Rate = 0.93 + 0.14 * static_cast<double>(0.5f + 0.5f * NextRand());
-				Voice->BaseGain = 0.07f * FMath::Clamp(OceanProx, 0.35f, 1.f) * (1.f - SmoothRain * 2.5f);
-				Voice->WorldPos = Cur.ListenerPos + FVector(FMath::Cos(Ang) * DistM * 100.f,
-				                                            FMath::Sin(Ang) * DistM * 100.f, HeightM * 100.f);
-				Voice->LpState = 0.f;
-			}
-		}
+		Voice.Log(TEXT("release loop"), Cur.Life.Listener);
+		Voice = {};
 	}
 }
 
@@ -581,8 +799,9 @@ void URideAudio::UpdateSounds()
 	}
 }
 
-void URideAudio::Update(float Dt, const FRideAudioState& State)
+void URideAudio::Update(float Dt, FRideAudioState& State)
 {
+	GatherCanopy(State);
 	bool bOverWater = false;
 	if (SoundField.Loaded())
 	{
@@ -598,6 +817,8 @@ void URideAudio::Update(float Dt, const FRideAudioState& State)
 		{
 			Held = Feed->Lock();
 		}
+		if (Cur.bLifeActive && (!State.bLifeActive || State.bResetLife))
+			ResetLife();
 		Cur = State;
 		Deck.Update(Cur.Probe, Dt, bOverWater);
 		if (!Wave || !Component)
@@ -616,7 +837,6 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 {
 	OutPcm.SetNumUninitialized(NumFrames * OutChannels);
 
-	const float ChunkSec = static_cast<float>(NumFrames) * InvSampleRate;
 	const FVector2D Right2D = FVector2D(Cur.ListenerRight.X, Cur.ListenerRight.Y).GetSafeNormal();
 	const FVector2D Fwd2D = FVector2D(Cur.ListenerForward.X, Cur.ListenerForward.Y).GetSafeNormal();
 
@@ -659,7 +879,7 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 	}
 	SurfProx *= Cur.SurfBoundary;
 
-	TrySpawnSpatialBirds(ChunkSec, ForestProx, ForestDir, OceanProx, OceanDir);
+	UpdateLife(ForestProx, OceanDistM);
 	// -RideSurfLog: a line a second of what the surf's level comes from.
 	static const bool bSurfLog = FParse::Param(FCommandLine::Get(), TEXT("RideSurfLog"));
 	if (bSurfLog && Cur.bActive && TimeSec >= NextSurfLogSec)
@@ -704,42 +924,6 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		       Cur.AltitudeM, OpenWater, Cur.Speed, SmoothBridgePlace);
 	}
 
-	// Precompute per-chunk 3D spatial parameters for any active bird/gull one-shot voices.
-	struct FVoiceMix
-	{
-		FActiveVoice* Voice = nullptr;
-		float GainL = 0.f;
-		float GainR = 0.f;
-		float LpAlpha = 1.f;
-	};
-	FVoiceMix ActiveMix[MaxVoices];
-	int32 NumActiveVoices = 0;
-	for (int32 V = 0; V < MaxVoices; ++V)
-	{
-		if (!Voices[V].Active())
-		{
-			continue;
-		}
-		const FVector DeltaM = (Voices[V].WorldPos - Cur.ListenerPos) * 0.01f;
-		const float DistM = FMath::Max(DeltaM.Size(), 2.f);
-		const FVector Dir = DeltaM / DistM;
-		const float Pan = FMath::Clamp(static_cast<float>(FVector::DotProduct(Dir, Cur.ListenerRight)), -1.f, 1.f);
-		const float FwdDot = FMath::Clamp(static_cast<float>(FVector::DotProduct(Dir, Cur.ListenerForward)), -1.f, 1.f);
-		// Inverse-square-style proximity rolloff (audibly fades as you ride past).
-		const float Atten = 1.f / (1.f + (DistM / 28.f) * (DistM / 28.f));
-		const float Angle = (0.5f + 0.5f * Pan * 0.92f) * (PI * 0.5f);
-		const float G = Voices[V].BaseGain * Atten;
-		// Distance & behind-head high-frequency air absorption.
-		const float CutoffHz = FMath::Clamp(7500.f - DistM * 55.f - FMath::Max(-FwdDot, 0.f) * 1800.f, 1400.f, 8000.f);
-		const float Alpha = FMath::Clamp(TwoPi * CutoffHz * InvSampleRate, 0.08f, 0.95f);
-
-		FVoiceMix& M = ActiveMix[NumActiveVoices++];
-		M.Voice = &Voices[V];
-		M.GainL = G * FMath::Cos(Angle) * 1.41421356f;
-		M.GainR = G * FMath::Sin(Angle) * 1.41421356f;
-		M.LpAlpha = Alpha;
-	}
-
 	const float TargetActive = Cur.bActive ? 1.f : 0.f;
 	const float TargetSpeed = Cur.bActive ? FMath::Clamp(Cur.Speed, 0.f, 25.f) : 0.f;
 	namespace Sounds = Veloverse::Sounds;
@@ -755,7 +939,8 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 	const float TargetRain = Cur.bActive ? FMath::Clamp(Cur.Rain, 0.f, 1.f) : 0.f;
 	const float TargetWet = Cur.bActive ? FMath::Clamp(Cur.Wet, 0.f, 1.f) : 0.f;
 	// Fallback synth birds only if real WAV bird one-shots failed to load.
-	const float TargetBirds = (!BirdWood[0].Loaded() && Cur.bActive && ForestProx > 0.25f && TargetRain < 0.25f)
+	const float TargetBirds = (Families[static_cast<int32>(Life::ECallKind::RegionalBird)].Clips.IsEmpty() && Cur.bLifeActive && Cur.bForest &&
+	                           Cur.BirdLevel > 0.05f && ForestProx > 0.25f && TargetRain < 0.01f)
 	                              ? ForestProx * (1.f - TargetRain * 3.f)
 	                              : 0.f;
 	const float TargetOffRoad = Cur.bOffRoad ? 1.f : 0.f;
@@ -1106,13 +1291,13 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 			WavAmbR += R * 0.34f * SmoothRain;
 		}
 
-		// 3D spatialized bird & gull one-shot voices (live distance attenuation + stereo pan + air absorption
+		// Spatialized bird and livestock voices (live distance attenuation + stereo pan + air absorption
 		// + smooth 0.22 s cosine fade-in/out envelope so calls never start or cut off abruptly).
 		float BirdsL = 0.f, BirdsR = 0.f;
 		constexpr double BirdFadeSamples = 0.22 * static_cast<double>(SampleRate);
-		for (int32 V = 0; V < NumActiveVoices; ++V)
+		for (int32 V = 0; V < MaxVoices; ++V)
 		{
-			FActiveVoice* Voice = ActiveMix[V].Voice;
+			FActiveVoice* Voice = &Voices[V];
 			if (!Voice->Active())
 			{
 				continue;
@@ -1124,17 +1309,21 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 			                      : 1.f;
 			const float Raw = Voice->Clip->SampleAt(Voice->Pos) * Env;
 			Voice->Pos += Voice->Rate;
-			Voice->LpState += ActiveMix[V].LpAlpha * (Raw - Voice->LpState);
-			BirdsL += Voice->LpState * ActiveMix[V].GainL;
-			BirdsR += Voice->LpState * ActiveMix[V].GainR;
-			if (!Voice->Active())
+			Voice->LpState += Voice->LpAlpha * (Raw - Voice->LpState);
+			Voice->Mix(Voice->LpState, BirdsL, BirdsR);
+			if (!Voice->Active() || (!Voice->Target.Gain && Voice->GainL + Voice->GainR < 0.00001f))
 			{
-				Voice->Clip = nullptr;
+				Voice->Log(TEXT("release call"), Cur.Life.Listener);
+				Scheduler.Finish(V);
+				*Voice = {};
 			}
 		}
 
 		WavAmbL += BirdsL;
 		WavAmbR += BirdsR;
+		for (auto& Roll : Rolls)
+			MixLoop(Roll, WavAmbL, WavAmbR);
+		MixLoop(Lap, WavAmbL, WavAmbR);
 
 		// When real WAV beds are loaded, dial back procedural synth beds so real recordings lead.
 		const float SynthTireScale = TireAsphalt.Loaded() ? 0.35f : 1.f;

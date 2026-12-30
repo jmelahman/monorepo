@@ -1823,12 +1823,15 @@ bool URideWorldLife::DiscoverComponent(UInstancedStaticMeshComponent* Comp, ULev
 		if (G.Comp.Get() == Comp)
 		{
 			// Re-streamed cell: reuse the rest transforms cached on first sight so motion never accumulates.
+			if (!G.bActive)
+				G.AudioGeneration = ++NextBoatGeneration;
 			G.bActive = true;
 			G.Level = Level;
 			return bPropsAdded;
 		}
 	}
 	FBoatGroup Group;
+	Group.AudioGeneration = ++NextBoatGeneration;
 	Group.Comp = Comp;
 	Group.Level = Level;
 	Group.bActive = true;
@@ -2181,6 +2184,7 @@ bool URideWorldLife::IsOpenWaterPoint(const UWorld* World, double XCm, double YC
 void URideWorldLife::ApplyGullOrbit(FBird& B, int32 Index, const Veloverse::Gull::FOrbit& O, double WaterZCm,
                                     double RiderZCm)
 {
+	++B.AudioGeneration;
 	B.Center = FVector(O.Center.X * 100.0, O.Center.Y * 100.0, RiderZCm);
 	B.Radius = static_cast<float>(O.RadiusM * 100.0);
 	B.Altitude = static_cast<float>(O.AltitudeM * 100.0);
@@ -2385,7 +2389,8 @@ bool URideWorldLife::StepLowGullSearch(const UWorld* World, FBird& B, int32 Inde
 }
 
 void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
-                          const TArray<FVector>& OtherRiders, const FRideRoadView& Road, bool bGullZone)
+                          const TArray<FVector>& OtherRiders, const FRideRoadView& Road, bool bGullZone,
+                          Veloverse::WorldLifeAudio::FSnapshot& LifeAudio)
 {
 	Clock += Dt;
 	++FrameCounter;
@@ -2393,6 +2398,7 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 	if (Cattle)
 	{
 		Cattle->Tick(Dt, RiderLoc, QualityTier);
+		Cattle->CollectAudio(LifeAudio);
 	}
 
 	// 1. Gently bob & roll moored harbour boats.
@@ -2421,6 +2427,8 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 			const FQuat Sway(FRotator(Pitch, 0.f, Roll));
 			Xf.SetRotation(Xf.GetRotation() * Sway);
 			Comp->UpdateInstanceTransform(I, Xf, true, false, true);
+			const FVector HullM = Xf.GetLocation() * 0.01;
+			LifeAudio.AddHull(G.AudioGeneration, I, {HullM.X, HullM.Y, HullM.Z});
 		}
 		Comp->MarkRenderStateDirty();
 	}
@@ -2769,6 +2777,12 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 				}
 
 				UpdateGullTransform(B, BodyCenter, YawDeg, BankDeg);
+				if (bGullZone && B.bPlacedInZone && B.bVisible && B.GullComp->IsVisible())
+				{
+					const FVector P = BodyCenter * 0.01;
+					LifeAudio.AddCall(Veloverse::WorldLifeAudio::ECallKind::Gull, I, B.AudioGeneration,
+					                  {P.X, P.Y, P.Z});
+				}
 
 				const int32 WantLod = Veloverse::Gull::SelectForcedLod(DistanceM, B.ForcedLod, GullQ);
 				if (WantLod != B.ForcedLod)
@@ -2920,7 +2934,7 @@ void URideWorldLife::Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
 			}
 			if (bRunTraffic)
 			{
-				TickTraffic(BoundWorld.Get(), Owner, Dt, RiderLoc, Riders);
+				TickTraffic(BoundWorld.Get(), Owner, Dt, RiderLoc, Riders, LifeAudio);
 			}
 			else
 			{
@@ -3391,7 +3405,7 @@ void URideWorldLife::TickLakefront(UWorld* World, ARidePawn* Owner, float Dt, co
 }
 
 void URideWorldLife::TickTraffic(UWorld* World, ARidePawn* Owner, float Dt, const FVector& RiderLoc,
-                                 const TArray<FVector>& OtherRiders)
+                                 const TArray<FVector>& OtherRiders, Veloverse::WorldLifeAudio::FSnapshot& LifeAudio)
 {
 	const double StartSec = bLogLife ? FPlatformTime::Seconds() : 0.0;
 	const Veloverse::FPoint3 RiderM{RiderLoc.X / 100.0, RiderLoc.Y / 100.0, RiderLoc.Z / 100.0};
@@ -3516,6 +3530,7 @@ void URideWorldLife::TickTraffic(UWorld* World, ARidePawn* Owner, float Dt, cons
 		{
 			IdToIdx.Add(Cars[Idx].Id, Idx);
 		}
+		TMap<int32, double> ListenerAlong;
 		const FQuat HarbourMeshToActor(FVector::UpVector, HALF_PI); // local -Y forward -> actor +X forward
 		for (FCarSlot& Slot : CarPool)
 		{
@@ -3541,6 +3556,30 @@ void URideWorldLife::TickTraffic(UWorld* World, ARidePawn* Owner, float Dt, cons
 			const FQuat WorldRot = FRotator(Pose.PitchDeg, Pose.YawDeg, 0.0).Quaternion() * HarbourMeshToActor;
 			Slot.Root->SetWorldLocationAndRotation(
 			    FVector(Pose.Pos.X * 100.0, Pose.Pos.Y * 100.0, Pose.Pos.Z * 100.0), WorldRot);
+
+			// Project once per avenue, but measure to this car's actual lane.
+			const auto& Ear = LifeAudio.Listener.PositionM;
+			const Veloverse::WorldLifeAudio::FVec3 CarM{Pose.Pos.X, Pose.Pos.Y, Pose.Pos.Z};
+			if (C.EffectiveSpeedMps > 0 && (CarM - Ear).Length() < 95.0)
+			{
+				const auto& Corridor = TrafficSim.GetAvenues()[C.AvenueIdx].Corridor;
+				if (!ListenerAlong.Contains(C.AvenueIdx))
+				{
+					double Along, Off;
+					const bool bHit = Corridor.Project(Ear.X, Ear.Y, Along, Off, 65.0);
+					ListenerAlong.Add(C.AvenueIdx, bHit ? Along : -1.0);
+				}
+				const double S = ListenerAlong[C.AvenueIdx];
+				if (S >= 0)
+				{
+					const auto LanePoint = Corridor.PointAt(S, Veloverse::Traffic::LaneOf(C));
+					const double Offset = std::hypot(Ear.X - LanePoint.X, Ear.Y - LanePoint.Y);
+					const FVector V = FRotator(Pose.PitchDeg, Pose.YawDeg, 0).Vector() * C.EffectiveSpeedMps;
+					const auto Spatial = Veloverse::WorldLifeAudio::CarPassBy(
+					    LifeAudio.Listener, CarM, {V.X, V.Y, V.Z}, Offset, false);
+					LifeAudio.Cars.Add({static_cast<uint64>(C.Id), CarM, Spatial});
+				}
+			}
 
 			// Spin wheels forward around local +X for HarbourCars (-Y nose).
 			const FVector SpinAxis(1.0, 0.0, 0.0);

@@ -10,6 +10,7 @@
 #include "RoadRiders.h"
 #include "UObject/StrongObjectPtr.h"
 #include "UObject/Object.h"
+#include "WorldLifeAudio.h"
 #include "RideWorldLife.generated.h"
 
 class ARidePawn;
@@ -85,7 +86,8 @@ class VELOVERSE_API URideWorldLife : public UObject
 public:
 	void Init(UWorld* World, ARidePawn* Owner, const FVector& InitialFocus);
 	void Tick(float Dt, const FVector& RiderLoc, bool bCoastal,
-	          const TArray<FVector>& OtherRiders, const FRideRoadView& Road, bool bGullZone = true);
+	          const TArray<FVector>& OtherRiders, const FRideRoadView& Road, bool bGullZone,
+	          Veloverse::WorldLifeAudio::FSnapshot& LifeAudio);
 	void Shutdown();
 	static void AddReferencedObjects(UObject* InThis, FReferenceCollector& Collector);
 
@@ -228,7 +230,7 @@ private:
 	                    TArray<FVector>& OutRiders);
 	void ClearRoadRiders();
 	void TickTraffic(UWorld* World, ARidePawn* Owner, float Dt, const FVector& RiderLoc,
-	                 const TArray<FVector>& OtherRiders);
+	                 const TArray<FVector>& OtherRiders, Veloverse::WorldLifeAudio::FSnapshot& LifeAudio);
 	int32 DetectQualityTier(const ARidePawn* Owner) const;
 
 	void BindWorld(UWorld* World);
@@ -240,8 +242,10 @@ private:
 	int32 ActiveGroupCount() const;
 	void LogBoatCount(const TCHAR* When) const;
 
+	uint32 NextBoatGeneration = 0;
 	struct FBoatGroup
 	{
+		uint32 AudioGeneration = 0;
 		TWeakObjectPtr<UInstancedStaticMeshComponent> Comp;
 		TWeakObjectPtr<ULevel> Level;
 		TArray<FTransform> BaseTransforms;
@@ -271,6 +275,7 @@ private:
 		float Wingspan = 135.f;     // cm
 		bool bDark = false;
 		bool bLow = false;
+		uint32 AudioGeneration = 0;
 		bool bPlacedInZone = false;
 		bool bVisible = false;
 		int32 ForcedLod = 0;        // 1 = LOD0, 2 = LOD1

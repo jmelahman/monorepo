@@ -3656,6 +3656,7 @@ bool ARidePawn::ContinueAfterFinish()
 
 void ARidePawn::ResetMotion()
 {
+	bAudioMoving = false;
 	bHeadSet = false;
 	bFrameYawSet = false;
 	Apex = 0.f;
@@ -4100,7 +4101,31 @@ void ARidePawn::Place()
 				AState.BirdLevel = Up * ByTime * Town * Place;
 				AState.WoodsBirdLevel = Up * ByTime * Place;
 			}
-			Audio->Update(Dt, AState);
+			// The ear follows the camera, but rotating the chase view must not bend engine pitch.
+			auto& Ear = AState.Life.Listener;
+			const FVector Right = AState.ListenerRight.GetSafeNormal2D();
+			const FVector PositionM = AState.ListenerPos * 0.01;
+			Ear.PositionM = {PositionM.X, PositionM.Y, PositionM.Z};
+			Ear.RightXY = {Right.X, Right.Y, 0};
+			Ear.RiderSpeedMps = Speed;
+			const FVector Delta = RoadPos - AudioRiderCm;
+			AState.bResetLife = AudioWorld.Get() != GetWorld() || AudioTrack.Get() != Track.Get() || !bAudioMoving ||
+			                   Delta.Size() > FMath::Max(500.0, 4000.0 * Dt);
+			const auto* AudioPC = GetController<ARidePlayerController>();
+			AState.bLifeActive = AState.bActive && !bOnBackdrop && !(AudioPC && AudioPC->InMenu()) && !bRouteLoadSettling;
+			if (AState.bLifeActive && !AState.bResetLife && Dt > 1.e-4f && Seen == AudioView &&
+			    (AState.ListenerPos - AudioCameraCm - Delta).Size() < 200.0)
+			{
+				const FVector V = Delta * (0.01 / Dt);
+				if (V.Size() < 45.0)
+					Ear.VelocityMps = {V.X, V.Y, V.Z};
+			}
+			AudioWorld = GetWorld();
+			AudioTrack = Track.Get();
+			AudioRiderCm = RoadPos;
+			AudioCameraCm = AState.ListenerPos;
+			AudioView = Seen;
+			bAudioMoving = AState.bLifeActive;
 
 			UpdateHeadlight(Dt, StretchName);
 			UpdateLampLights(Dt);
@@ -4148,8 +4173,9 @@ void ARidePawn::Place()
 				Road.IsPath = [&ProbeRoadSurface, BiomeFallback](const FVector& At)
 				{ return ProbeRoadSurface(At, BiomeFallback) == ERoadSurfaceKind::Dirt; };
 				const bool bGullZone = HereFlags.bCoastal || HereFlags.bHarbour || HereFlags.bSea;
-				WorldLife->Tick(Dt, GetActorLocation(), AState.bCoastal, OtherRiders, Road, bGullZone);
+				WorldLife->Tick(Dt, GetActorLocation(), AState.bCoastal, OtherRiders, Road, bGullZone, AState.Life);
 			}
+			Audio->Update(Dt, AState);
 		}
 		if (bRouteLoadSettling && !bPaused)
 		{

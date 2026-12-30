@@ -189,6 +189,24 @@ void URideCattle::Init(UWorld* World, ARidePawn* Owner, const URideTrack* Graph)
 	UE_LOG(LogRideCattle, Log, TEXT("RideCattle: %d sites on the pasture roads"), static_cast<int32>(Sites.size()));
 }
 
+void URideCattle::CollectAudio(Veloverse::WorldLifeAudio::FSnapshot& Out) const
+{
+	for (const FRideCattleGroup& Group : Groups)
+	{
+		if (!Group.bPlaced || !Group.bShown || Group.Site == INDEX_NONE)
+			continue;
+		for (const FRideCow& Cow : Group.Cows)
+		{
+			if (!Cow.bCalf && IsValid(Cow.Comp.Get()) && Cow.Comp->IsVisible())
+			{
+				const FVector P = Cow.At * 0.01;
+				Out.AddCall(Veloverse::WorldLifeAudio::ECallKind::Cow, Group.Site, Cow.AudioMember,
+				            {P.X, P.Y, P.Z + 1.2});
+			}
+		}
+	}
+}
+
 void URideCattle::Shutdown()
 {
 	while (!Groups.IsEmpty())
@@ -391,6 +409,7 @@ FRideCow& URideCattle::AddCow(FRideCattleGroup& Group, const FVector& At, const 
                               uint64 Seed, bool bLie, bool bCalf)
 {
 	FRideCow& Cow = Group.Cows.AddDefaulted_GetRef();
+	Cow.AudioMember = ++NextAudioMember;
 	Cow.Comp = NewObject<UPoseableMeshComponent>(Pawn);
 	Cow.Comp->SetMobility(EComponentMobility::Movable);
 	Cow.Comp->SetCollisionEnabled(ECollisionEnabled::NoCollision);
