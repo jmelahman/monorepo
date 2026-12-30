@@ -7837,14 +7837,15 @@ void ARidePawn::AddBridgeLights(UStaticMeshComponent* Deck, bool bWest)
 				{
 					for (double Z : {0., 30., 62.})
 					{
-						Wash(FVector(X + Face * 5.2, S * 6, Z), FVector(X + Face * 3, S * 6, Z + 13));
+						// Graze both faces of the outer corner, not just the portal.
+						Wash(FVector(X + Face * 6.5, S * 10, Z), FVector(X + Face * 3, S * 7, Z + 14));
 					}
 				}
 				continue;
 			}
 			if (!bWest)
 			{
-				Wash(FVector(X, S * 3.84, -1.69), FVector(X, S * 3.29, -8));
+				Wash(FVector(X, S * 5.1, -1.69), FVector(X, S * 3.29, -8));
 			}
 			// Read the grade from the actual asphalt, not a second copy of the profile.
 			const FVector At = Frame.TransformPosition(FVector(X * 100, 0, 0));
