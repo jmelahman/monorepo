@@ -42,12 +42,39 @@ must exist, or remove the missing depot's line from the app script.
 
 Still missing:
 
-- A launch through Steam on either platform (BuildID `27766054` is uploaded but **not** set live on the default branch).
+- A launch through Steam on either platform (BuildID `27773360` is uploaded but **not** set live on the default branch).
 - `WINDOWS-TRAINER-TEST`, real Windows GPU launch, and real VR headset verification (`-RideVR` was only smoke-tested with no headset attached).
 - Windows 1 MiB IoStore block alignment check (`pakchunk1-Windows.utoc` has 0 gaps > 2,048 bytes despite `build.ps1:157` passing `"-AdditionalIoStoreOptions=-blocksize=1048576"`; friction `#520`).
 - The unknowns listed at the end of `STORE-FACTS.md`.
 
-### Uploaded build: BuildID `27766054` (2026-12-29)
+### Uploaded build: BuildID `27773360` (2026-12-29)
+
+Uploaded via `steamcmd` (no branch set live; select a branch in Steamworks before testing/releasing).
+Includes VR Steps 2–7 (`998b22645`..`abd7e6d0a`: 70% default scale, floating VR menus/HUD, 3D bike
+computer, ±50 cm eye offset, Motion in VR pause menu, Gentle road pitch default, VR shadow/rain
+comfort, damped bike-only corner lean), Frostholm morning mist + pass snow + Vael +0.45 EV (`#1432`),
+world-life audio Step 1 (`#1431`), `RideWorldLife` GC fix (`#1454`), clean 5.00 s `bike_pedal_loop.wav`
+(`#1458`), 60–90 RPM cyclist cadence (`#1461`), 85 lux clear-night moon (`#1457`), Settings > Graphics
+Resolution picker (`#1466`), and Medium TSR ghosting fix on Moor wind turbines (`#1462`).
+
+| Depot | Platform | Commit | Size | ManifestID | Delta uploaded |
+| --- | --- | --- | --- | --- | --- |
+| `5971811` | Windows x64 | `71ff441f4` (`7ffdbe2a9` + MSVC C4458 fix) | `4.8G` (141 files, 5,140,705,278 B) | `762599238635188213` | 0 added, 5 changed (340.27 MB), 345 chunks |
+| `5971812` | Linux x86-64 | `7ffdbe2a9` | `7.2G` (131 files, 7,704,387,693 B) | `6938351438321871569` | 0 added, 9 changed (307.60 MB), 316 chunks |
+
+Debug symbols are stored outside the depots at `~/.cache/veloverse/steam/symbols/27773360/`
+(`Veloverse.debug` 180M, `Veloverse.sym` 129M, `Veloverse.pdb` 400M).
+
+Verification results:
+
+- **Linux (`7ffdbe2a9`, job 1036):** `package_job.sh` passed (`BUILD SUCCESSFUL`, `7.8G` package) — contents (11 audio files, 16 picker bodies/folders, 313 rider assets), menu tour (21 stills; sounds, music, cues loaded), 4 rider/bike smoke rides, and 6 world rides (`harbour_a/b`, `coast_a/b`, `vael_a/b`). `NOTICES.txt` ends with both Unreal Engine notice lines; `libopenxr_loader.so` (`9.3M`) and `VeloverseVRBoot` included with `bStartInVR=False`; `LogIoStore` and direct `.utoc` check confirm `1048576` (1 MiB) alignment (`1,484/1,484` gaps `>2,048 B` aligned to 1 MiB); `bike_pedal_loop.wav` (`5.003 s`, SHA-256 `41b73cd3...`) matches shared Content; zero update checks in packaged logs.
+- **Linux `-RideVR` no-headset smoke (job 1038):** passed (exit 0); logged `RideVR: scene render scale 70%`, `OpenXR depth submission disabled`, `RideVR: no active stereo device; staying on the desktop`, wrote `ride_00.png` (`1.5M`), and had zero update checks.
+- **Windows (`71ff441f4`, job 1045):** `vm_package.sh` passed (`BUILD SUCCESSFUL` in `385.07 s`, 165 files, 5,602,972,995 B, all hashes verified). `NOTICES.txt` ends with both Unreal Engine notice lines; `openxr_loader.dll` (`1.9M`) included; `bike_pedal_loop.wav` matches Linux byte-for-byte. Direct `.utoc` check shows `pakchunk1-Windows.utoc` has `0` gaps `>2,048 B` (still 2 KiB-aligned; friction `#520`, non-blocking). Earlier attempts caught MSVC C4458 in `RidePlayerController.cpp:1596` (job 1039, fixed in `71ff441f4`) and a transient `vm_exec.py` `guest-exec-status` error (job 1043, retry fix in `a480fd05e`).
+- **Windows VM smoke (job 1047):** `null` ride passed (exit 0 after 53s; loaded `L_World` in `1.53 s`, `8/8` beds, `8/8` spatial bird one-shots, `menu_music=yes`, `cues=3/3`, `sound_field=yes (768x768)`, logged `ride_00.png`/`ride_01.png`, zero errors, zero update checks). `warp` D3D12 software-render menu launch loaded `L_World` and logged `menu_0_start.png` with zero errors before hitting the 300s `Microsoft Basic Render Driver` timeout.
+
+Pending items: `WINDOWS-TRAINER-TEST`, real Windows GPU launch, real VR headset test, and Windows 1 MiB IoStore alignment check.
+
+### Previous build: BuildID `27766054` (2026-12-29)
 
 Uploaded via `steamcmd` (no branch set live; select a branch in Steamworks before testing/releasing).
 Includes VR Step 1 (`-RideVR`, `bStartInVR=False`), HarbourCars (`#1388`), clean rain (`#1398`),
