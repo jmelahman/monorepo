@@ -1378,15 +1378,29 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		const float BikeMix = BikeTrim * FMath::Clamp(Cur.BikeGain, 0.f, 1.5f);
 		const float AmbMix = FMath::Clamp(Cur.AmbienceGain, 0.f, 1.5f);
 		const float MusicMix = FMath::Clamp(Cur.MusicGain, 0.f, 1.5f);
+		const bool bEchoing = SmoothCave > 0.0001f;
+		SmoothCave += ((Cur.bInCave ? TargetActive : 0.f) - SmoothCave) * Slew;
+		float CaveL = 0.f, CaveR = 0.f;
+		if (SmoothCave > 0.0001f)
+		{
+			const float Drive = TireLp * TireGain * SynthTireScale + GravelSample * SynthGravelScale +
+			                    FreehubSample + ChainSample * SynthChainScale + 0.5f * (WavTireL + WavTireR + BikeL + BikeR);
+			Cave.Step(BikeMix * Drive, AmbMix, CaveL, CaveR);
+		}
+		else if (bEchoing)
+		{
+			Cave = {};
+		}
+		const float Outside = AmbMix * (1.f - SmoothCave);
 		const float MixL = Master * (BikeMix * (WindBpL * WindGain + TireLp * TireGain * SynthTireScale +
 		                                        GravelSample * SynthGravelScale + WavTireL +
 		                                        SpraySample + FreehubSample + ChainSample * SynthChainScale + BikeL) +
-		                             AmbMix * (SurfL + BirdL + RainL * SynthRainScale + WavAmbL) +
+		                             SmoothCave * CaveL + Outside * (SurfL + BirdL + RainL * SynthRainScale + WavAmbL) +
 		                             MusicMix * MusicL);
 		const float MixR = Master * (BikeMix * (WindBpR * WindGain + TireLp * TireGain * SynthTireScale +
 		                                        GravelSample * SynthGravelScale + WavTireR +
 		                                        SpraySample + FreehubSample + ChainSample * SynthChainScale + BikeR) +
-		                             AmbMix * (SurfR + BirdR + RainR * SynthRainScale + WavAmbR) +
+		                             SmoothCave * CaveR + Outside * (SurfR + BirdR + RainR * SynthRainScale + WavAmbR) +
 		                             MusicMix * MusicR);
 		{
 			const float WindL = Master * BikeMix * WindBpL * WindGain;

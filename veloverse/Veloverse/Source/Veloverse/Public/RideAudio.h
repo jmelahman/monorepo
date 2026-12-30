@@ -4,6 +4,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "CaveAudio.h"
 #include "RideBridge.h"
 #include "RideFeed.h"
 #include "RideSounds.h"
@@ -49,6 +50,7 @@ struct FRideAudioState
 	float MusicGain = 0.8f;
 	bool bMenuMusic = false;   // the start screen/backdrop loop; off once a ride starts
 	bool bMusicAllowed = true; // false for automated stills/tests and bench runs
+	bool bInCave = false;
 	float Rain = 0.f;            // 0..1 active rainfall intensity
 	float Wet = 0.f;             // 0..1 wet road surface (tire spray hiss)
 	float BirdLevel = 1.f;       // songbirds by time of day and place: 0 none, 1 a day's, >1 a dawn chorus
@@ -95,6 +97,8 @@ private:
 	float SmoothSurfDist = 250.f;
 	float SmoothBirds = 0.f;
 	float SmoothOffRoad = 0.f;
+	Veloverse::FCaveAudio Cave;
+	float SmoothCave = 0.f;
 	float SmoothRain = 0.f;
 	float SmoothWet = 0.f;
 	float SmoothHarbour = 0.f;
