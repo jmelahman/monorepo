@@ -673,7 +673,8 @@ private:
 	TArray<int32> LampLightOf;  // each light's lamp in LampBulbs, INDEX_NONE for none
 	TArray<float> LampLightAlpha;
 	TArray<FVector> LampBulbs;  // every lit lamp's bulb, world cm, found once
-	bool bLampsFound = false;
+	bool bTownLampsFound = false;
+	float LampScanTimer = 0.f;
 	float LampPickTimer = 0.f;
 	// Street lamp downward spotlight intensity (-RideLampCd=): 40,000 cd (~1,480 lux at 5.2 m)
 	// reads as a warm pool on wet storm/evening asphalt under physical exposure.

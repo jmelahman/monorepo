@@ -7863,20 +7863,16 @@ void ARidePawn::UpdateLampLights(float Dt)
 	// The lamps' bulbs: the trail's swan necks (M_TrailGlow) and the city's iron lamps
 	// (M_LampBulb), instances in the level's feature and trail groups. Retry every 5 s if none
 	// were streamed in yet (e.g. starting outside Harbor and riding into town).
-	if (!bLampsFound)
+	if (!bTownLampsFound && (LampScanTimer -= Dt) <= 0.f)
 	{
-		LampPickTimer -= Dt;
-		if (LampPickTimer > 0.f)
-		{
-			return;
-		}
-		LampPickTimer = 5.f;
+		LampScanTimer = 5.f;
+		const bool bFindBridges = BridgeWashes.IsEmpty();
 		for (TActorIterator<AActor> It(GetWorld()); It; ++It)
 		{
 			if (UStaticMeshComponent* Deck = Cast<UStaticMeshComponent>(It->GetRootComponent()))
 			{
 				const UStaticMesh* Mesh = Deck->GetStaticMesh();
-				if (Mesh && IsSoundDeck(Mesh->GetName()))
+				if (bFindBridges && Mesh && IsSoundDeck(Mesh->GetName()))
 				{
 					AddBridgeLights(Deck, Mesh->GetName() == TEXT("WestSound"));
 				}
@@ -7898,15 +7894,14 @@ void ARidePawn::UpdateLampLights(float Dt)
 					if (Group->GetInstanceTransform(I, T, true))
 					{
 						LampBulbs.Add(T.TransformPosition(LocalCenter));
+						bTownLampsFound = true;
 					}
 				}
 			}
 		}
-		if (LampBulbs.IsEmpty())
-		{
-			return;
-		}
-		bLampsFound = true;
+	}
+	if (LampLights.IsEmpty() && !LampBulbs.IsEmpty())
+	{
 		LampPickTimer = 0.f;
 		FParse::Value(FCommandLine::Get(), TEXT("RideLampCd="), LampCandelas);
 		FParse::Value(FCommandLine::Get(), TEXT("RideHeadlightGain="), HeadlightGain);
