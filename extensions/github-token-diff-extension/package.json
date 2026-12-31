@@ -13,6 +13,6 @@
     "release": "bun ../scripts/release.mjs"
   },
   "devDependencies": {
-    "web-ext": "^10.8.0"
+    "web-ext": "^10.10.0"
   }
 }
