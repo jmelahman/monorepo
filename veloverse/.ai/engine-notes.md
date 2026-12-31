@@ -5,6 +5,17 @@ where the two differ. The old plans are in `.ai/archive/`, for history only.
 
 ## Building the world
 
+**Inner Sound (#1492)** is separate. Run `nix develop -c python3 scripts/make_v2_1.py`
+then `nix develop -c python3 scripts/dress_v2_1.py` before importing. The editor's
+`biome` is a material preset (`world`, not the export name `v2_1`); an unknown name
+fails in `oc_climb._biome` even if the level/source dry run passes. Use only
+`OC_SRC=/workspace/ue/world_gen/v2_1 OC_LEVEL=/Game/World_v2/L_World_v2` with
+`oc.py build-level --stage ground`, then `--stage dress --no-stills`. No material
+rebuild or hub sound-field generation. The dress stage uses the fitted ride and
+approach files, not continuous asphalt across the two FBX decks. If the survey
+moves, update the InnerSound portal and pool metres in DefaultGame.ini too.
+Use `scripts/inner_stills.sh coast` and `upland` inside vv for resumable proof.
+
 The generators are numpy scripts in `scripts/`. Run them with
 `uv run -q --no-project --with numpy --with scipy --with pillow --with shapely python -I`, only while the editor
 isn't importing, and never as a "check".

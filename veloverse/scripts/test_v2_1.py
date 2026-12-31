@@ -46,3 +46,18 @@ def test_coral_sand_only_on_sheltered_south_coast():
         assert not terrain.coral_zone(*atlas.edges[key][1].T).any()
     for key in ("HW", "CK"):
         assert terrain.coral_zone(*atlas.edges[key][1].T).any()
+
+
+def test_v2_bridge_fits_deck_in_both_directions(tmp_path):
+    dress = pytest.importorskip("dress_v2_1")
+    x = np.arange(-30, 31, dtype=float)
+    line = np.column_stack((x, x**2 / 300, x * 0.005))
+    road = dict(key="CR", xyz=line.tolist())
+    spec = dict(network=dict(roads=[road]), routes={"All coast": line[::-1].tolist()})
+    site = dict(asset="StoneRiver", link="CR", xyz=line[30], span_m=20)
+    dress.bridges(tmp_path, spec, dict(bridges=[site]))
+    deck = np.array(road["xyz"])[20:41]
+    assert np.linalg.norm(deck[-1] - deck[0]) == pytest.approx(20)
+    assert np.allclose(deck[:, 1], site["xyz"][1])
+    assert np.allclose(np.array(spec["island"])[20:41, 1], deck[:, 1], atol=1e-5)
+    assert len(list(tmp_path.glob("approach_CR_*.gltf"))) == 2

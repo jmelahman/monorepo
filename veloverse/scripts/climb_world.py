@@ -614,7 +614,12 @@ def roads(material, path=None, trail=None):
     for name in sorted(os.listdir(SRC)):
         if crossings and name.removesuffix(".gltf") in crossings.banks.OLD:
             continue
-        if not (name.startswith("road_") and name.endswith(".gltf")):
+        if INNER_SOUND and name.startswith(("road_WA_", "road_CR_")):
+            continue  # approaches end at the FBX abutments
+        if not (
+            name.endswith(".gltf")
+            and (name.startswith("road_") or (INNER_SOUND and name.startswith("approach_")))
+        ):
             continue
         surface = path if (path is not None and name.startswith("road_path_")) else material
         if trail is not None and name.startswith("road_trail_"):
@@ -652,6 +657,8 @@ def roads(material, path=None, trail=None):
             # laid the tarmac's shadow down the bank's far side as a dark stripe.
             actor.static_mesh_component.set_editor_property("cast_shadow", False)
         count += 1
+        if INNER_SOUND and count % 6 == 0:
+            yield 3
     if crossings:
         crossings.place(lib, SRC)
     log(f"roads: {count} pieces")
@@ -2884,14 +2891,22 @@ def track():
     rides (info.json's "rides", the default first), once round each loop by stretches, with no
     weather rows so the level's own light stays. The default is DA_RideTrack, which lists the
     others, each DA_Route_<key>, for the start page's route choice."""
-    with open(f"{SRC}/routes.json") as f:
+    prefix = "ride_" if INNER_SOUND else ""
+    with open(f"{SRC}/{prefix}routes.json") as f:
         routes = json.load(f)
-    with open(f"{SRC}/info.json") as f:
+    with open(f"{SRC}/{prefix}info.json") as f:
         info = json.load(f)
     rides = info.get("rides") or ([info["ride"]] if info.get("ride") else [None])
     net = routes.get("network")
     others = [
-        _track(f"DA_Route_{r['key']}", routes["routes"][r["key"]], r, info, network_ref=net)
+        _track(
+            "DA_Route_"
+            + (r["key"].replace(" ", "_").replace("+", "and") if INNER_SOUND else r["key"]),
+            routes["routes"][r["key"]],
+            r,
+            info,
+            network_ref=net,
+        )
         for r in rides[1:]
     ]
     _track("DA_RideTrack", routes["island"], rides[0], info, others, net, network_ref=net)
@@ -3120,6 +3135,29 @@ def main():
         yield from production_light()
         save(world)
         return
+    if INNER_SOUND and STAGE == "dress":
+        inner = sibling("inner_sound")
+        island.FOLDER = FOLDER
+        water = sea_material()
+        yield 10
+        world = undress()
+        yield 10
+        if _want("roads"):
+            yield from roads(None)
+            track()
+            sea(water)
+            save(world)
+            yield 10
+        if _want("features"):
+            yield from inner.place(lib, SRC, water)
+            save(world)
+            yield 10
+        if _want("trees"):
+            trees()
+            yield 10
+            save(world)
+        yield from inner.sweep(world, SRC)
+        return
     hashes = _stage_hashes()
     if STAGE == "dress" and ONLY is not None and "trees" not in ONLY:
         stamps = _load_stamps()
@@ -3208,7 +3246,7 @@ def main():
 def _dress_roads(road, path, trail, rounds, dressing, water, horizon):
     """The roads group: the road pieces, rails, props, trail dressing, roundabouts, the ride
     track, the sea and the far hills."""
-    roads(road, path, trail[0] if trail else None)
+    yield from roads(road, path, trail[0] if trail else None)
     if _has_paths():  # the world: its ground writes the RVT the road edges read
         rvt_volume()
     timber, posts, logs = dressing
