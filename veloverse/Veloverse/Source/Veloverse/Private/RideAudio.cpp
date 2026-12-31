@@ -49,8 +49,10 @@ void URideAudio::Start(AActor* Owner)
 		return;
 	}
 	FVector Pool;
-	if (UWorld::RemovePIEPrefix(Owner->GetWorld()->GetOutermost()->GetName()) == TEXT("/Game/World/L_World") &&
-	    GConfig && GConfig->GetVector(TEXT("Veloverse.VaelFalls"), TEXT("PlungePoolM"), Pool, GGameIni) &&
+	const FString Level = UWorld::RemovePIEPrefix(Owner->GetWorld()->GetOutermost()->GetName());
+	const TCHAR* Section = Level == TEXT("/Game/World_v2/L_World_v2") ? TEXT("Veloverse.InnerSound")
+	                     : Level == TEXT("/Game/World/L_World") ? TEXT("Veloverse.VaelFalls") : nullptr;
+	if (Section && GConfig && GConfig->GetVector(Section, TEXT("PlungePoolM"), Pool, GGameIni) &&
 	    !Pool.ContainsNaN())
 		PoolM = Life::FVec3{Pool.X, Pool.Y, Pool.Z};
 	Wave = NewObject<USoundWaveProcedural>(this);

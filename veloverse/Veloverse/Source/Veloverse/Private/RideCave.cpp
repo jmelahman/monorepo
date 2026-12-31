@@ -11,7 +11,6 @@
 
 namespace
 {
-constexpr int Start = 1820; // one-metre samples from the snapped VAEL_W mouth
 constexpr int Span = 260;
 constexpr int Sides = 32;
 
@@ -54,11 +53,33 @@ void ARidePawn::BuildVaelCave()
 	const URideTrack* Graph = RoadGraphTrack();
 	if (!Graph)
 		return;
-	const auto* Road = Graph->NetRoads.FindByPredicate([](const FRideNetRoad& R)
+	const bool bInner = UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName()) == TEXT("/Game/World_v2/L_World_v2");
+	const auto* Road = Graph->NetRoads.FindByPredicate([bInner](const FRideNetRoad& R)
 	{
+		if (bInner)
+			return R.A == TEXT("F") && R.B == TEXT("J"); // never JF
 		return R.A == TEXT("VAEL_W") && R.B == TEXT("FJORD_N");
 	});
-	if (!Road || Road->Count <= Start + Span + 5)
+	if (!Road)
+		return;
+	int Start = 1820; // v1: one-metre samples from the snapped VAEL_W mouth
+	if (bInner)
+	{
+		// Resolve both portals after junction trimming; fail open on a stale survey.
+		auto Station = [&](const TCHAR* Key) -> int
+		{
+			FVector P;
+			if (GConfig && GConfig->GetVector(TEXT("Veloverse.InnerSound"), Key, P, GGameIni))
+				for (int I = 0; I < Road->Count; ++I)
+					if (FVector::DistSquared(Graph->NetPoints[Road->First + I], P * 100.) < 25. * 25.)
+						return I;
+			return INDEX_NONE;
+		};
+		Start = Station(TEXT("PortalA"));
+		if (Start < 5 || Station(TEXT("PortalB")) != Start + Span)
+			return;
+	}
+	if (Road->Count <= Start + Span + 5)
 		return;
 
 	auto* Rock = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/World/Features/MI_MoorOutcrop.MI_MoorOutcrop"));
@@ -220,7 +241,7 @@ void ARidePawn::BuildVaelCave()
 		}
 		UE_LOG(LogTemp, Display, TEXT("RIDE Lantern Cut: %d roof/clearance failures at %d stations"), Failures, Span - 1);
 	}
-	UE_LOG(LogTemp, Display, TEXT("RIDE Lantern Cut: %d m on VAEL_W to FJORD_N"), Span);
+	UE_LOG(LogTemp, Display, TEXT("RIDE Lantern Cut: %d m on %s to %s"), Span, *Road->A, *Road->B);
 }
 
 float ARidePawn::CaveDepth(const FVector& Eye) const

@@ -643,7 +643,7 @@ void ARidePawn::BeginPlay()
 	else
 	{
 		Routes.Add(Track);
-		if (LevelPackage == TEXT("/Game/World/L_World"))
+		if (LevelPackage == TEXT("/Game/World/L_World") || LevelPackage == TEXT("/Game/World_v2/L_World_v2"))
 			BuildVaelCave();
 		for (const TSoftObjectPtr<URideTrack>& Other : Track->Routes)
 		{
