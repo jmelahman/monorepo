@@ -5,6 +5,7 @@
 #include "Components/AudioComponent.h"
 #include "Engine/World.h"
 #include "Misc/CommandLine.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
@@ -14,7 +15,7 @@ namespace Life = Veloverse::WorldLifeAudio;
 
 namespace
 {
-constexpr int32 SampleRate = 44100;
+constexpr int32 SampleRate = Life::FWaterfall::Rate;
 constexpr int32 OutChannels = 2;
 constexpr float InvSampleRate = 1.f / static_cast<float>(SampleRate);
 constexpr float TwoPi = 6.28318530718f;
@@ -47,6 +48,11 @@ void URideAudio::Start(AActor* Owner)
 	{
 		return;
 	}
+	FVector Pool;
+	if (UWorld::RemovePIEPrefix(Owner->GetWorld()->GetOutermost()->GetName()) == TEXT("/Game/World/L_World") &&
+	    GConfig && GConfig->GetVector(TEXT("Veloverse.VaelFalls"), TEXT("PlungePoolM"), Pool, GGameIni) &&
+	    !Pool.ContainsNaN())
+		PoolM = Life::FVec3{Pool.X, Pool.Y, Pool.Z};
 	Wave = NewObject<USoundWaveProcedural>(this);
 	Wave->SetSampleRate(SampleRate);
 	Wave->NumChannels = OutChannels;
@@ -403,6 +409,8 @@ void URideAudio::Stop()
 	{
 		Feed->Detach();
 		Feed.Reset();
+		PoolM.reset();
+		Falls = {};
 		ResetLife();
 		Cur = {};
 	}
@@ -820,6 +828,8 @@ void URideAudio::Update(float Dt, FRideAudioState& State)
 		if (Cur.bLifeActive && (!State.bLifeActive || State.bResetLife))
 			ResetLife();
 		Cur = State;
+		Falls.Aim(PoolM && Cur.bLifeActive ? Life::WaterfallAt(Cur.Life.Listener, *PoolM)
+		                                    : Life::FWaterfallTarget{}, Cur.bResetLife);
 		Deck.Update(Cur.Probe, Dt, bOverWater);
 		if (!Wave || !Component)
 		{
@@ -1327,6 +1337,7 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		for (auto& Roll : Rolls)
 			MixLoop(Roll, WavAmbL, WavAmbR);
 		MixLoop(Lap, WavAmbL, WavAmbR);
+		Falls.Mix(WavAmbL, WavAmbR);
 
 		// When real WAV beds are loaded, dial back procedural synth beds so real recordings lead.
 		const float SynthTireScale = TireAsphalt.Loaded() ? 0.35f : 1.f;

@@ -9,6 +9,7 @@
 #include "RideFeed.h"
 #include "RideSounds.h"
 #include "UObject/Object.h"
+#include "WaterfallAudio.h"
 #include "WorldLifeAudio.h"
 #include "RideAudio.generated.h"
 
@@ -101,6 +102,8 @@ private:
 	float SmoothSand = 0.f;
 	float SandBed = 0.f;
 	Veloverse::FCaveAudio Cave;
+	std::optional<Veloverse::WorldLifeAudio::FVec3> PoolM;
+	Veloverse::WorldLifeAudio::FWaterfall Falls;
 	float SmoothCave = 0.f;
 	float SmoothRain = 0.f;
 	float SmoothWet = 0.f;

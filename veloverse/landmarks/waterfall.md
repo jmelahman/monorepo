@@ -110,3 +110,19 @@ scripts/import_waterfall.py via scripts/ue_run.sh in separate sessions,
 OC_STAGE=import then OC_STAGE=assign. Check scale, translucent spray, downhill
 motion, pool stability and both LOD transitions from the dressed road
 before accepting. Blender stills show a single phase, not runtime motion.
+
+## Plunge-pool audio handoff
+
+When moving the pair, update **[Veloverse.VaelFalls] PlungePoolM** in
+`Veloverse/Config/DefaultGame.ini` to the world position in **metres** of
+local (−5, −16, 23.5), not the buried pivot. Apply the plan yaw before
+adding the pivot; do not apply the FBX handedness correction twice. RideAudio
+reads it at startup on L_World only. A missing key disables the emitter.
+
+The 44.1 kHz procedural stereo bed feeds the exterior ambience bus. Distance
+is 3D: squared inverse smoothstep over 15–260 m for rumble/roar and 8–85 m
+for spray. The camera right vector drives equal-power pan capped at ±0.78;
+independent side noise is mixed at 0.46 of mid. One-pole differences at
+30/125/900/4800 Hz shape rumble, body and hiss, with bounded ±22% swell.
+Gain and pan track with a 65 ms time constant. Pause, menu and teleport
+release in at most 45 ms before clearing filters; no WAVs or streaming assets.
