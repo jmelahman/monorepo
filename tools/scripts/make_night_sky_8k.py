@@ -12,6 +12,7 @@ import argparse
 from pathlib import Path
 import struct
 import zlib
+
 import numpy as np
 from PIL import Image
 
@@ -186,10 +187,10 @@ def build_sky(
     star_dirs = sample_directions_with_galactic_band(rng, stars, band_boost=2.5)
     star_colors = star_colors_from_temp(rng, stars)
     u_mag = rng.random(stars, dtype=np.float32)
-    intensities = (u_mag ** 6.0) * 8.0 + 0.05
-    radii_px = np.where(
-        intensities > 2.5, 1.6, np.where(intensities > 0.8, 1.1, 0.75)
-    ).astype(np.float32)
+    intensities = (u_mag**6.0) * 8.0 + 0.05
+    radii_px = np.where(intensities > 2.5, 1.6, np.where(intensities > 0.8, 1.1, 0.75)).astype(
+        np.float32
+    )
 
     splat_gaussian_stars(sky, star_dirs, star_colors, intensities, radii_px)
     return sky
@@ -201,9 +202,7 @@ def _write_png16_rgb(path: Path, arr: np.ndarray) -> None:
     assert c == 3 and arr.dtype == np.uint16
     raw = np.ascontiguousarray(arr, dtype=">u2").tobytes()
     stride = w * 6
-    scanlines = b"".join(
-        b"\x00" + raw[i * stride : (i + 1) * stride] for i in range(h)
-    )
+    scanlines = b"".join(b"\x00" + raw[i * stride : (i + 1) * stride] for i in range(h))
 
     def chunk(tag: bytes, data: bytes) -> bytes:
         crc = zlib.crc32(tag + data) & 0xFFFFFFFF
@@ -212,10 +211,7 @@ def _write_png16_rgb(path: Path, arr: np.ndarray) -> None:
     ihdr = struct.pack(">IIBBBBB", w, h, 16, 2, 0, 0, 0)  # 16-bit truecolor RGB
     idat = zlib.compress(scanlines, level=6)
     png_bytes = (
-        b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", ihdr)
-        + chunk(b"IDAT", idat)
-        + chunk(b"IEND", b"")
+        b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
     )
     path.write_bytes(png_bytes)
 
@@ -235,9 +231,7 @@ def save_outputs(sky: np.ndarray, out_prefix: Path, exposure: float = 1.0) -> No
 
     # 8-bit PNG preview.
     png8 = np.round(sdr * 255.0).astype(np.uint8)
-    Image.fromarray(png8, mode="RGB").save(
-        out_prefix.with_name(f"{out_prefix.name}_preview.png")
-    )
+    Image.fromarray(png8, mode="RGB").save(out_prefix.with_name(f"{out_prefix.name}_preview.png"))
 
     # Optional EXR if OpenEXR bindings are installed.
     try:
@@ -260,15 +254,11 @@ def save_outputs(sky: np.ndarray, out_prefix: Path, exposure: float = 1.0) -> No
         exr.close()
         print(f"Wrote {exr_path}")
     except ImportError:
-        print(
-            "OpenEXR not installed; skipped .exr (16-bit PNG and preview PNG written)."
-        )
+        print("OpenEXR not installed; skipped .exr (16-bit PNG and preview PNG written).")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Generate an 8K equirectangular night sky."
-    )
+    parser = argparse.ArgumentParser(description="Generate an 8K equirectangular night sky.")
     parser.add_argument("--width", type=int, default=8192)
     parser.add_argument("--height", type=int, default=4096)
     parser.add_argument("--stars", type=int, default=35_000)
