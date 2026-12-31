@@ -54,7 +54,7 @@ def main():
             sea_cm=0,
             layers=layers,
             road_half=roads.HALF,
-            biome="v2_1",
+            biome="world",
             asset_root="/Game/World_v2",
             keep_left=0,
             rides=[
