@@ -11,9 +11,15 @@ args = sys.argv[sys.argv.index("--") + 1 :]
 out = Path(args[0])
 west = "--west" in args
 cliff = "--cliff" in args
-stem, water_z = (
-    ("CliffArch", -22) if cliff else (("WestSound", -19.22) if west else ("EastSound", -19.95))
-)
+river = "--river" in args
+if river:
+    stem, water_z = "RiverTruss", -5
+elif cliff:
+    stem, water_z = "CliffArch", -22
+elif west:
+    stem, water_z = "WestSound", -19.22
+else:
+    stem, water_z = "EastSound", -19.95
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.import_scene.fbx(filepath=str(out / (stem + ".fbx")))
 (obj,) = bpy.context.scene.objects
@@ -114,14 +120,16 @@ sun.data.angle = 0.075
 sun.data.color = (1, 0.82, 0.62)
 lamps = []
 profile = json.loads((out / "profile.json").read_text())
-if cliff:
-    for x in range(-42, 43, 6):
+if river or cliff:
+    stations = (-9.6, -3.2, 3.2, 9.6) if river else range(-42, 43, 6)
+    offset, height, power = (2.06, 2.12, 115) if river else (2.42, 1.12, 36)
+    for x in stations:
         for s in (-1, 1):
-            bpy.ops.object.light_add(type="POINT", location=(x, s * 2.42, 1.12))
+            bpy.ops.object.light_add(type="POINT", location=(x, s * offset, height))
             light = bpy.context.object.data
             light.color = (1, 0.46, 0.14)
             light.shadow_soft_size = 0.14
-            lamps.append((light, 36))
+            lamps.append((light, power))
 elif west:
     for x in range(-600, 601, 30):
         for side in (-1, 1):
@@ -184,7 +192,15 @@ views = (
         ("soffit", (0, -9, -18), (10, 1, -7), 22),
     ]
 )
-if cliff:
+if river:
+    views = [
+        ("day", (-17, -24, 6), (-1, 0, -1.25), 35),
+        ("dusk", (-16, -18, 1.8), (-2, 0, -1.05), 27),
+        ("ride", (-9.9, -0.6, 1.43), (-1.8, 0.04, 1.66), 20),
+        ("lit", (-6, -1.1, 1.42), (1, 0.12, 1.72), 18),
+        ("soffit", (-6, -5, -4.3), (0.4, 0, -0.6), 21),
+    ]
+elif cliff:
     views = [
         ("day", (-52, -101, 12), (-6, 0, -8), 35),
         ("dusk", (-57, -73, -10), (-12, 0, -8), 30),

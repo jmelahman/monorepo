@@ -4,28 +4,11 @@ import sys
 from math import cos, pi, sin
 from pathlib import Path
 
-from mathutils import Vector  # ty: ignore[unresolved-import]
-
 sys.path.insert(0, str(Path(__file__).parent))
-from viaduct import box, build, drum, grade, mid, solid
+from viaduct import beam, box, build, drum, grade, mid, solid
 
 tiles = ["Vermilion", "Marine", "Ivory", "Concrete", "Macadam"]
 RED, BLUE, WHITE, STONE, ROAD, GOLD, LIGHT, BEACON = range(8)
-
-
-def beam(a, b, width, m, n=4):
-    axis = (Vector(b) - Vector(a)).normalized()
-    u = axis.orthogonal().normalized()
-    if n == 4:
-        # Keep a flat face parallel to the truss plane.
-        u = axis.cross(Vector((0, 0, 1))).normalized()
-    v = axis.cross(u)
-    offsets = (
-        [width / 2 * (i * u + j * v) for i, j in ((1, 1), (-1, 1), (-1, -1), (1, -1))]
-        if n == 4
-        else [width / 2 * (cos(i * 2 * pi / n) * u + sin(i * 2 * pi / n) * v) for i in range(n)]
-    )
-    solid(*[[tuple(Vector(p) + d) for d in offsets] for p in (a, b)], m)
 
 
 def tower(x, lod):

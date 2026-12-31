@@ -10,9 +10,11 @@ from scipy.ndimage import gaussian_filter  # ty: ignore[unresolved-import]
 
 out = Path(sys.argv[1])
 cliff = sys.argv[2:] == ["--cliff"]
+river = sys.argv[2:] == ["--river"]
 west = sys.argv[3:] == ["--west"]
-if cliff:
-    profile = [[x, 0, 22] for x in range(-48, 49)]
+if cliff or river:
+    half, elevation = (10, 5) if river else (48, 22)
+    profile = [[x, 0, elevation] for x in range(-half, half + 1)]
     (out / "profile.json").write_text(json.dumps(profile))
 else:
     hub = Path(sys.argv[2])
@@ -131,14 +133,36 @@ else:
         :, :, None
     ] * [29, 18, 24]
     write("Ashlar", colour, rock * 2 + edge * 4, 0.78 + rock, 0.66 + 0.34 * edge)
-    write("Tide", colour * [0.46, 0.53, 0.49], rock * 2 + edge * 4, 0.42 + rock, 0.66 + 0.34 * edge)
-    write(
-        "Freestone",
-        (1 + rock)[:, :, None] * [192, 171, 137],
-        rock * 2,
-        0.76 + rock,
-        0.94 + rock * 0.4,
-    )
+    if river:
+        # Along-board fibres and wider rippled growth rings, worn silver on the ridges.
+        fibres = gaussian_filter(grain, (1, 29), mode="wrap")
+        fibres /= fibres.std()
+        bend = gaussian_filter(pits, (17, 83), mode="wrap")
+        rings = np.sin(2 * np.pi * (y * 126 + 0.54 * bend / bend.std() + 0.05 * vein))
+        wood = 0.11 * fibres + 0.065 * rings + 0.055 * cloud + 0.055 * grain
+        salt = np.clip(0.35 * cloud + 0.17 * fibres, 0, 1)
+        write(
+            "Cedar",
+            (1 + wood)[:, :, None] * [144, 92, 55] + salt[:, :, None] * [14, 35, 48],
+            wood * 1.45,
+            0.72 + wood * 0.48,
+            0.94 + wood * 0.29,
+        )
+    else:
+        write(
+            "Tide",
+            colour * [0.46, 0.53, 0.49],
+            rock * 2 + edge * 4,
+            0.42 + rock,
+            0.66 + 0.34 * edge,
+        )
+        write(
+            "Freestone",
+            (1 + rock)[:, :, None] * [192, 171, 137],
+            rock * 2,
+            0.76 + rock,
+            0.94 + rock * 0.4,
+        )
 write(
     "Macadam",
     (1 + grain * 0.22 + pits * 0.1 + cloud * 0.045)[:, :, None] * [64, 65, 66],

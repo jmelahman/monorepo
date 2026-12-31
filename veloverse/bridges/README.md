@@ -199,3 +199,22 @@ import_cliff_arch.py in the two stages above, targeting /Game/World/Bridges/Clif
 LOD0/1/2: 26,004 / 11,876 / 4,364 triangles, 1,659 / 799 / 269 closed
 solids. 579 deck rays per LOD, max error <0.0005 mm. Concrete, Zinc and
 Macadam each have 2048² colour, OpenGL normal and ORM maps.
+
+## Phase 1 · Saltwind Strand river (asset only, not installed)
+
+Repeat the Pacific notch recipe with **KIT=river_truss** and **FLAG=--river**
+before setting OUT. Use OC_RIVER_TRUSS and import_river_truss.py for a
+later two-stage import into /Game/World/Bridges/RiverTruss.
+
+**RiverTruss** · centre on the river at plan Y=2420, Z=5; yaw local +X
+along the surveyed route. Flat joints at ±10 m, asphalt ±1.75 m and flush
+planks to ±2.50 m. Seat the stone abutments in the banks, |X|=8.70–10 m,
+|Y|≤3.325 m, down to plan Z=−5 m. Caps project to |X|=8.40 m and
+|Y|=3.48 m. Verify bed cover against the new terrain before placement.
+No pier in the opening. Eight bracket lanterns, review lights at local
+X=±9.6 and ±3.2, Y=±2.06, Z=2.12. Only the fixtures ship in the FBX.
+
+LOD0/1/2: 32,944 / 8,848 / 4,168 triangles, 1,492 / 540 / 246 closed
+solids. Each LOD passed 123 deck rays (max error <0.0005 mm) and 123
+upward 3 m clearance rays. Cedar grain follows the individual boards;
+Cedar, Ashlar and Macadam each have 2048² colour, OpenGL normal and ORM.

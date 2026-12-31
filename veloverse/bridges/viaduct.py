@@ -9,6 +9,7 @@ from pathlib import Path
 import bmesh  # ty: ignore[unresolved-import]
 import bpy  # ty: ignore[unresolved-import]
 import numpy as np  # ty: ignore[unresolved-import]
+from mathutils import Vector  # ty: ignore[unresolved-import]
 from mathutils.bvhtree import BVHTree  # ty: ignore[unresolved-import]
 
 out = Path(sys.argv[-1])
@@ -64,6 +65,21 @@ def drum(x, y, z, h, r, t, m, n=8):
         return [(x + r * cos(i * 2 * pi / n), y + r * sin(i * 2 * pi / n), z) for i in range(n)]
 
     solid(ring(z, r), ring(z + h, t), m)
+
+
+def beam(a, b, width, m, n=4):
+    axis = (Vector(b) - Vector(a)).normalized()
+    u = axis.orthogonal().normalized()
+    if n == 4:
+        # Keep a flat face parallel to the truss plane.
+        u = axis.cross(Vector((0, 0, 1))).normalized()
+    v = axis.cross(u)
+    offsets = (
+        [width / 2 * (i * u + j * v) for i, j in ((1, 1), (-1, 1), (-1, -1), (1, -1))]
+        if n == 4
+        else [width / 2 * (cos(i * 2 * pi / n) * u + sin(i * 2 * pi / n) * v) for i in range(n)]
+    )
+    solid(*[[tuple(Vector(p) + d) for d in offsets] for p in (a, b)], m)
 
 
 def pier(x):
@@ -202,7 +218,20 @@ def export(name):
     uv = mesh.uv_layers.new()
     for f in mesh.polygons:
         axis = max(range(3), key=lambda i: abs(f.normal[i]))
+        # On rectangular boards the diagonal is longest; the next edge
+        # follows the grain. Both triangles must use the same orientation.
+        timber = slots[f.material_index] == "Cedar"
+        if timber:
+            a, b, c = [mesh.vertices[i].co for i in f.vertices]
+            along = sorted((a - b, b - c, c - a), key=lambda v: v.length_squared)[1].normalized()
+            if along[max(range(3), key=lambda i: abs(along[i]))] < 0:
+                along.negate()
+            across = f.normal.cross(along)
         for index in f.loop_indices:
+            if timber:
+                co = mesh.vertices[mesh.loops[index].vertex_index].co
+                uv.data[index].uv = (co.dot(along) / 4, co.dot(across) / 4)
+                continue
             x, y, z = mesh.vertices[mesh.loops[index].vertex_index].co
             uv.data[index].uv = ((y, z), (x, z), (x, y))[axis]
             uv.data[index].uv /= 4
@@ -225,7 +254,7 @@ def east(level):
     deck()
 
 
-def build(stem, materials, tiles, generate):
+def build(stem, materials, tiles, generate, *, clearance=6):
     global slots
     slots = materials
     stats = {}
@@ -286,9 +315,14 @@ def build(stem, materials, tiles, generate):
         for x in np.arange(-mid, mid + 0.1, 0.5):
             for y in (-1.74, 0, 1.74):
                 hit, pt, normal, face = obj.ray_cast(
-                    (min(mid - 0.0001, max(-mid + 0.0001, x)), y, grade(x) + 6), (0, 0, -1)
+                    (min(mid - 0.0001, max(-mid + 0.0001, x)), y, grade(x) + clearance), (0, 0, -1)
                 )
                 assert hit and normal.z > 0.99
+                if clearance < 6:
+                    # Through-truss: also reject low braces above the wheel lines.
+                    assert not obj.ray_cast((x, y, grade(x) + 0.01), (0, 0, 1), distance=clearance)[
+                        0
+                    ]
                 max_error = max(max_error, abs(pt.z - grade(x)))
                 assert max_error < 0.001
                 assert mesh.polygons[face].material_index == slots.index("Macadam")

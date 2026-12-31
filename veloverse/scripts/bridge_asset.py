@@ -163,12 +163,14 @@ class Bridge:
             self.preflight(Path(sys.argv[sys.argv.index("--check") + 1]))
             print(f"Checked {self.stem}, three LODs and baked maps")
         else:
-            import unreal
+            import unreal  # ty: ignore[unresolved-import]
 
             src = Path(os.environ[env])
             self.preflight(src)
             here = Path(globals().get("__file__") or "/workspace/ue/scripts/x.py").parent
             spec = importlib.util.spec_from_file_location("ue_lib", here / "ue_lib.py")
+            if spec is None or spec.loader is None:
+                raise ImportError(f"Cannot load ue_lib.py from {here}")
             lib = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(lib)
             {"import": self.import_stage, "assign": self.assign_stage}[os.environ["OC_STAGE"]](src)
