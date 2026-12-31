@@ -1,6 +1,6 @@
 # Veloverse v2.1 · Across the Inner Sound
 
-**Design study · #1490, refining #1489 · not the live world.** Keep [the current world
+**Locked Phase 1 · #1491, based on #1490 · not the live world.** Keep [the current world
 plan](../.ai/world-plan.md) as the production record. Field Atlas plates, north up:
 `01-archipelago-biomes.png`, `02-archipelago-routes.png`, `03-archipelago-watershed.png`.
 Letters below match the Road Book on plate 02.
@@ -11,7 +11,7 @@ the long axis of **Inner Sound** points straight at the Crown. At the head of th
 look back between the two shores to see how little land holds the sea out.
 
 **Show the destination, offer two ways to reach it, let the rider change the effort
-on the way home.** Three islands in roughly 6½ by 7 km. The **26.9 km outside lap**
+on the way home.** Three islands in a roughly 9.5 × 9.5 km riding area at **1.6× linear scale**. The **43–45 km outside lap** (1h35–1h50)
 uses both Rift Strait crossings and both ends of the cay. There are 17 junctions, two summit
 turnarounds and 32 two-way links. Neither summit is on a through road.
 
@@ -80,7 +80,7 @@ water and rock exclusions first, then substrate, moisture, vegetation and finall
 ## Road book
 
 At **H Lakefront** choose the water (HW), the raised rail trail (WH), or the
-**470 m** run to **R River Gate**. At 28 km/h that's about 60 seconds to choose the cay
+**750 m** run to **R River Gate**. At 28 km/h that's about 95 seconds to choose the cay
 and eastern coast, Jade and the high roads, or the western foothills. Sign the distant
 destinations here; don't pretend every biome begins within a minute. The western split is
 **W Breakwater → T Tram Yard**. Keep H and R separate so neither needs a five-arm junction.
@@ -98,71 +98,44 @@ both IDs are printed on the map: HW water / WH rail, AB arch / BA high bypass, J
 FJ Lantern Cut, SN black strand / NS baths, DK long rollers / KD short orchard road.
 A rider can select a local start or roll there from H; approach distance is not included.
 
-### Why would I ride there?
+### Locked ride targets
 
-| Ride · start | Links in riding order | km | +m | Peak sustained | min | Payoff and exit |
-| --- | --- | ---: | ---: | ---: | ---: | --- |
-| Lakefront · H | HW WH | 4.7 | 10 | 1.0% | 10 | Hold a wheel on the seawall; come back above the rooftops on the 606-style freight bed. No traffic crossings. |
-| Tram tempo · H | HW WT TR RH | 6.0 | 19 | 1.9% | 13 | Longer flat pull past the old depots; see the entire high valley reflected in the basin. |
-| Two bridges · R | RJ JC CR | 3.6 | 28 | 2.3% | 8 | Recovery spin up to the farm crossing and back over the open stone arch, with a market stop at C. |
-| Cay sunrise · R | CR CK CK CR | 5.9 | 14 | 1.2% | 13 | Flat out-and-back: watch the sun clear the dunes, turn at K and ride home toward the skyline. |
-| Market morning · C | CR RH WH WT TR RJ JC | 8.5 | 48 | 2.3% | 18 | Link the fish quay, elevated trail and terraces without taking a high road. |
-| Jade · R | RJ JF FV VT TR | 8.4 | 90 | 3.4% | 18 | Ride in spray, then look back into the ice bowl from V at 98 m. The gentle alpine balcony; no pass required. |
-| Outer shelf · W | WA AB BV VT WT | 9.2 | 107 | 3.4% | 20 | Open-spandrel crossing, ride under the sea arch, return through forest. BA instead adds 210 m of road and raises the peak to 4.6%. |
-| Steam · S | SN NS | 5.5 | 49 | 2.7% | 12 | Salt spray out, warm pools home. Stay below 50 m, entirely outside the rim climb. |
-| Kiln sprint · K | DK KD | 3.3 | 67 | 6.1% | 7 | Three changes of rhythm above the cay; regroup at the spring before the direct return. |
-| Olive steps · M | MK KD ED ME | 9.4 | 199 | 6.5% | 20 | Long descent through the heather, then exposed rollers and a steady return through olive walls. |
-| Rift traverse · S | PS PN NS | 8.0 | 188 | 10.4% | 17 | Cross to P, ride the mainland ridge and descend across the strait to N. Swap to SN NS before climbing. |
-| Inner Sound · C | CK MK FM JF JC | 12.5 | 248 | 8.8% | 27 | Ride the barrier, climb the dry shore and descend beside the falls. Add MU at M for the overhead view. |
-| Crown pass · R | RJ JF FM MK CK CR | 12.5 | 249 | 8.8% | 27 | Earn the ice-front traverse, crest at 253 m, descend past the tors to the water. At F take FV instead for Jade. |
-| Two passes · V | VP PN NE ME FM FV | 16.9 | 369 | 10.4% | 36 | Link the north saddle and glacial pass; climb the Crown from its drier, less familiar side. |
-| All coast · H | HW WA AB BS SN NE ED DK CK CR RH | 26.9 | 276 | 6.1% | 58 | One lap without repeating road or requiring the tunnel. Swap in NS for steam, KD to skip the long southern rollers, BA for uninterrupted sky. |
+| Ride | Links in riding order | Approx. km |
+| --- | --- | ---: |
+| Lakefront | HW WH | 7.5 |
+| Tram tempo | HW WT TR RH | 9.6 |
+| Two bridges | RJ JC CR | 5.8 |
+| Cay sunrise | CR CK CK CR | 9.4 |
+| Market morning | CR RH WH WT TR RJ JC | 13.6 |
+| Jade floor | RJ JF FV VT TR | 13 |
+| Big Sur shelf | WA AB BV VT WT | 14.5 |
+| Steam | SN NS | 8.8 |
+| Cay + Oasis | DK KD | 5 |
+| Olive steps | MK KD ED ME | 15 |
+| Rift traverse | PS PN NS | 13 |
+| Inner Sound | CK MK FM JF JC | 20 |
+| Crown pass | RJ JF FM MK CK CR | 20 |
+| Two passes | VP PN NE ME FM FV | 27 |
+| All coast | HW WA AB BS SN NE ED DK CK CR RH | 43–45 |
 
-### Optional summit climbs · pink on plate 02
+### Three optional climbs
 
-| Ascent only | Start → summit | km | +m | Peak sustained | min at 200 W |
-| --- | --- | ---: | ---: | ---: | ---: |
-| MU · Crown Summit | M 144 → U **552 m** | 5.79 | 408 | 7.5% | 31 |
-| NQ · Caldera Rim Summit | N 25 → Q **196 m** | 2.28 | 171 | 7.9% | 13 |
+| Ascent | Gain | km uphill | Mean grade | Ride time |
+| --- | ---: | ---: | ---: | ---: |
+| Volcano · NQ Caldera Rim | 500 ft (~155 m) | 3.2–3.6 | ~5–6% | 15–20 min |
+| Steady grinder · R → J → F → pass on FM | 1,500 ft (~457 m) | 10–12 | 3.8–4.5% | 45–60 min |
+| Alpe d’Huez HC · MU Crown Summit | 3,000 ft (~915 m) | 11–12.5 | 7.5–8.1% | 1h15–1h50 |
 
-**MU** stacks sweeping reversals on the alpine shoulder, then turns west onto the
-highest rock, not the 253 m pass. Skip it by staying on MK or ME. **NQ** doubles back
-above the baths to the high point on the east rim. Look down into Crater Lake on one
-side and out over the steaming fissures on the other. Stay on NS or SN for the gentle
-Steam lap. Give each summit a level turning apron clear of the viewpoint. Descend the
-same road to rejoin at M or N; the round trips add 11.57 or 4.56 km respectively.
-
-Summit times estimate steady climbing per control segment: solve
-`200 = v × [85 × 9.81 × (grade + 0.005) + 0.21 × v²]` with fractional grade, speed
-in m/s, watts at the wheel and still air. Sum segment times before rounding; no stops,
-approach or descent included.
-
-**Timing and grades.** Circuit minutes are distance at 28 km/h, a roughly 200 W flat reference,
-not predicted 200 W climbing times. At 85 kg combined mass, lifting bike and rider 249 m
-alone takes about 17 minutes at 200 W before drag and rolling resistance. Allow extra time
-on the passes. Distances use unrounded plan lengths. Ascent sums positive changes through
-the proposed vertical controls; grades are the steepest absolute control-to-control slopes,
-not measured finished-road maxima. Round only the final totals.
-
-For a reproducible first fit, use these **node heights in metres above sea level**:
-H 5, W 10, T 22, R 8, C 7, K 14, D 44, E 56, M 144, J 34, F 59, V 98, P 125,
-A 42, B 55, S 24, N 25, U 552, Q 196. Intermediate controls divide each named link into equal
-lengths in ID order; unlisted links run directly between their endpoint heights.
-
-| Links | Intermediate elevations (m) |
-| --- | --- |
-| Waterfront | HW 7/5 · WH 13/7 · TR 15 · CR 6 |
-| Shelf | WA 32/20 · AB 35 · BA 77 · BS 80/45/22 · BV 80 |
-| Rift | SN 17/30/12 · NS 48/30 · PS 69/26 · PN 157/188/136/75/24 · NE 22/32/64 |
-| Valley and Crown | VT 83/60/48 · FM 101/157/219/253/207/176 |
-| Lee | ME 116/88 · MK 118/77/50 · ED 85/54/94/72 · DK 67/38/52 · KD 25 |
-| Barrier and summits | CK 5/5 · MU 214/298/385/471 · NQ 62/107/151 |
-
+Count the grinder to the crest, **not** the descent to M. Return to a low shoulder
+at M so MU can gain the full 915 m while topping out at 960–1,000 m. Keep both summit
+turnarounds level. Stay on SN/NS to skip NQ; take FV for Jade or MK/ME to avoid MU.
+The original plates show alignments, not final elevations or distances. Validate on the
+fitted graph, using a 4065² landscape with 4 cm height units (2,621 m full range).
 
 **Build your own:** ride from H to R, take Jade to F, and decide there whether to turn
 for V or climb to M. At V, BV drops you onto the shelf instead of the valley return.
 At M, ME takes you to E for the long eastern descent instead of MK. Both gorge roads
-share the falls reveal: FJ is 0.98 km including **260 m covered**, versus 0.93 km in
+share the falls reveal: FJ is ~1.57 km including **260 m covered**, versus ~1.49 km in
 daylight. Neither darkness nor a summit is required to see the water. Use local starts
 for easy laps at S and K; the transfer from H is not flat.
 
