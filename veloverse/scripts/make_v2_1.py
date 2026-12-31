@@ -55,6 +55,18 @@ def main():
             layers=layers,
             road_half=roads.HALF,
             biome="v2_1",
+            asset_root="/Game/World_v2",
+            keep_left=0,
+            rides=[
+                dict(
+                    key=k,
+                    title=k,
+                    blurb=roads.RIDES[k],
+                    closed=True,
+                    stretches=[["Inner Sound", 0]],
+                )
+                for k in net.routes
+            ],
             routes=list(net.routes),
         ),
     )

@@ -39,3 +39,10 @@ def test_landscape_units():
     assert roads.metres(300) == 0
     assert pytest.approx(660 * 1600 / 90) == (terrain.SIZE - 1) * terrain.STEP
     assert pytest.approx(2621.4) == 65535 * 0.04
+
+
+def test_coral_sand_only_on_sheltered_south_coast():
+    for key in ("AB", "BA", "BS", "SN", "DK"):
+        assert not terrain.coral_zone(*atlas.edges[key][1].T).any()
+    for key in ("HW", "CK"):
+        assert terrain.coral_zone(*atlas.edges[key][1].T).any()

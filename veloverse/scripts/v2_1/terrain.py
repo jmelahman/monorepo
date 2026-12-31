@@ -193,6 +193,13 @@ def carve(h, river, spans):
     return h
 
 
+def coral_zone(east, south):
+    # Atlas coordinates: HW's sheltered cove and the southern Cay, not the WA/AB scarp.
+    return ((east > 115) & (east < 320) & (south > 470)) | (
+        (east >= 320) & (east < 474) & (south > 475)
+    )
+
+
 def masks(h, rough, lava, dr, lake, out):
     slope = np.degrees(np.arctan(np.hypot(*np.gradient(h, STEP))))
     east = np.linspace(-30, 630, SIZE, dtype="f")[None, :]
@@ -217,9 +224,14 @@ def masks(h, rough, lava, dr, lake, out):
         layers.append(name)
         q.tofile(out / f"{name}.r8")
 
-    layer("Rock", np.maximum(smooth((slope - 29) / 14), smooth((lava - 0.33) / 0.42)))
+    south = east.T
+    coral = coral_zone(east, south)
+    # Reuse the production Rock substrate for the dark basalt strand and kelp shelf.
+    rocky = ~coral & ((east < 410) | (south < 300))
+    cliff = np.maximum(smooth((slope - 29) / 14), smooth((lava - 0.33) / 0.42))
+    layer("Rock", np.maximum(cliff, rocky * smooth((12 - h) / 5)))
     layer("Snow", smooth((h + rough * 21 - 328) / 55))
-    layer("Sand", smooth((7 - h) / 3) * smooth((9 - slope) / 4))
+    layer("Sand", coral * smooth((7 - h) / 3) * smooth((9 - slope) / 4))
     layer("Desert", smooth((0.32 - wet) / 0.2) * smooth((120 - h) / 55))
     layer("Heath", smooth((h - 110) / 80))
     layer("Forest", smooth((wet - 0.42) / 0.36) * smooth((h - 5) / 12))

@@ -155,7 +155,9 @@ def write(net, lines, out, decks):
     turns = []
     for i, (key, e) in enumerate(zip(lines, net.edges.values(), strict=True)):
         lo, hi = e.span()
-        roads.append(dict(id=i, key=key, a=e.a, b=e.b, xyz=e.xyz[lo : hi + 1].round(5).tolist()))
+        roads.append(
+            dict(id=i, key=key, islands=[], a=e.a, b=e.b, xyz=e.xyz[lo : hi + 1].round(5).tolist())
+        )
     for node in net.nodes:
         for i, ei in net.incident(node):
             for j, ej in net.incident(node):
@@ -174,6 +176,7 @@ def write(net, lines, out, decks):
                     }
                 )
     return dict(
+        island=net.routes["All coast"].line.round(5).tolist(),
         routes={k: r.line.round(5).tolist() for k, r in net.routes.items()},
         extra=[p.round(5).tolist() for p in lines.values()],
         decks=decks,
@@ -181,6 +184,10 @@ def write(net, lines, out, decks):
             n: dict(xyz=net.nodes[n].tolist(), plane=net.planes[n], curb=list(p.exterior.coords))
             for n, p in net.pads.items()
         },
-        network=dict(roads=roads, turns=turns),
+        network=dict(
+            nodes=[dict(id=k, name=k, named=True, xyz=p.tolist()) for k, p in net.nodes.items()],
+            roads=roads,
+            turns=turns,
+        ),
         itineraries=RIDES,
     )
