@@ -141,7 +141,7 @@ if __name__ == "__main__":
 
 def water(level):
     """Ruled ribbons over three lips, with free jets between contacts.
-    UV0: left 70% is moving water, right 28% is the basin.
+    UV0: left 70% is moving water, right 28% is mist and basin.
     """
     verts, faces, uv = [], [], []
 
@@ -174,9 +174,21 @@ def water(level):
     y = np.r_[np.concatenate(yy), -16]
     z = np.r_[np.concatenate(zz), 22.8]
     length = np.r_[0, np.cumsum(np.hypot(np.diff(y), np.diff(z)))]
+
+    # Round both shelf turns in metres (not rows; stations bunch at the lips).
+    # Carry the jet out over the shelf rather than laying a flat sunlit cap on it.
+    def round_turn(values):
+        return np.mean(
+            [np.interp(length + d, length, values) for d in np.linspace(-5, 5, 21)], axis=0
+        )
+
+    blend = sat((90 - z) / 9) * sat((z - 23) / 8)
+    y += blend * (round_turn(y) - y)
+    z += blend * (round_turn(z) - z)
+    turns = sum(np.exp(-(((z - b) / 5) ** 2)) for b in (65, 42))
     impact = sum(np.exp(-(((z - b) / 1.95) ** 2)) for b in (65, 42, 24))
     fall = sat((90 - z) / 8)
-    width = 3.4 + fall * (0.66 + 0.53 * np.sin(z * 0.29)) + 1.15 * impact + 1.2 * sat((y - 18) / 3)
+    width = 3.4 + fall * (0.66 + 0.53 * np.sin(z * 0.29)) + 0.38 * impact + 1.2 * sat((y - 18) / 3)
     drift = 1.55 * sat((68 - z) / 13) - 2.7 * sat((46 - z) / 9)
     spread = np.random.default_rng(349)
     # Main veil and thinner, laterally separating strands. Stagger their
@@ -186,30 +198,37 @@ def water(level):
         start = 0 if not k else n * 2 - 1
         across = np.linspace(-1, 1, cols + 1)[None, :]
         phase = k * 4.37
-        strand = (1 if k % 2 else -1) * (0.54 + 0.063 * k)
-        lateral = across if not k else strand + across * (0.23 + 0.065 * np.cos(phase))
-        offset = width[:, None] * lateral
+        strand = (1 if k % 2 else -1) * (0.48 + 0.046 * k)
+        lateral = across if not k else strand + across * (0.36 + 0.065 * np.cos(phase))
+        offset = width[:, None] * lateral * (1 if k else 1 + 0.22 * fall[:, None])
         ripple = np.sin(17.51 * lateral + length[:, None] * 0.25 + phase) * 0.086
         ripple = ripple + spread.standard_normal((len(y), len(across[0]))) * (
-            0.052 + 0.19 * impact[:, None]
+            0.052 + 0.07 * impact[:, None]
         )
         x = stream(np.maximum(y, 18))[:, None] + offset + drift[:, None]
         x += (fall[:, None] * 0.085 + 0.04) * np.sin(length[:, None] * 0.44 + phase + lateral * 3)
         if k:
-            x += fall[:, None] * np.sin(z[:, None] * 0.16 + phase) * 0.78
+            x += fall[:, None] * np.sin(z[:, None] * 0.16 + phase) * 0.40
             x += spread.normal(size=x.shape) * (0.055 + 0.22 * fall[:, None])
         else:
             x += spread.normal(size=x.shape) * (0.035 + 0.078 * fall[:, None])
-        forward = (0.12 + (0.19 + 0.15 * k if k else 0)) * fall
+        forward = (0.12 + (0.12 + 0.075 * k if k else 0)) * fall
         py = y[:, None] - forward[:, None] + ripple + 0.25 * lateral**2
         pz = (
             z[:, None]
             + ripple * 0.62
             + impact[:, None] * (0.3 + 0.49 * np.sin(phase + across * 12))
+            + turns[:, None] * (1.12 * np.sin(lateral * 3.8 + z[:, None] * 0.12) + 0.52 * lateral)
         )
         u = np.broadcast_to(
             0.26 + 0.25 * across if not k else 0.56 + 0.041 * across, x.shape
         ).copy()
+        # Deform both copies of the shared sill before splitting UVs.
+        pz += (
+            (0.38 * np.sin(x * 1.73) - 0.51 * lateral**2)
+            * sat((z[:, None] - 85) / 5)
+            * sat((22 - y[:, None]) / 4)
+        )
         if not k:
             # Split UVs at the sill without spanning the mist strip.
             end = 2 * n
@@ -222,27 +241,29 @@ def water(level):
                 np.broadcast_to(1 - length[: end + 1, None] / 32, feeder.shape),
             )
             start = end
-        # Let the jet roll over a broken sill, not a straight weir.
-        pz += (0.38 * np.sin(x * 1.73) - 0.51 * lateral**2) * sat((z[:, None] - 85) / 5)
         v = np.broadcast_to(1 - length[:, None] / 32 + phase, x.shape)
         sheet(*(a[start:] for a in (x, py, pz, u, v)))
-    # Short ballistic fans of aerated water rising from each impact.
+    # Stagger billows across the splash zone, not a row of bright ballistic arcs.
     for cx, cy, cz in [(-4, 10, 65.44), (-2.7, -1, 42.64), (-5, -16, 23.5)]:
-        for k in range([9, 4, 2][level]):
-            a, q = np.meshgrid(
-                np.linspace(-1, 1, [5, 3, 2][level]), np.linspace(0, 1, [9, 5, 3][level])
+        count = [12, 6, 3][level]
+        a, q = np.meshgrid(
+            np.linspace(-1, 1, [5, 3, 3][level]), np.linspace(-1, 1, [6, 4, 3][level])
+        )
+        for k in range(count):
+            offset = (k + 0.5) / count * 2 - 1
+            x = cx + offset * (5.2 + q) + a * (3.7 + 0.8 * np.sin(k))
+            y = (
+                cy
+                - (4.1 if cz == POOL else 3.1)
+                - 1.5 * np.cos(4 * k + cz)
+                + 1.6 * a**2
+                + 0.8 * q
+                + offset * a
             )
-            offset = (k + 0.5) / [9, 4, 2][level] * 2 - 1
-            x = cx + offset * (4 + q * 2.8) + a * (0.8 + q * 1.1)
-            y = cy + 0.75 - q * (5.1 + np.cos(4 * k)) + 0.21 * a
-            z = (
-                cz
-                - 0.26
-                + (2.15 + 0.9 * np.sin(5 * k)) * 4 * q * (1 - q)
-                + 0.22 * np.sin(12 * x)
-                - 0.94 * q
-            )
-            sheet(x, y, z, 0.56 + 0.041 * a, 1 - q * 0.15 + 0.46 * k)
+            z = cz + 1.4 + 2.4 * np.sin(5 * k + cz) + q * (5 + np.cos(k)) + 1.6 * a * offset
+            if cz == POOL:
+                z = np.maximum(z, POOL - 1 + 0.5 * q)
+            sheet(x, y, z, 0.748 + (-1) ** k * 0.033 * a, 0.5 + 0.48 * q)
     # Extend the water surface through the raised rim; its perimeter is buried.
     n = [27, 13, 7][level]
     u, v = np.meshgrid(np.linspace(0, 1, n + 1), np.linspace(1, 0, n + 1))
@@ -250,5 +271,5 @@ def water(level):
     y = -21 + (v - 0.5) * 23
     d = np.hypot(x + 4, y + 16)
     z = POOL + 0.075 * np.sin(d * 3.2) + 0.21 * np.exp(-0.11 * d * d)
-    sheet(x, y, z, 0.723 + 0.266 * u, 0.01 + 0.98 * v)
+    sheet(x, y, z, 0.796 + 0.193 * u, 0.01 + 0.98 * v)
     return verts, faces, uv

@@ -196,16 +196,17 @@ def spray(out):
         )
 
     fine = foam(617, 433)
-    strands = foam(161, 18) + 0.64 * foam(390, 63) + 0.43 * fine
+    strands = foam(184, 12) + 0.64 * foam(431, 44) + 0.34 * fine
     f = sat(0.59 + 0.21 * strands + 0.21 * foam(28, 6) + 0.21 * fine)
     white = np.array([245, 249, 247], "f")
     colour = np.array([95, 149, 157], "f") + f[:, :, None] * (white - [95, 149, 157])
-    alpha = sat(0.76 + 0.22 * strands + 0.15 * foam(48, 13) + 0.10 * fine)
-    alpha *= sat(np.minimum(u - 0.012, 0.51 - u) * 13 + 0.14 * strands + 0.16 * fine)
+    alpha = sat(0.87 + 0.11 * strands + 0.10 * foam(48, 13) + 0.07 * fine)
+    alpha *= sat(np.minimum(u - 0.012, 0.51 - u) * 10 + 0.12 * strands + 0.09 * fine)
+    alpha *= sat(np.minimum(u - 0.01, 0.51 - u) * 42)
     # Feather each spray fan across its own strip, including at low mips.
     mist = (u > 0.515) & (u < 0.605)
-    alpha[mist] = sat(0.33 + 0.10 * strands[mist] + 0.12 * fine[mist])
-    alpha[mist] *= sat(1 - abs(u[mist] - 0.56) / 0.042)
+    alpha[mist] = sat(0.25 + 0.12 * strands[mist] + 0.10 * fine[mist])
+    alpha[mist] *= sat(1 - abs(u[mist] - 0.56) / 0.039)
     colour[mist] = white * 0.97
     feeder = (u > 0.605) & (u < 0.71)
     colour[feeder] = (
@@ -213,10 +214,16 @@ def spray(out):
     )
     alpha[feeder] = 1
     # Planar pool UVs: aerated water at the foot of the last free jet.
-    d = np.hypot((u - 0.723) / 0.266 * 30 - 14, (1 - v - 0.01) / 0.98 * 23 - 16.5)
+    d = np.hypot((u - 0.796) / 0.193 * 30 - 14, (1 - v - 0.01) / 0.98 * 23 - 16.5)
     wave = foam(99, 71)
     foamline = sat(1.1 - d / 7 + 0.21 * wave + 0.18 * fine + 0.12 * np.cos(d * 5 + wave))
-    pool = u > 0.71
+    # Stationary, fully feathered spray envelope in the non-scrolling atlas.
+    plume = (u > 0.71) & (u < 0.786)
+    cloud = foam(215, 16) + 0.55 * foam(658, 49) + 0.25 * foam(1440, 117)
+    radius = ((u - 0.748) / 0.032) ** 2 + ((v - 0.5) / 0.47) ** 2
+    alpha[plume] = (sat(1 - radius) ** 2 * sat(0.16 + 0.09 * cloud))[plume]
+    colour[plume] = white * 0.96
+    pool = u >= 0.786
     colour[pool] = (
         np.array([35, 78, 79])
         + (white - [35, 78, 79]) * foamline[pool, None]
@@ -226,6 +233,7 @@ def spray(out):
     h = np.where(
         pool, 0.35 * wave + 0.13 * fine + 0.34 * np.cos(d * 4 + wave), strands + 0.28 * fine
     )
+    h[plume] *= 0.05
     dy, dx = np.gradient(h)
     n = np.stack([-dx, -dy, np.ones_like(h) * 1.45], axis=-1)
     n /= np.linalg.norm(n, axis=2, keepdims=True)
@@ -246,6 +254,10 @@ def bake(out, scan):
         patch = mineral_patch()[:, :, :3] + [6, 12, 21]
     n = len(target["points"])
     files, coverage = atlas(out, patch, target)
+    finish(out, files, n, coverage)
+
+
+def finish(out, files, n, coverage):
     files += spray(out)
     stats = json.loads((out / "geometry.json").read_text())
     stats["source_triangles"] = n * DIV**2
@@ -257,4 +269,15 @@ def bake(out, scan):
 
 
 if __name__ == "__main__":
-    bake(Path(sys.argv[1]), Path(sys.argv[2]) if len(sys.argv) > 2 else None)
+    out = Path(sys.argv[1])
+    if "--water-only" in sys.argv:
+        old = json.loads((out / "stats.json").read_text())
+        files = [name for name in old["sha256"] if name.startswith("Granite")]
+        for name, digest in old["sha256"].items():
+            if not name.startswith(("Granite", "FallsRock")):
+                continue
+            if hashlib.sha256((out / name).read_bytes()).hexdigest() != digest:
+                raise ValueError(f"Changed rock asset: {name}")
+        finish(out, files, old["source_triangles"] // DIV**2, old["atlas_texels"])
+    else:
+        bake(out, Path(sys.argv[2]) if len(sys.argv) > 2 else None)

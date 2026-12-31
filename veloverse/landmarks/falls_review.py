@@ -42,6 +42,7 @@ def studio():
     sc = bpy.context.scene
     sc.render.engine = "CYCLES"
     sc.cycles.samples = 5
+    sc.cycles.transparent_max_bounces = 32
     sc.cycles.use_denoising = True
     sc.render.resolution_x = 1920
     sc.render.resolution_y = 1080

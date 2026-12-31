@@ -49,17 +49,39 @@ timeout 30 nix develop --offline -c python3 scripts/import_waterfall.py --check 
 | Triangles | LOD0 | LOD1 | LOD2 |
 | --- | ---: | ---: | ---: |
 | FallsRock | 82,800 | 16,400 | 4,030 |
-| FallsWater | 16,654 | 3,444 | 852 |
-| Combined | 99,454 | 19,844 | 4,882 |
+| FallsWater | 16,366 | 3,468 | 900 |
+| Combined | 99,166 | 19,868 | 4,930 |
 
 The rock bake subdivides each triangle into 256 displaced faces in memory
 (21,196,800 total), interpolates their smoothed normals, and evaluates
 colour and roughness at each texel. One 4K base/normal/ORM set and one
-2K RGBA/normal set serve all LODs. The five review PNG maps total 68.28 MB
+2K RGBA/normal set serve all LODs. The five review PNG maps total 68.26 MB
 on disk. See stats.json for hashes, dimensions and budgets. Re-bake after
 any export. Water is deliberately open and two-sided. UV0 separates the
-fall, broken spray, feeder and stationary pool; V increases upstream in
+fall, broken spray, feeder, stationary mist envelopes and pool; V increases upstream in
 Blender and reverses on import.
+
+### Water-only iteration
+
+Use a **new**, empty OUT. Copy the approved rock and manifests from BASE, never
+write into BASE. The water UVs and maps changed together: replace all three
+water FBXs and both Cascade PNGs as a set. The importer already keeps U > 0.71
+stationary; the new mist strip ends at 0.786, before the pool.
+
+```sh
+set -e
+mkdir "$OUT"
+cp "$BASE"/{FallsRock*.fbx,Granite*.png,geometry.json,stats.json,eyes.json} "$OUT/"
+timeout 90 nix develop --offline -c blender -b --factory-startup --python-exit-code 1 \
+    -P landmarks/falls_mesh.py -- --water-only "$OUT"
+timeout 90 nix develop --offline -c blender -b --factory-startup --python-exit-code 1 \
+    -P landmarks/falls_check.py -- "$OUT"
+timeout 90 nix develop --offline -c python3 landmarks/falls_bake.py "$OUT" --water-only
+timeout 30 nix develop --offline -c python3 scripts/import_waterfall.py --check "$OUT"
+```
+
+For these copied camera positions, skip falls_site and render just
+`front_15 front_50 approach`. Recompute the eyes from the full build after moving the site.
 
 ## Review
 

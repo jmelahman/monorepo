@@ -77,17 +77,20 @@ for level, limit in enumerate((100000, 20000, 5000)):
     assert len(mesh.uv_layers) == 1
     layer = mesh.uv_layers.active.data
     # In Blender +V points upstream. FBX to Unreal reverses V.
-    pool = 0
+    pool = mist = 0
     for f in mesh.polygons:
         a, b, c = [layer[i].uv for i in f.loop_indices]
         assert f.area > 0 and abs((b - a).cross(c - a)) > 1e-9
-        if a.x > 0.71:
-            assert min(a.x, b.x, c.x) > 0.71
+        if a.x > 0.786:
+            assert min(a.x, b.x, c.x) > 0.786
             pool += 1
+        elif a.x > 0.71:
+            assert min(a.x, b.x, c.x) > 0.71 and max(a.x, b.x, c.x) < 0.786
+            mist += 1
         else:
             assert max(a.x, b.x, c.x) < 0.7
             i, j, k = f.vertices
             if abs(mesh.vertices[i].co.z - mesh.vertices[j].co.z) > 3:
                 assert (a.y - b.y) * (mesh.vertices[i].co.z - mesh.vertices[j].co.z) > 0
-    assert 0 < pool < len(mesh.polygons)
-    print(stem, len(mesh.polygons), "pool", pool)
+    assert pool and mist and pool + mist < len(mesh.polygons)
+    print(stem, len(mesh.polygons), "pool", pool, "mist", mist)

@@ -169,7 +169,10 @@ def cascade():
 out = Path(sys.argv[-1])
 suffix = ["", "_LOD1", "_LOD2"]
 bpy.ops.wm.read_factory_settings(use_empty=True)
-stats = {}
-cliff()
+if "--water-only" in sys.argv:
+    stats = json.loads((out / "geometry.json").read_text())
+else:
+    stats = {}
+    cliff()
 cascade()
 (out / "geometry.json").write_text(json.dumps(stats, indent=2) + "\n")
