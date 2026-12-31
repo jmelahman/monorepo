@@ -11,7 +11,7 @@ kit = Bridge(
     "StoneRiver",
     ("Ashlar", "Freestone", "Macadam", "Tide", "Iron", "Brass", "Lantern"),
     ("Ashlar", "Freestone", "Macadam", "Tide"),
-    (6100, 2300, 1300),
+    (7600, 2300, 1300),
     ((25.99, 26.01), (10.19, 10.21), (11.03, 11.05)),
     {i: [i - 10, 0, 5] for i in range(21)},
 )

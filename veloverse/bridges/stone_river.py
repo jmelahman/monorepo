@@ -6,7 +6,7 @@ from math import asin, cos, sin
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from viaduct import beam, box, build, mid, prism, solid
+from viaduct import beam, box, build, drum, mid, prism, solid
 
 tiles = ["Ashlar", "Freestone", "Macadam", "Tide"]
 STONE, CUT, ROAD, WET, IRON, BRASS, GLASS = range(7)
@@ -29,13 +29,13 @@ def barrel(lod):
         gap = 0.0005 if lod < 2 else 0
         # Stagger transverse joints under the arch; project the crown stone.
         flare = (2 * i / (count - 1) - 1) ** 2
-        edge = 3.15 if key else 3.075 + 0.26 * flare
+        edge = 3.21 if key else 3.075 + 0.26 * flare
         joints = [-edge, edge]
         if not lod:
             joints[1:1] = [j + 0.46 * (i % 2) for j in range(-2, 3)]
         for left, right in pairwise(joints):
-            outer = 0.78 if key else 0.57 + 0.36 * flare
-            inner = -0.045 if key else 0
+            outer = 0.705 if key else 0.57 + 0.36 * flare
+            inner = -0.075 if key else 0
             prism(
                 [
                     point(a + gap, inner),
@@ -75,7 +75,24 @@ def bank(end, lod):
     x = 9 * end
     box(x, 0, -10, 2, 6.12, 5.65, WET)
     box(x, 0, -4.35, 2, 5.98, 4.14, STONE)
-    box(8.92 * end, 0, -4.22, 2.16, 6.28, 0.24, CUT)
+    box(8.92 * end, 0, -4.22, 2.16, 6.82, 0.24, CUT)
+    # Skewback cut to the radial bed of the first voussoir on each face.
+    for face in (-1, 1):
+        prism(
+            [
+                (end * x, z)
+                for x, z in (
+                    (7.99, -4.01),
+                    (8.96, -4.01),
+                    (8.96, -3.29),
+                    (8.61, -3.29),
+                    (7.99, -3.995),
+                )
+            ],
+            face * 3.125,
+            0.48,
+            CUT,
+        )
     for side in (-1, 1):
         # Return into the bank, falling away from the deck.
         def section(t, bottom, top, side=side):
@@ -114,6 +131,10 @@ def rail(side, lod):
         box(x, y, 0.06, 0.055, 0.052, 0.95, IRON)
         if lod < 2:
             box(x, y, 0.065, 0.14, 0.115, 0.024, IRON)
+            if not lod:
+                for dx in (-0.05, 0.05):
+                    for dy in (-0.036, 0.036):
+                        drum(x + dx, y + dy, 0.089, 0.01, 0.009, 0.009, IRON, 6)
             box(x, y, 0.96, 0.08, 0.058, 0.03, BRASS)
         if i % 2 == 0:
             # Shielded inboard marker; glass set back behind the hood.

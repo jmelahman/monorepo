@@ -216,12 +216,12 @@ only the glow surfaces and hardware ship. Review lights: X=0, ±4.95, ±9.9,
 Y=±2.53, Z=0.48, in local metres.
 
 The arch has a 16 m chord and 3 m rise. Its dressed ring broadens towards
-both springs. Allow **26 × 10.2 m** overall for the flared, descending wing
+both angled spring seats. Allow **26 × 10.2 m** overall for the flared, descending wing
 walls beyond the joints. Foundations reach plan Z=−5 m; verify riverbed
 cover and fit banks at integration. The stills use water at plan Z=0 and
 intentionally omit the banks and approaches.
 
-LOD0/1/2: **5,924 / 2,120 / 1,168 triangles**, 455 / 164 / 90 closed solids.
+LOD0/1/2: **7,428 / 2,184 / 1,232 triangles**, 531 / 168 / 94 closed solids.
 Each reimport passed 123 deck rays (maximum error <0.0005 mm) and 123 upward
 3 m clearance rays. Ashlar, Freestone, Tide and Macadam each have 2048²
 colour, OpenGL normal and ORM maps.
