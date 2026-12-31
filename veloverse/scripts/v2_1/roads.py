@@ -1,0 +1,186 @@
+"""Fit the Road Book to relief, then use the hub's metre sampling, junction planes and pads."""
+
+import numpy as np
+import road_mesh
+import road_network
+from scipy import ndimage as nd
+from shapely.geometry import LineString
+from v2_1 import atlas as a
+
+RIDES = {
+    "All coast": "HW WA AB BS SN NE ED DK CK CR RH",
+    "Lakefront": "HW WH",
+    "Steam": "SN NS",
+    "Jade": "RJ JF FV VT TR",
+    "Big Sur": "WA AB BV VT WT",
+    "Cay + Oasis": "DK KD",
+    "Crown pass": "RJ JF FM MK CK CR",
+    "Tram tempo": "HW WT TR RH",
+    "Two bridges": "RJ JC CR",
+    "Market morning": "CR RH WH WT TR RJ JC",
+    "Olive steps": "MK KD ED ME",
+    "Rift traverse": "PS PN NS",
+    "Inner Sound": "CK MK FM JF JC",
+    "Two passes": "VP PN NE ME FM FV",
+    "Lantern Cut": "RJ FJ FV VT TR",
+    "High shelf": "WA BA BV VT WT",
+}
+HALF = 2.25
+
+
+def metres(p):
+    return (np.asarray(p) - 300) * a.UNIT
+
+
+def along(p):
+    return np.r_[0, np.cumsum(np.linalg.norm(np.diff(p[:, :2], axis=0), axis=1))]
+
+
+class AtlasNetwork(road_network.Network):
+    # AB and BA are distinct bidirectional roads. Resolve by link ID, not node pair.
+    def steps(self, seq):
+        start = node = seq[0]
+        steps = []
+        for key in seq[1].split():
+            i = list(a.edges).index(key)
+            assert node in key, (seq, node, key)
+            forward = node == key[0]
+            node = key[1] if forward else key[0]
+            steps.extend(
+                self.chain[i] if forward else [(j, not d) for j, d in reversed(self.chain[i])]
+            )
+        assert node == start
+        return steps
+
+
+def fit(h, lake):
+    smooth = nd.gaussian_filter(h, 12)
+
+    def at(img, p):
+        return nd.map_coordinates(img, ((p[:, ::-1] + 30) * a.L).T, order=1)
+
+    graph = {
+        "nodes": [dict(id=k, xyz=[*metres([x, y]), z]) for k, (x, y, z) in a.nodes.items()],
+        "edges": [],
+    }
+    for k, (c, p, z) in a.edges.items():
+        t = along(p)
+        t /= t[-1]
+        if c not in (5, 7) and k not in (
+            "NS",
+            "SN",
+            "CR",
+            "JC",
+            "FM",
+            "CK",
+            "BS",
+            "PS",
+            "NE",
+            "PN",
+            "WA",
+            "AB",
+        ):
+            normal = np.gradient(p, axis=0)[:, ::-1] * [1, -1]
+            normal /= np.linalg.norm(normal, axis=1)[:, None]
+            delta = normal * np.minimum(np.sin(t * np.pi) * 2, 1)[:, None] * 4
+            offsets = np.linspace(-1, 1, 37)[:, None]
+            q = (p + offsets[:, :, None] * delta).reshape(-1, 2)
+            he = at(smooth, q).reshape(len(offsets), -1)
+            cost = (
+                abs(he - np.interp(t, np.linspace(0, 1, len(z)), z))
+                + offsets**2 * 28
+                + np.maximum(9 - he, 0) * 45
+                + at(lake, q).reshape(he.shape) * 500
+            )
+            off = nd.gaussian_filter1d(offsets[cost.argmin(0), 0], 20)
+            p = p + delta * off[:, None]
+        xy = metres(p)
+        xy[[0, -1]] = metres([a.nodes[j][:2] for j in k])
+        s = along(xy)
+        controls = np.linspace(0, s[-1], len(z))
+        if k == "FM":
+            controls = np.r_[np.linspace(0, 6960, 7), np.linspace(6960, s[-1], 6)[1:]]
+        # Ease vertical breaks over 60 m, with level approaches to every junction.
+        d = np.linspace(0, s[-1], round(s[-1]) + 1)
+        # Integrate a ramped station speed rather than multiplying the height
+        # by a fade (which would double the grade just outside a junction).
+        station = np.cumsum(a.sat((np.minimum(d, d[-1] - d) - 35) / 45))
+        station *= d[-1] / station[-1]
+        profile = nd.gaussian_filter1d(np.interp(station, controls, z), 15)
+        if k == "FM":
+            profile += (465 - profile.max()) * np.exp(-(((station - 6960) / 150) ** 2))
+        xyz = np.column_stack([*[np.interp(d, s, col) for col in xy.T], profile])
+        graph["edges"].append(dict(a=k[0], b=k[1], xyz=xyz, bridges=[]))
+    seqs = {name: ("S" if name == "Rift traverse" else s[0], s) for name, s in RIDES.items()}
+    net = AtlasNetwork(graph, seqs, lambda p: np.zeros(len(p)), half=HALF)
+    if net.split:
+        raise ValueError(net.split)
+    net.build_pads({(i, end): HALF for i in net.edges for end in "ab"})
+    lines = {k: e.xyz for k, e in zip(a.edges, net.edges.values(), strict=True)}
+    shapes = {}
+    for k, line in lines.items():
+        shape = LineString(line[:, :2])
+        if not shape.is_simple:
+            raise ValueError(k)
+        for j, other in shapes.items():
+            if shape.crosses(other):
+                raise ValueError((j, k, shape.intersection(other)))
+        shapes[k] = shape
+        tangent = np.gradient(line[:, :2], axis=0)
+        turn = np.gradient(np.unwrap(np.arctan2(tangent[:, 1], tangent[:, 0])))
+        radius = np.linalg.norm(tangent, axis=1) / np.maximum(abs(turn), 1e-8)
+        if radius.min() < 10:
+            raise ValueError(f"{k}: {radius.min():.2f} m bend radius")
+        if at(lake, line[:, :2] / a.UNIT + 300).any():
+            raise ValueError(f"{k} enters crater lake")
+    return net, lines
+
+
+def runs(mask):
+    return np.flatnonzero(np.diff(np.r_[False, mask, False])).reshape(-1, 2)
+
+
+def write(net, lines, out, decks):
+    for key, e in zip(lines, net.edges.values(), strict=True):
+        lo, hi = e.span()
+        for i, piece in enumerate(
+            road_mesh.road_pieces(e.xyz[lo : hi + 1] * 100, HALF * 100, piece=1000)
+        ):
+            piece.write(out / f"road_{key}_{i}.gltf")
+    for node in net.pads:
+        net.pad_mesh(node, HALF, [0.3] * len(net.mouths[node]), bank=0).write(
+            out / f"road_pad_{node}.gltf"
+        )
+    roads = []
+    turns = []
+    for i, (key, e) in enumerate(zip(lines, net.edges.values(), strict=True)):
+        lo, hi = e.span()
+        roads.append(dict(id=i, key=key, a=e.a, b=e.b, xyz=e.xyz[lo : hi + 1].round(5).tolist()))
+    for node in net.nodes:
+        for i, ei in net.incident(node):
+            for j, ej in net.incident(node):
+                if i == j:
+                    continue
+                before = np.asarray(roads[i]["xyz"])[:: 1 if ei == "b" else -1]
+                after = np.asarray(roads[j]["xyz"])[:: 1 if ej == "a" else -1]
+                turns.append(
+                    {
+                        "node": node,
+                        "from": i,
+                        "from_end": ei,
+                        "to": j,
+                        "to_end": ej,
+                        "xyz": net.connector(node, before, after).round(5).tolist(),
+                    }
+                )
+    return dict(
+        routes={k: r.line.round(5).tolist() for k, r in net.routes.items()},
+        extra=[p.round(5).tolist() for p in lines.values()],
+        decks=decks,
+        junctions={
+            n: dict(xyz=net.nodes[n].tolist(), plane=net.planes[n], curb=list(p.exterior.coords))
+            for n, p in net.pads.items()
+        },
+        network=dict(roads=roads, turns=turns),
+        itineraries=RIDES,
+    )

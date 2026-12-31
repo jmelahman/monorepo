@@ -1,0 +1,69 @@
+"""Build Phase 1 from veloverse: nix develop -c python3 scripts/make_v2_1.py"""
+
+import json
+import shutil
+from pathlib import Path
+
+import numpy as np
+from v2_1 import atlas, review, roads, terrain
+
+OUT = Path.home() / ".cache/veloverse/world_gen/v2_1"
+
+
+def write(name, data):
+    (OUT / f"{name}.json").write_text(json.dumps(data, separators=(",", ":")))
+
+
+def main():
+    if OUT.is_symlink() or shutil.disk_usage("/").free < 16 * 1024**3:
+        raise RuntimeError("Need isolated output and at least 16 GiB free")
+    OUT.mkdir(parents=True, exist_ok=True)
+    h, coast, dr, lake, rough, _, lava = atlas.field()
+    net, lines = roads.fit(h, lake)
+    river = terrain.jade()
+    placements, decks = terrain.placements(lines, terrain.full(coast), river)
+    write("placements", placements)
+    write(
+        "jade",
+        dict(
+            columns=["x_m", "y_m", "surface_m", "width_m"],
+            samples=river.tolist(),
+            estuary_start=int(np.searchsorted(river[:, 1], roads.metres(460))),
+        ),
+    )
+    h = terrain.grade(h, coast, rough, lake, lines, placements["bridges"])
+    h = terrain.carve(h, river, placements["bridges"])
+    q = np.rint(h / 0.04) + 32768
+    assert q.min() >= 0 and q.max() <= 65535
+    q.astype("<u2").tofile(OUT / "height.r16")
+    h = (q - 32768) * 0.04
+    layers = terrain.masks(
+        h,
+        terrain.full(rough),
+        terrain.full(lava),
+        terrain.full(dr) * atlas.UNIT,
+        terrain.full(lake),
+        OUT,
+    )
+    write(
+        "info",
+        dict(
+            size=terrain.SIZE,
+            spacing=terrain.STEP * 100,
+            z_scale=512,
+            sea_cm=0,
+            layers=layers,
+            road_half=roads.HALF,
+            biome="v2_1",
+            routes=list(net.routes),
+        ),
+    )
+    for path in OUT.glob("road_*.gltf"):
+        path.unlink()
+    write("routes", roads.write(net, lines, OUT, decks))
+    review.check(OUT)
+    print(OUT)
+
+
+if __name__ == "__main__":
+    main()
