@@ -8,32 +8,40 @@ import numpy as np  # ty: ignore[unresolved-import]
 from PIL import Image  # ty: ignore[unresolved-import]
 from scipy.ndimage import gaussian_filter  # ty: ignore[unresolved-import]
 
-out, hub = map(Path, sys.argv[1:3])
+out = Path(sys.argv[1])
+cliff = sys.argv[2:] == ["--cliff"]
 west = sys.argv[3:] == ["--west"]
-info = json.loads((hub / "info.json").read_text())
-r = json.loads((hub / "routes.json").read_text())
-start, end = (26493, 27795) if west else (53886, 54018)
-road = np.array(r["island"][start : end + 1])
-span = [start, end] if west else [53462, 54381]
-assert span in r["bridges"] and info["road_half"] == 1.75
-mid = (end - start) // 2
-assert road[mid].tolist() == ([-3649.15, 189.90, 19.22] if west else [2036.81, -3514.18, 19.95])
-axis = (road[-1, :2] - road[0, :2]) / (end - start)
-assert np.max(abs(road[:, :2] - road[mid, :2] - np.arange(-mid, mid + 1)[:, None] * axis)) < 0.015
-n = info["size"]
-h = np.fromfile(hub / "height.r16", "<u2").reshape(n, n)
-# Cover the projected footprint and all bordering heightfield cells.
-radius = 3 if west else 1
-for x, y, z in road[[321, 981]] if west else road[6:-6:24]:
-    i, j = np.floor(np.array([x, y]) * 100 / info["spacing"]).astype(int) + n // 2
-    bed = (
-        (h[j - radius : j + radius + 2, i - radius : i + radius + 2].astype(float) - 32768)
-        * info["z_scale"]
-        / 12800
+if cliff:
+    profile = [[x, 0, 22] for x in range(-48, 49)]
+    (out / "profile.json").write_text(json.dumps(profile))
+else:
+    hub = Path(sys.argv[2])
+    info = json.loads((hub / "info.json").read_text())
+    r = json.loads((hub / "routes.json").read_text())
+    start, end = (26493, 27795) if west else (53886, 54018)
+    road = np.array(r["island"][start : end + 1])
+    span = [start, end] if west else [53462, 54381]
+    assert span in r["bridges"] and info["road_half"] == 1.75
+    mid = (end - start) // 2
+    assert road[mid].tolist() == ([-3649.15, 189.90, 19.22] if west else [2036.81, -3514.18, 19.95])
+    axis = (road[-1, :2] - road[0, :2]) / (end - start)
+    assert (
+        np.max(abs(road[:, :2] - road[mid, :2] - np.arange(-mid, mid + 1)[:, None] * axis)) < 0.015
     )
-    print(x, y, z, bed.min(), bed.max())
-    assert bed.min() > road[mid, 2] - (26 if west else 28) and bed.max() < 0
-(out / "profile.json").write_text(json.dumps(road.tolist()))
+    n = info["size"]
+    h = np.fromfile(hub / "height.r16", "<u2").reshape(n, n)
+    # Cover the projected footprint and all bordering heightfield cells.
+    radius = 3 if west else 1
+    for x, y, z in road[[321, 981]] if west else road[6:-6:24]:
+        i, j = np.floor(np.array([x, y]) * 100 / info["spacing"]).astype(int) + n // 2
+        bed = (
+            (h[j - radius : j + radius + 2, i - radius : i + radius + 2].astype(float) - 32768)
+            * info["z_scale"]
+            / 12800
+        )
+        print(x, y, z, bed.min(), bed.max())
+        assert bed.min() > road[mid, 2] - (26 if west else 28) and bed.max() < 0
+    (out / "profile.json").write_text(json.dumps(road.tolist()))
 
 rng = np.random.default_rng(1441)
 N = 2048
@@ -52,14 +60,14 @@ cloud = noise(44)
 rock = grain * 0.058 + pits * 0.055 + vein * 0.05 + cloud * 0.06
 
 
-def write(name, c, relief, rough, ao):
+def write(name, c, relief, rough, ao, metal=0):
     dy, dx = np.gradient(relief)
     normal = np.stack((-dx, -dy, np.ones_like(x)), 2)
     normal /= np.linalg.norm(normal, axis=2, keepdims=True)
     for suffix, data in [
         ("", c),
         ("_N", normal * 0.5 + 0.5),
-        ("_ORM", np.stack((ao, rough, np.zeros_like(x)), 2)),
+        ("_ORM", np.stack((ao, rough, np.full_like(x, metal)), 2)),
     ]:
         Image.fromarray(
             np.clip(data, 0, 255).astype("uint8")
@@ -68,7 +76,28 @@ def write(name, c, relief, rough, ao):
         ).save(out / (name + suffix + ".png"))
 
 
-if west:
+if cliff:
+    # Formwork seams and tie sockets, exposed sand and salt bloom.
+    seam = np.minimum(abs((x * 2 + 0.5) % 1 - 0.5) * 2, abs((y * 4 + 0.5) % 1 - 0.5))
+    joint = np.clip(1 - seam * 140, 0, 1)
+    tie = np.clip(2 - np.hypot(x * 4 % 1 - 0.5, y * 4 % 1 - 0.5) * 95, 0, 1)
+    cast = rock - joint * 0.18 - tie * 0.48
+    write(
+        "Concrete",
+        (1 + cast)[:, :, None] * [182, 175, 159],
+        cast * 1.7,
+        0.76 + rock,
+        0.94 + cast * 0.5,
+    )
+    write(
+        "Zinc",
+        (1 + rock * 0.75)[:, :, None] * [156, 168, 173],
+        grain * 0.046,
+        0.42 + rock,
+        0.98 + grain * 0.01,
+        0.83,
+    )
+elif west:
     # Subtle orange peel in the enamel, darker mill scale on the deck steel.
     for name, tint, rough in [
         ("Vermilion", [183, 55, 34], 0.38),

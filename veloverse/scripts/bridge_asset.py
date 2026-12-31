@@ -44,6 +44,8 @@ class Bridge:
             checked(stem + ".fbx", b"Kaydara FBX Binary  \x00\x1a\x00")
             info = stats[stem]
             count = info["triangles"]
+            if not 0 <= info["max_error_mm"] < 1 or not 0 < info["solids"] <= count // 4:
+                raise ValueError(f"{stem}: deck tolerance or shell count")
             if type(count) is not int or not 0 < count < previous or count > budget:
                 raise ValueError(f"{stem}: triangle budget or LOD order")
             previous = count
@@ -151,6 +153,7 @@ class Bridge:
             normal=g.sample(normal, kind="normal"),
             ao=g.mask(masks, "r"),
             rough=g.mask(masks, "g"),
+            metallic=g.mask(masks, "b"),
         )
         return g.finish()
 

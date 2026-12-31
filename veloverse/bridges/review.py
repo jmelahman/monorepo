@@ -10,8 +10,12 @@ from mathutils import Vector  # ty: ignore[unresolved-import]
 args = sys.argv[sys.argv.index("--") + 1 :]
 out = Path(args[0])
 west = "--west" in args
+cliff = "--cliff" in args
+stem, water_z = (
+    ("CliffArch", -22) if cliff else (("WestSound", -19.22) if west else ("EastSound", -19.95))
+)
 bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.import_scene.fbx(filepath=str(out / ("WestSound.fbx" if west else "EastSound.fbx")))
+bpy.ops.import_scene.fbx(filepath=str(out / (stem + ".fbx")))
 (obj,) = bpy.context.scene.objects
 scene = bpy.context.scene
 scene.render.engine = "CYCLES"
@@ -77,9 +81,10 @@ for m in obj.data.materials:
     link(normal.outputs[0], p["Normal"])
     split = new("ShaderNodeSeparateColor")
     link(tex("_ORM"), split.inputs[0])
+    link(split.outputs[2], p["Metallic"])
     link(split.outputs[1], p["Roughness"])
 
-bpy.ops.mesh.primitive_plane_add(size=12000, location=(0, 0, -19.22 if west else -19.95))
+bpy.ops.mesh.primitive_plane_add(size=12000, location=(0, 0, water_z))
 sea = bpy.context.object
 water = bpy.data.materials.new("Water")
 sea.data.materials.append(water)
@@ -109,7 +114,15 @@ sun.data.angle = 0.075
 sun.data.color = (1, 0.82, 0.62)
 lamps = []
 profile = json.loads((out / "profile.json").read_text())
-if west:
+if cliff:
+    for x in range(-42, 43, 6):
+        for s in (-1, 1):
+            bpy.ops.object.light_add(type="POINT", location=(x, s * 2.42, 1.12))
+            light = bpy.context.object.data
+            light.color = (1, 0.46, 0.14)
+            light.shadow_soft_size = 0.14
+            lamps.append((light, 36))
+elif west:
     for x in range(-600, 601, 30):
         for side in (-1, 1):
             if abs(x) == 330:
@@ -171,6 +184,14 @@ views = (
         ("soffit", (0, -9, -18), (10, 1, -7), 22),
     ]
 )
+if cliff:
+    views = [
+        ("day", (-52, -101, 12), (-6, 0, -8), 35),
+        ("dusk", (-57, -73, -10), (-12, 0, -8), 30),
+        ("ride", (-44, -0.72, 1.42), (-24, 0, 0.55), 25),
+        ("lit", (-43, -1.4, 1.41), (-28, 0.5, 0.58), 22),
+        ("soffit", (-32, -5, -17), (-15, 0, -6), 21),
+    ]
 for name, eye, target, lens in views:
     if name not in args:
         continue

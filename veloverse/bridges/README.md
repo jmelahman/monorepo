@@ -164,3 +164,38 @@ bridge spans. Outside them, bilinear height.r16 sampling under all remaining
 tour stations found at most 1.20 m from road to ground; the longest run over
 1 m was just 13 samples (28336–28348). A through-truss over an open gorge
 would need another surveyed route or a terrain cut, not a drop-in replacement.
+
+## Phase 1 · Pacific notch (asset only, not installed)
+
+Build into a fresh scratch directory. These commands do **not** read the
+Ride Hub survey. The profile uses local X, lateral zero and design elevation;
+the FBX pivot is at the centre of the riding surface, +X along the crossing.
+
+```sh
+set -e
+S=$(bash scripts/cache_dir.sh)/scratch/$(basename "$(git branch --show-current)")
+KIT=cliff_arch
+FLAG=--cliff
+OUT="$S/$KIT"
+mkdir -p "$OUT"
+timeout 120 nix develop --offline -c python3 bridges/prepare.py "$OUT" "$FLAG"
+timeout 120 nix develop --offline -c blender -b -t 16 --factory-startup \
+    --python-exit-code 1 -P "bridges/$KIT.py" -- "$OUT"
+timeout 30 nix develop --offline -c python3 "scripts/import_$KIT.py" --check "$OUT"
+timeout 600 nix develop --offline -c blender -b -t 16 --factory-startup \
+    --python-exit-code 1 -P bridges/review.py -- "$OUT" "$FLAG" day dusk ride lit soffit
+```
+
+**CliffArch** · proposed pivot (808, 5650, 22), ends X=760 and 856.
+Flat 96 m deck, asphalt ±1.75 m, flush concrete shoulders to ±2.50 m,
+zinc rails at ±2.68 m. Twin parabolic ribs spring into the rock seats at
+local ±46 m; foundations cover |X|=43.2–48 m, |Y|≤3.70 m down to plan
+Z=−6 m. Fit the rock cheeks around them and verify bed cover at integration.
+No centre support. Day and dusk renders intentionally omit land. Warm
+rail lights at X=−42…42 every 6 m, Y=±2.42, local Z=1.12 in review only;
+the FBX carries fixtures and Lantern glass. Use OC_CLIFF_ARCH with
+import_cliff_arch.py in the two stages above, targeting /Game/World/Bridges/CliffArch.
+
+LOD0/1/2: 26,004 / 11,876 / 4,364 triangles, 1,659 / 799 / 269 closed
+solids. 579 deck rays per LOD, max error <0.0005 mm. Concrete, Zinc and
+Macadam each have 2048² colour, OpenGL normal and ORM maps.
