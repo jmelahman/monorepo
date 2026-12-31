@@ -8,7 +8,7 @@ import numpy as np
 import road_mesh
 from make_v2_1 import OUT
 from scipy.spatial import cKDTree
-from v2_1.roads import HALF
+from v2_1.roads import HALF, SUMMITS, ride_info
 from v2_1.terrain import HALF as ORIGIN
 from v2_1.terrain import SIZE, STEP, sample, smooth
 
@@ -108,6 +108,15 @@ def scatter(out, spec, sites, jade):
     (out / "trees.json").write_text(json.dumps(trees))
 
 
+def update_rides(info, spec):
+    # Recalculate after deck projection. Keep the moor probe in the geometry only.
+    paths = spec["routes"]
+    for road in spec["network"]["roads"]:
+        if road["key"] in SUMMITS or road["key"] == "ME":
+            paths[road["key"]] = road["xyz"]
+    info["rides"] = [ride_info(k, p) for k, p in paths.items() if k != "ME"]
+
+
 def main(out: Path):
     def read(name):
         return json.loads((out / f"{name}.json").read_text())
@@ -119,18 +128,7 @@ def main(out: Path):
     jade = np.array(read("jade")["samples"])
     water(out, jade, np.fromfile(out / "crater_lake.r8", "u1").reshape(SIZE, SIZE))
     scatter(out, spec, sites, jade)
-    for r in spec["network"]["roads"]:
-        if r["key"] in ("MU", "NQ", "ME"):
-            spec["routes"][r["key"]] = r["xyz"]
-            info["rides"].append(
-                dict(
-                    key=r["key"],
-                    title=r["key"],
-                    blurb=r["key"],
-                    closed=False,
-                    stretches=[["Inner Sound", 0]],
-                )
-            )
+    update_rides(info, spec)
     for name, data in [("ride_routes", spec), ("ride_info", info), ("sites", sites)]:
         (out / f"{name}.json").write_text(json.dumps(data, separators=(",", ":")))
 

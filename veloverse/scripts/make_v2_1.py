@@ -57,16 +57,7 @@ def main():
             biome="world",
             asset_root="/Game/World_v2",
             keep_left=0,
-            rides=[
-                dict(
-                    key=k,
-                    title=k,
-                    blurb=roads.RIDES[k],
-                    closed=True,
-                    stretches=[["Inner Sound", 0]],
-                )
-                for k in net.routes
-            ],
+            rides=[roads.ride_info(k, r.line.round(5)) for k, r in net.routes.items()],
             routes=list(net.routes),
         ),
     )

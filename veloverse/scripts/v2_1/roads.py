@@ -24,7 +24,11 @@ RIDES = {
     "Two passes": "VP PN NE ME FM FV",
     "Lantern Cut": "RJ FJ FV VT TR",
     "High shelf": "WA BA BV VT WT",
+    "Falls market": "JF FV VT TR CR JC",
+    "Arch circuit": "AB BA",
+    "Sound shores": "SN NE ME MK CK JC JF FV BV BS",
 }
+SUMMITS = {"MU": "Crown Summit", "NQ": "Caldera Rim"}
 HALF = 2.25
 
 
@@ -34,6 +38,51 @@ def metres(p):
 
 def along(p):
     return np.r_[0, np.cumsum(np.linalg.norm(np.diff(p[:, :2], axis=0), axis=1))]
+
+
+def ride_info(key, path):
+    """Measure the exported centreline in plan metres, including the implicit lap seam."""
+    closed = key in RIDES
+    p = np.asarray(path)
+    if closed:
+        p = np.vstack((p, p[0]))
+    s = along(p)
+    length = s[-1]
+    z = p[:, 2]
+    gain = np.maximum(np.diff(z), 0).sum()
+    # On a linear segment the extrema occur when either window end hits a vertex.
+    # Wrap both directions at the lap seam, never at a summit turnaround.
+    starts = np.r_[s, s - 50]
+    if closed:
+        starts %= length
+        rise = np.interp((starts + 50) % length, s, z) - np.interp(starts, s, z)
+    else:
+        starts = starts[(starts >= 0) & (starts <= length - 50)]
+        rise = np.interp(starts + 50, s, z) - np.interp(starts, s, z)
+    up = max(0.0, rise.max() * 2)
+    down = max(0.0, -rise.min() * 2)
+    links = RIDES.get(key, key).split()
+    cave = "FJ" in links
+    sky = "Tunnel (Jade for open sky)" if cave else "Open sky"
+    if "AB" in links:
+        sky = "Sea arch, no tunnel"
+    if "JF" in links:
+        sky = "Open falls shelf (no tunnel)"
+    return dict(
+        key=key,
+        title=key if closed else SUMMITS[key],
+        closed=closed,
+        stretches=[["Inner Sound", 0]],
+        km=length / 1000,
+        ascent_m=gain,
+        max_up_50m_pct=up,
+        max_down_50m_pct=down,
+        cave=cave,
+        blurb=(
+            f"Forward: {length / 1000:.1f} km, {gain:.0f} m gain. "
+            f"Max 50 m: {up:.1f}% up, {down:.1f}% down. {sky}."
+        ),
+    )
 
 
 class AtlasNetwork(road_network.Network):

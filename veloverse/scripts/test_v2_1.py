@@ -60,4 +60,73 @@ def test_v2_bridge_fits_deck_in_both_directions(tmp_path):
     assert np.linalg.norm(deck[-1] - deck[0]) == pytest.approx(20)
     assert np.allclose(deck[:, 1], site["xyz"][1])
     assert np.allclose(np.array(spec["island"])[20:41, 1], deck[:, 1], atol=1e-5)
+    info = {}
+    dress.update_rides(info, spec)
+    fitted = np.array(spec["island"])
+    distance = roads.along(np.vstack((fitted, fitted[0])))[-1]
+    assert info["rides"][0]["km"] == pytest.approx(distance / 1000)
     assert len(list(tmp_path.glob("approach_CR_*.gltf"))) == 2
+
+
+def test_ride_measurements_use_plan_distance_and_wrap_only_laps():
+    # The full 5 m climb spans the seam, from the last corner through the first.
+    lap = [[0, 0, 2], [30, 0, 5], [30, 20, 5], [0, 20, 0]]
+    ride = roads.ride_info("Jade", lap)
+    assert ride["km"] == pytest.approx(0.1)
+    assert ride["ascent_m"] == 5
+    assert ride["max_up_50m_pct"] == 10
+    assert ride["max_down_50m_pct"] == 10
+    # The steepest window ends at a vertex but starts between irregular samples.
+    climb = roads.ride_info("MU", [[0, 0, 0], [30, 0, 1], [65, 0, 8], [100, 0, 8]])
+    assert not climb["closed"] and climb["ascent_m"] == 8
+    assert climb["max_up_50m_pct"] == 15
+    assert climb["max_down_50m_pct"] == 0
+
+
+def test_fitted_circuits_and_picker():
+    dress = pytest.importorskip("dress_v2_1")
+    h, _, _, lake, *_ = atlas.field()
+    net, lines = roads.fit(h, lake)
+    seen = set()
+    for name, route in net.routes.items():
+        # Recover directed steps from the actual sampled path, skipping pad connectors.
+        edges = route.edge[route.edge >= 0]
+        ids = edges[np.r_[True, np.diff(edges) != 0]]
+        keys = [list(atlas.edges)[i] for i in ids]
+        assert keys == roads.RIDES[name].split()
+        assert len(set(keys)) == len(keys)  # no backtracking, including at the seam
+        assert not set(keys).intersection(roads.SUMMITS)
+        assert frozenset(keys) not in seen  # also excludes rotated and reversed clones
+        seen.add(frozenset(keys))
+        node = start = "S" if name == "Rift traverse" else keys[0][0]
+        for i, key in zip(ids, keys, strict=True):
+            at = route.at[route.edge == i]
+            src, dst = key if at[-1] > at[0] else key[::-1]
+            assert src == node
+            node = dst
+        assert node == start
+        assert np.linalg.norm(route.line[-1] - route.line[0]) < 1.6
+
+    spec = dict(
+        routes={k: r.line for k, r in net.routes.items()},
+        network=dict(roads=[dict(key=k, xyz=p) for k, p in lines.items()]),
+    )
+    info = {}
+    dress.update_rides(info, spec)
+    rides = {r["key"]: r for r in info["rides"]}
+    assert next(iter(rides)) == "All coast"
+    assert set(rides) == set(roads.RIDES) | {"MU", "NQ"}
+    assert all(r["title"] not in atlas.edges for r in rides.values())
+    assert {k for k, r in rides.items() if r["cave"]} == {"Lantern Cut"}
+    assert "Jade" in rides["Lantern Cut"]["blurb"]
+    assert "Open falls shelf" in rides["Jade"]["blurb"]
+    for key, km, gain in [
+        ("Arch circuit", 4.6, 42),
+        ("Falls market", 15.5, 92),
+        ("Sound shores", 37.6, 204),
+    ]:
+        ride = rides[key]
+        assert ride["closed"] and not ride["cave"]
+        assert ride["km"] == pytest.approx(km, abs=0.1)
+        assert ride["ascent_m"] == pytest.approx(gain, abs=1)
+        assert max(ride["max_up_50m_pct"], ride["max_down_50m_pct"]) < 3
