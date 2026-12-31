@@ -84,13 +84,16 @@ RIDE = f"{LEVEL.rsplit('/', 1)[0]}/Ride"
 # A source with its own "asset_root" (make_cp_level.py): its road meshes go there, and the shared
 # materials in FOLDER are loaded as saved, never rebuilt from this source.
 OWN = oc_map.asset_root(SRC, LEVEL)
+INNER_SOUND = LEVEL == "/Game/World_v2/L_World_v2"
+if INNER_SOUND and OWN != "/Game/World_v2":
+    raise RuntimeError("Inner Sound requires the isolated v2_1 export")
 ROADS = f"{OWN or FOLDER}/Road"
 # The level's own ground material, named as oc_climb._ground_names does: L_Hero keeps
 # /Game/Climb/M_ClimbGround, another level gets M_<name>Ground in its folder (L_World's is
 # /Game/World/M_WorldGround), so one level's build never re-bakes another's ground.
 if LEVEL.lower() == f"{FOLDER}/L_Hero".lower():
     GROUND, MATERIAL, INSTANCE = FOLDER, "M_ClimbGround", "MI_ClimbGround"
-elif TEST:
+elif TEST or INNER_SOUND:
     GROUND, MATERIAL, INSTANCE = "/Game/World", "M_WorldGround", "MI_WorldGround"
 else:
     _stem = LEVEL.rsplit("/", 1)[1].removeprefix("L_")
@@ -366,7 +369,7 @@ def ground_material():
     Only with no landscape loaded: under one, the editor recompiled every section's material in
     one frame for six minutes and the Radeon driver lost the device (twice). To recolour, use
     tune(), which compiles nothing."""
-    if TEST:
+    if TEST or INNER_SOUND:
         raise RuntimeError(f"{LEVEL} is a test level: it reuses the hub's {GROUND}/{MATERIAL}")
     if landscape_loaded():
         raise RuntimeError(
@@ -397,7 +400,7 @@ def ground_instance(parent):
     """INSTANCE, the landscape's material: MATERIAL with its tints set by tune()."""
     path = f"{GROUND}/{INSTANCE}"
     mi = unreal.load_asset(path)
-    if TEST:
+    if TEST or INNER_SOUND:
         if mi is None:
             raise RuntimeError(f"no shared production ground instance {path}")
         return mi
@@ -571,7 +574,7 @@ def road_instance(parent, name=ROAD_INSTANCE):
     """ROAD_INSTANCE, the level's road material: `parent` at this road's half width (info.json's
     road_half, m; the climb's path when it has none) and its road_look, scalars and colours by
     parameter name (the world's lighter asphalt with a centre line)."""
-    if TEST:
+    if TEST or INNER_SOUND:
         saved = _saved(f"{GROUND}/{ROAD_INSTANCE}")
         if saved is None:
             raise RuntimeError(f"no shared production road instance {GROUND}/{ROAD_INSTANCE}")
@@ -3108,6 +3111,15 @@ def main():
     global ONLY
     if ONLY is not None and (STAGE != "dress" or set(ONLY) - set(ONLY_GROUPS)):
         raise RuntimeError(f"only {ONLY}: a dress stage of {sorted(ONLY_GROUPS)}")
+    if INNER_SOUND and STAGE == "all":
+        raise RuntimeError("Build Inner Sound in separate ground and dress stages")
+    if INNER_SOUND and STAGE == "ground":
+        # Neither own_ground_steps nor feature_material_steps: shared assets are read-only.
+        world = fresh_level(ground_instance(None))
+        yield
+        yield from production_light()
+        save(world)
+        return
     hashes = _stage_hashes()
     if STAGE == "dress" and ONLY is not None and "trees" not in ONLY:
         stamps = _load_stamps()
