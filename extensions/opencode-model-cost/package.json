@@ -12,9 +12,9 @@
     "typecheck": "bun check"
   },
   "dependencies": {
-    "@opencode/plugin": "2.3.0"
+    "@opencode/plugin": "2.6.7"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.3"
+    "@types/bun": "^1.5.0"
   }
 }
