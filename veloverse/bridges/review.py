@@ -12,7 +12,10 @@ out = Path(args[0])
 west = "--west" in args
 cliff = "--cliff" in args
 river = "--river" in args
-if river:
+stone = "--stone" in args
+if stone:
+    stem, water_z = "StoneRiver", -5
+elif river:
     stem, water_z = "RiverTruss", -5
 elif cliff:
     stem, water_z = "CliffArch", -22
@@ -120,9 +123,16 @@ sun.data.angle = 0.075
 sun.data.color = (1, 0.82, 0.62)
 lamps = []
 profile = json.loads((out / "profile.json").read_text())
-if river or cliff:
-    stations = (-9.6, -3.2, 3.2, 9.6) if river else range(-42, 43, 6)
-    offset, height, power = (2.06, 2.12, 115) if river else (2.42, 1.12, 36)
+if river or cliff or stone:
+    if stone:
+        stations = (-9.9, -4.95, 0, 4.95, 9.9)
+        offset, height, power = 2.53, 0.48, 6
+    elif river:
+        stations = (-9.6, -3.2, 3.2, 9.6)
+        offset, height, power = 2.06, 2.12, 115
+    else:
+        stations = range(-42, 43, 6)
+        offset, height, power = 2.42, 1.12, 36
     for x in stations:
         for s in (-1, 1):
             bpy.ops.object.light_add(type="POINT", location=(x, s * offset, height))
@@ -192,7 +202,15 @@ views = (
         ("soffit", (0, -9, -18), (10, 1, -7), 22),
     ]
 )
-if river:
+if stone:
+    views = [
+        ("day", (-13, -31, 4), (-0.9, 0, -1.55), 36),
+        ("dusk", (8, -32, -1), (0.5, 0, -1.65), 37),
+        ("ride", (-8.9, -0.65, 1.43), (0, -3.5, 0.21), 19),
+        ("lit", (-7.2, -1.2, 1.26), (-2, -2.9, 0.32), 24),
+        ("soffit", (-5.6, -6.5, -4.45), (0.5, 0, -1.95), 21),
+    ]
+elif river:
     views = [
         ("day", (-17, -24, 6), (-1, 0, -1.25), 35),
         ("dusk", (-16, -18, 1.8), (-2, 0, -1.05), 27),

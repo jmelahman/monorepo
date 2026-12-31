@@ -11,9 +11,10 @@ from scipy.ndimage import gaussian_filter  # ty: ignore[unresolved-import]
 out = Path(sys.argv[1])
 cliff = sys.argv[2:] == ["--cliff"]
 river = sys.argv[2:] == ["--river"]
+stone = sys.argv[2:] == ["--stone"]
 west = sys.argv[3:] == ["--west"]
-if cliff or river:
-    half, elevation = (10, 5) if river else (48, 22)
+if cliff or river or stone:
+    half, elevation = (10, 5) if river or stone else (48, 22)
     profile = [[x, 0, elevation] for x in range(-half, half + 1)]
     (out / "profile.json").write_text(json.dumps(profile))
 else:

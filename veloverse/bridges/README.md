@@ -202,6 +202,32 @@ Macadam each have 2048² colour, OpenGL normal and ORM maps.
 
 ## Phase 1 · Saltwind Strand river (asset only, not installed)
 
+**StoneRiver** is the current choice. Repeat the Pacific notch recipe with
+**KIT=stone_river** and **FLAG=--stone** before setting OUT. For later
+two-stage import use OC_STONE_RIVER and import_stone_river.py, targeting
+/Game/World/Bridges/StoneRiver. Do not overlay RiverTruss or a generated deck.
+
+Centre at plan Y=2420, Z=5 with local +X along the route. The flat riding
+surface ends at ±10 m: 3.50 m macadam plus two flush 0.75 m dressed stone
+shoulders. Beyond the 65 mm curb, a 35 mm deep top rail at Z=1.04 m and
+four 8 mm bronze-tone cables leave about 90% of the rail open. The 55 mm
+posts stand 2.475 m apart at Y=±2.68. Every other post has a hooded marker;
+only the glow surfaces and hardware ship. Review lights: X=0, ±4.95, ±9.9,
+Y=±2.53, Z=0.48, in local metres.
+
+The arch has a 16 m chord and 3 m rise. Its dressed ring broadens towards
+both springs. Allow **26 × 10.2 m** overall for the flared, descending wing
+walls beyond the joints. Foundations reach plan Z=−5 m; verify riverbed
+cover and fit banks at integration. The stills use water at plan Z=0 and
+intentionally omit the banks and approaches.
+
+LOD0/1/2: **5,924 / 2,120 / 1,168 triangles**, 455 / 164 / 90 closed solids.
+Each reimport passed 123 deck rays (maximum error <0.0005 mm) and 123 upward
+3 m clearance rays. Ashlar, Freestone, Tide and Macadam each have 2048²
+colour, OpenGL normal and ORM maps.
+
+### Superseded timber alternative
+
 Repeat the Pacific notch recipe with **KIT=river_truss** and **FLAG=--river**
 before setting OUT. Use OC_RIVER_TRUSS and import_river_truss.py for a
 later two-stage import into /Game/World/Bridges/RiverTruss.
