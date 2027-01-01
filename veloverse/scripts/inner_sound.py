@@ -119,6 +119,7 @@ def place(lib, src, water):
         lib.assets.save_loaded_asset(mesh, False)
         actor = lib.mesh_actor(mesh, label=name, folder="Sea", materials={0: water})
         actor.set_actor_enable_collision(False)
+        import_jade_falls.out_of_field(actor)
         actor.set_editor_property("is_spatially_loaded", False)
         yield 10
 

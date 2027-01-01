@@ -313,6 +313,13 @@ def build(lib, src, meshes=True):
 # --- placement ------------------------------------------------------------------------------
 
 
+def out_of_field(actor):
+    """Keep a very large mesh out of Lumen's distance field. It gets at most 128 steps a side, so
+    the rock's are 3 m and the upper river's 13 m: they swallow the cliff's face, every light probe
+    before it counts as hidden, and at Medium the rock goes dark blue."""
+    actor.static_mesh_component.set_editor_property("affect_distance_field_lighting", False)
+
+
 def place(lib, site):
     """The kit in the open level, true to scale: every mesh has its origin at the plunge pool,
     which is the surveyed audio anchor, and its axes along the world's."""
@@ -327,6 +334,7 @@ def place(lib, site):
         # The streamer judges a texture by UV0 alone, so it would load too few mips for the grain.
         if name in ROCK:
             part.set_editor_property("force_mip_streaming", True)
+            out_of_field(actor)
         if name in WATER:
             actor.set_actor_enable_collision(False)
             part.set_cast_shadow(False)

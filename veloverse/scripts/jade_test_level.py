@@ -106,6 +106,7 @@ def build(level):
         lib.assets.save_loaded_asset(mesh, False)
         actor = lib.mesh_actor(mesh, label=name, folder="Sea", materials={0: water})
         actor.set_actor_enable_collision(False)
+        import_jade_falls.out_of_field(actor)
     site = json.loads((src / "sites.json").read_text())["landmarks"][0]
     import_jade_falls.place(lib, site)
     level.save(world)
