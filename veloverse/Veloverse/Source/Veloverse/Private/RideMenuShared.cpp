@@ -552,7 +552,7 @@ void URideMenu::PaintShareRoute(FPaintContext& C) const
 	if (S)
 	{
 		Stat(P, PicX, StatsY, U::Number(U::Long(S->Km * 1000.0), 1), U::LongUnit(), TEXT("Distance"), 30.f);
-		Stat(P, PicX + PicW * 0.28f, StatsY, Thousands(U::Height(S->Climb)), U::HeightUnit(), TEXT("Climbing"), 30.f);
+		Stat(P, PicX + PicW * 0.28f, StatsY, Thousands(U::Height(S->Forward.Climb)), U::HeightUnit(), TEXT("Climbing"), 30.f);
 		Stat(P, PicX + PicW * 0.56f, StatsY, FString::FromInt(Cr.Stops.Num()), TEXT(""), TEXT("Stops"), 30.f);
 		Stat(P, PicX + PicW * 0.78f, StatsY, Cr.bLoop ? TEXT("Loop") : TEXT("One way"), TEXT(""), TEXT("Format"), 26.f);
 	}

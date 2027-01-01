@@ -6,8 +6,10 @@ from pathlib import Path
 import gltf_writer
 import numpy as np
 import road_mesh
+import shapely
 from make_v2_1 import OUT
 from scipy.spatial import cKDTree
+from v2_1 import baths
 from v2_1.roads import HALF, SUMMITS, ride_info
 from v2_1.terrain import HALF as ORIGIN
 from v2_1.terrain import SIZE, STEP, sample, smooth
@@ -78,6 +80,42 @@ def water(out, jade, lake):
     mesh.write(out / "Crater.gltf")
 
 
+# Horizontal crown budgets at the fitted heights (20 m oak/fir, 17 m maple).
+# Apply after drawing the scale so culling never rerolls the rest of the forest.
+CROWN = {"beech": 12, "birch": 10, "pine": 7}
+
+
+def clear_trees(trees, spec, sites):
+    """Reserve the final wearing course, whole pads and bridge reveals in plan metres."""
+    if not trees:
+        return []
+    network = spec["network"]
+    corridors = []
+    for edge in network["roads"] + network["turns"]:
+        p = np.asarray(edge["xyz"])[:, :2]
+        # Short pieces keep the spatial index local, even on switchbacks.
+        corridors.extend(shapely.LineString(p[i : i + 17]) for i in range(0, len(p) - 1, 16))
+    corridors.extend(shapely.Polygon(j["curb"]) for j in spec["junctions"].values())
+    for site in sites["bridges"]:
+        if site["asset"] not in ("CliffArch", "StoneRiver"):
+            continue
+        a = np.radians(site["yaw_deg"])
+        axis = np.array([np.cos(a), np.sin(a)])
+        centre = np.array(site["xyz"][:2])
+        ends = centre + np.array([[-1], [1]]) * axis * site["span_m"] / 2
+        # Keep both approaches open down the inlet, not a circular clearing.
+        corridors.append(shapely.LineString(ends).buffer(9, cap_style="square"))
+        if site["asset"] == "CliffArch":
+            # Seaward sight triangle from the surveyed #1492 overlook to both abutments.
+            corridors.append(shapely.Polygon([*ends, centre - axis * 60 + axis[::-1] * [46, -46]]))
+    xy = np.array([row[1:3] for row in trees]) / 100
+    reach = np.array([CROWN[row[0]] * row[5] for row in trees]) + HALF + 0.5
+    _, distance = shapely.STRtree(corridors).query_nearest(
+        shapely.points(xy), return_distance=True, all_matches=False
+    )
+    return [row for row, keep in zip(trees, distance > reach, strict=True) if keep]
+
+
 def scatter(out, spec, sites, jade):
     def grid(name):
         return np.fromfile(out / f"{name}.r8", "u1").reshape(SIZE, SIZE)
@@ -104,6 +142,8 @@ def scatter(out, spec, sites, jade):
         for (x, y), alt in zip(xy, z, strict=True)
         if 8 < alt < 315
     ]
+    trees = clear_trees(trees, spec, sites)
+    trees = baths.clear_trees(trees)
     print(len(trees), "trees")
     (out / "trees.json").write_text(json.dumps(trees))
 

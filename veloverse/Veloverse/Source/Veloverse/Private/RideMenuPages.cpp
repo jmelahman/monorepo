@@ -887,9 +887,13 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			        bOn ? WithAlpha(C.Accent, 0.12f) : WithAlpha(Night, 0.55f + 0.2f * L));
 			P.Border(Margin, Y, ListW, CardH, 12.f, bOn ? WithAlpha(C.Accent, 0.7f) : InkA(0.1f + 0.14f * L));
 			P.Text(Margin + 22.f, Y + 38.f, P.Fit(S->Title, P.Font("Bold", 20.f), TextMaxW), P.Font("Bold", 20.f), Ink);
-			const FString Sub = FString::Printf(TEXT("%s · %s %s climbing%s"), *U::Distance(S->Km * 1000.0),
-			                                    *Thousands(U::Height(S->Climb)), U::HeightUnit(),
-			                                    S->bClosed ? TEXT("") : TEXT(" · one way"));
+			const auto& CardGrades = bOn && bPendingReverse ? S->Reverse : S->Forward;
+			const FString Dist = U::Distance(S->Km * 1000.0);
+			const FString Gain = Thousands(U::Height(CardGrades.Climb));
+			const FString Sub = bInnerSoundDiagram && !S->bClosed
+			    ? FString::Printf(TEXT("%s · +%s %s · one way"), *Dist, *Gain, U::HeightUnit())
+			    : FString::Printf(TEXT("%s · %s %s climbing%s"), *Dist, *Gain, U::HeightUnit(),
+			                      S->bClosed ? TEXT("") : TEXT(" · one way"));
 			P.Text(Margin + 22.f, Y + 66.f, P.Fit(Sub, P.Font("Medium", 15.f), TextMaxW), P.Font("Medium", 15.f), Muted);
 			DrawMiniElevation(S, bOn);
 			C.Ring(Key, Margin, Y, ListW, CardH, 12.f);
@@ -1007,9 +1011,11 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	// keeping the tall 156 px elevation profile intact below the map.
 	const float TitleSz = FMath::Clamp(DetailW * 0.056f, 40.f, 64.f);
 	P.Text(DetailX - 4.f, 186.f, P.Fit(S->Title, P.Serif(TitleSz), DetailW), P.Serif(TitleSz), C.Accent);
-	if (!S->Blurb.IsEmpty())
+	const auto& Grades = bPendingReverse ? S->Reverse : S->Forward;
+	const FString& Blurb = M->PreviewTrack(Pawn, Chosen)->Blurb;
+	if (!Blurb.IsEmpty())
 	{
-		P.Wrap(DetailX, 224.f, FMath::Min(1100.f, DetailW), 24.f, S->Blurb, P.Font("Medium", 17.f), Soft, 2);
+		P.Wrap(DetailX, 224.f, FMath::Min(1100.f, DetailW), 24.f, Blurb, P.Font("Medium", 17.f), Soft, 2);
 	}
 
 	// The map: every route faint, this one in its islands' colours.
@@ -1017,8 +1023,8 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	const float MapX = DetailX, MapY = 264.f;
 	const float MapMaxW = FMath::Clamp((DetailW - ColGapDetail) * 0.49f, 220.f, 567.f);
 	const float K = FMath::Min(MapMaxW / FMath::Max(MapWidth, 1.f), 484.f / FMath::Max(MapHeight, 1.f));
-	const float Mw = MapTexture ? MapWidth * K : MapMaxW;
-	const float Mh = MapTexture ? MapHeight * K : 484.f;
+	const float Mw = (MapTexture || bInnerSoundDiagram) ? MapWidth * K : MapMaxW;
+	const float Mh = (MapTexture || bInnerSoundDiagram) ? MapHeight * K : 484.f;
 	if (MapTexture)
 	{
 		MapBrush.OutlineSettings = FSlateBrushOutlineSettings(16.f * P.S);
@@ -1029,7 +1035,10 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	else
 	{
 		C.Panel(MapX, MapY, Mw, Mh);
-		P.Text(MapX + Mw * 0.5f, MapY + Mh * 0.5f + 6.f, TEXT("No map yet"), P.Font("Medium", 16.f), Muted, EAlign::Centre);
+		if (!bInnerSoundDiagram)
+		{
+			P.Text(MapX + Mw * 0.5f, MapY + Mh * 0.5f + 6.f, TEXT("No map yet"), P.Font("Medium", 16.f), Muted, EAlign::Centre);
+		}
 	}
 	auto ToMap = [&](const TArray<FVector2f>& Points)
 	{
@@ -1040,7 +1049,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		}
 		return Out;
 	};
-	if (MapTexture && MapScale > 0.f)
+	if ((MapTexture || bInnerSoundDiagram) && MapScale > 0.f)
 	{
 		for (const FRouteSurvey& Other : Surveys)
 		{
@@ -1152,9 +1161,9 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	const float Dx = MapX + Mw + ColGapDetail, Dw = FMath::Max(RightEdge - Dx, 220.f);
 	const float StatSz = FMath::Clamp(Dw * 0.068f, 24.f, 38.f);
 	Stat(P, Dx, 304.f, U::Number(U::Long(S->Km * 1000.0), 1), U::LongUnit(), TEXT("Distance"), StatSz);
-	Stat(P, Dx + Dw * 0.25f, 304.f, Thousands(U::Height(S->Climb)), U::HeightUnit(), TEXT("Climbing"), StatSz);
+	Stat(P, Dx + Dw * 0.25f, 304.f, Thousands(U::Height(Grades.Climb)), U::HeightUnit(), TEXT("Climbing"), StatSz);
 	Stat(P, Dx + Dw * 0.50f, 304.f, Thousands(U::Height(S->Highest)), U::HeightUnit(), TEXT("Highest"), StatSz);
-	Stat(P, Dx + Dw * 0.75f, 304.f, FString::Printf(TEXT("%.1f"), S->MaxGrade), TEXT("%"), TEXT("Max grade"), StatSz);
+	Stat(P, Dx + Dw * 0.75f, 304.f, FString::Printf(TEXT("%.1f"), Grades.MaxGrade), TEXT("%"), TEXT("Max 100 m"), StatSz);
 	Label(P, Dx, 378.f, TEXT("Regions")); // "Regions", not "Islands" (the user, 30 Nov)
 	float Bx = Dx;
 	for (const TPair<FString, float>& Share : Shares)
@@ -1658,10 +1667,10 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		}
 	}
 	Label(P, Ex, Ey - 16.f, TEXT("Elevation"));
-	if (S->AvgClimbGrade > 0.1f)
+	if (Grades.AvgClimbGrade > 0.1f)
 	{
 		P.Text(RightEdge, Ey - 16.f,
-		       FString::Printf(TEXT("AVG CLIMB %.1f%% · MAX %.1f%%"), S->AvgClimbGrade, S->MaxGrade),
+		       FString::Printf(TEXT("100 m · AVG CLIMB %.1f%% · MAX %.1f%%"), Grades.AvgClimbGrade, Grades.MaxGrade),
 		       P.Font("Bold", 13.f, 0.12f), Muted, EAlign::Right);
 	}
 }

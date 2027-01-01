@@ -308,7 +308,8 @@ URideTrack* URideTrack::Reversed(UObject* Outer) const
 {
 	URideTrack* T = NewObject<URideTrack>(Outer);
 	T->Title = Title + TEXT(" (Reverse)");
-	T->Blurb = Blurb;
+	T->Blurb = ReverseBlurb.IsEmpty() ? Blurb : ReverseBlurb;
+	T->ReverseBlurb = Blurb;
 	T->Step = Step;
 	T->bClosed = bClosed;
 	T->KeepLeft = KeepLeft;

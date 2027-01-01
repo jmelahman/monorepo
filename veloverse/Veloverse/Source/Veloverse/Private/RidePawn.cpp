@@ -645,6 +645,14 @@ void ARidePawn::BeginPlay()
 		Routes.Add(Track);
 		if (LevelPackage == TEXT("/Game/World/L_World") || LevelPackage == TEXT("/Game/World_v2/L_World_v2"))
 			BuildVaelCave();
+		if (LevelPackage == TEXT("/Game/World_v2/L_World_v2"))
+		{
+			// NS sinter shelf and sightlines. The shared landscape grass map knows nothing
+			// about this fault. Key the one local exclusion to this pawn until EndPlay.
+			CaveGrassBoxes.Emplace(this);
+			ALandscapeProxy::AddExclusionBox(CaveGrassBoxes.Last(),
+			    FBox(FVector(-264100, -317300, 2500), FVector(-257700, -314200, 3200)));
+		}
 		for (const TSoftObjectPtr<URideTrack>& Other : Track->Routes)
 		{
 			if (URideTrack* Loaded = Other.LoadSynchronous(); Loaded && Loaded->Length() > 0.f)
@@ -675,7 +683,10 @@ void ARidePawn::BeginPlay()
 		// The route chosen last, kept through "Back to the start", which reloads the level; else
 		// -RideRoute=TITLE.
 		FString Wanted = ChosenRoute;
-		FParse::Value(FCommandLine::Get(), TEXT("RideRoute="), Wanted);
+		if (Wanted.IsEmpty())
+		{
+			FParse::Value(FCommandLine::Get(), TEXT("RideRoute="), Wanted);
+		}
 		// A reversed route is chosen by its own title plus " (Reverse)", as Reversed() names it.
 		const FString ReverseTag = TEXT(" (Reverse)");
 		const bool bWantReversed = Wanted.EndsWith(ReverseTag, ESearchCase::IgnoreCase);
@@ -1417,6 +1428,9 @@ void ARidePawn::EndPlay(const EEndPlayReason::Type Reason)
 	for (const FWeakObjectPtr& Bay : CaveGrassBoxes)
 		ALandscapeProxy::RemoveExclusionBox(Bay);
 	CaveGrassBoxes.Reset();
+	for (UObject* Key : InnerRoadGrassBoxes)
+		ALandscapeProxy::RemoveExclusionBox(Key);
+	InnerRoadGrassBoxes.Reset();
 	if (GActiveRidePawn.Get() == this)
 	{
 		GActiveRidePawn.Reset();
@@ -1727,7 +1741,8 @@ void ARidePawn::UseGrassReach()
 void ARidePawn::ReadCommandLine()
 {
 	const TCHAR* Line = FCommandLine::Get();
-	bStartGiven = FParse::Value(Line, TEXT("RideStart="), StartMetres);
+	const bool bUseLaunchStart = ChosenRoute.IsEmpty() && ChosenStart < 0.f;
+	bStartGiven = bUseLaunchStart && FParse::Value(Line, TEXT("RideStart="), StartMetres);
 	// For stills of the bike from aside: the look swung this far (degrees, + right). Past 45 it
 	// stays put, as a free look held away does.
 	if (float Yaw = 0.f; FParse::Value(Line, TEXT("RideLookYaw="), Yaw))
@@ -1760,7 +1775,7 @@ void ARidePawn::ReadCommandLine()
 		UE_LOG(LogTemp, Display, TEXT("RIDE arms tilt %.0f"), ArmsTilt);
 	}
 	FString From;
-	if (FParse::Value(Line, TEXT("RideFrom="), From))
+	if (bUseLaunchStart && FParse::Value(Line, TEXT("RideFrom="), From))
 	{
 		for (const FStart& Each : Starts())
 		{

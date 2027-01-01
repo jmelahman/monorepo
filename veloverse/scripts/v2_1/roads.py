@@ -78,10 +78,8 @@ def ride_info(key, path):
         max_up_50m_pct=up,
         max_down_50m_pct=down,
         cave=cave,
-        blurb=(
-            f"Forward: {length / 1000:.1f} km, {gain:.0f} m gain. "
-            f"Max 50 m: {up:.1f}% up, {down:.1f}% down. {sky}."
-        ),
+        blurb=f"{sky}. Max 50 m: {up:.1f}% up, {down:.1f}% down.",
+        reverse_blurb=f"{sky}. Max 50 m: {down:.1f}% up, {up:.1f}% down.",
     )
 
 

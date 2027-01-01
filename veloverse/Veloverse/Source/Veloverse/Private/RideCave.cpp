@@ -2,6 +2,7 @@
 // custom turns, the tour and the reverse loop all see exactly the same bore.
 #include "RidePawn.h"
 #include "RideTrack.h"
+#include "InnerRoadGrass.h"
 #include "Engine/StaticMesh.h"
 #include "LandscapeProxy.h"
 #include "Components/PointLightComponent.h"
@@ -54,6 +55,45 @@ void ARidePawn::BuildVaelCave()
 	if (!Graph)
 		return;
 	const bool bInner = UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName()) == TEXT("/Game/World_v2/L_World_v2");
+	if (bInner)
+	{
+		// The shared foliage materials sample v1's road map. Exclude landscape grass
+		// locally instead: short overlapping boxes follow every fitted link and turn.
+		auto Clear = [&](const TCHAR* Kind, int Index, int First, int Count, bool bReverse)
+		{
+			if (!Veloverse::InnerRoadGrass::ValidRange(First, Count, Graph->NetPoints.Num()))
+			{
+				UE_LOG(LogTemp, Warning, TEXT("RIDE skipping Inner Sound %s[%d]: First=%d Count=%d NetPoints=%d"),
+				       Kind, Index, First, Count, Graph->NetPoints.Num());
+				return;
+			}
+			if (bReverse)
+				return;
+			const int Last = First + Count - 1;
+			for (int Begin = First; Begin < Last;)
+			{
+				FBox Bay(ForceInit);
+				const int End = Veloverse::InnerRoadGrass::BayEnd(Begin, Last);
+				for (int J = Begin; J <= End; ++J)
+					Bay += Graph->NetPoints[J];
+				Begin = End;
+				// 2.25 m half width plus 1.75 m for overhanging shrubs and rocks.
+				UObject* Key = NewObject<UInnerRoadGrassKey>(this);
+				InnerRoadGrassBoxes.Add(Key);
+				ALandscapeProxy::AddExclusionBox(Key, Bay.ExpandBy(400.));
+			}
+		};
+		for (int I = 0; I < Graph->NetRoads.Num(); ++I)
+		{
+			const auto& Link = Graph->NetRoads[I];
+			Clear(TEXT("road"), I, Link.First, Link.Count, false);
+		}
+		for (int I = 0; I < Graph->NetTurns.Num(); ++I)
+		{
+			const auto& Turn = Graph->NetTurns[I];
+			Clear(TEXT("turn"), I, Turn.First, Turn.Count, Turn.FromRoad >= Turn.ToRoad);
+		}
+	}
 	const auto* Road = Graph->NetRoads.FindByPredicate([bInner](const FRideNetRoad& R)
 	{
 		if (bInner)
@@ -65,6 +105,9 @@ void ARidePawn::BuildVaelCave()
 	int Start = 1820; // v1: one-metre samples from the snapped VAEL_W mouth
 	if (bInner)
 	{
+		// Clear already diagnosed a malformed F-J road. Do not scan it for portals.
+		if (!Veloverse::InnerRoadGrass::ValidRange(Road->First, Road->Count, Graph->NetPoints.Num()))
+			return;
 		// Resolve both portals after junction trimming; fail open on a stale survey.
 		auto Station = [&](const TCHAR* Key) -> int
 		{
@@ -76,7 +119,7 @@ void ARidePawn::BuildVaelCave()
 			return INDEX_NONE;
 		};
 		Start = Station(TEXT("PortalA"));
-		if (Start < 5 || Station(TEXT("PortalB")) != Start + Span)
+		if (Start < 5 || Start >= Road->Count - Span - 5 || Station(TEXT("PortalB")) != Start + Span)
 			return;
 	}
 	if (Road->Count <= Start + Span + 5)

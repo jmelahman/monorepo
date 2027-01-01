@@ -2995,6 +2995,8 @@ def _track(asset, centre, ride, info, others=(), network=None, network_ref=None)
         t.set_editor_property("closed", ride["closed"])
         t.set_editor_property("title", ride["title"])
         t.set_editor_property("blurb", ride["blurb"])
+        if INNER_SOUND:
+            t.set_editor_property("reverse_blurb", ride.get("reverse_blurb", ""))
         t.set_editor_property("weather", [])
         # Snap each region transition onto its nearest named road-graph node.
         runs = []

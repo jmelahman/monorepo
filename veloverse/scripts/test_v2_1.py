@@ -1,5 +1,8 @@
 """Small checks of the Phase 1 inputs; no build or live world required."""
 
+import shlex
+from pathlib import Path
+
 import pytest
 
 np = pytest.importorskip("numpy")
@@ -130,3 +133,54 @@ def test_fitted_circuits_and_picker():
         assert ride["km"] == pytest.approx(km, abs=0.1)
         assert ride["ascent_m"] == pytest.approx(gain, abs=1)
         assert max(ride["max_up_50m_pct"], ride["max_down_50m_pct"]) < 3
+
+    assert len(rides) == len({r["title"] for r in rides.values()}) == 21
+    assert sum(r["closed"] for r in rides.values()) == 19
+    assert rides["MU"]["title"] == "Crown Summit"
+    assert rides["NQ"]["title"] == "Caldera Rim"
+    for key, ride in rides.items():
+        path = np.asarray(spec["routes"][key])
+        reverse = roads.ride_info(key, path[::-1])
+        assert reverse["blurb"] == ride["reverse_blurb"]
+        if ride["closed"]:
+            assert reverse["ascent_m"] == pytest.approx(ride["ascent_m"])
+        else:
+            assert reverse["ascent_m"] < 1
+
+    # Unreal silently falls back to All coast for a stale -RideRoute title.
+    by_title = {r["title"]: spec["routes"][r["key"]] for r in rides.values()}
+    for line in Path(__file__).with_name("inner_stills.sh").read_text().splitlines():
+        if not line.startswith("shot upland "):
+            continue
+        _, _, name, start, title, camera, _ = shlex.split(line)
+        point = np.asarray(by_title[title][int(start)])
+        if name == "moor_tors":
+            assert np.linalg.norm(point[:2] - np.fromstring(camera, sep=",")[:2]) < 0.5
+
+
+def test_tree_clearance_uses_fitted_links_turns_pads_and_scaled_crowns():
+    dress = pytest.importorskip("dress_v2_1")
+    spec = dict(
+        network=dict(
+            roads=[dict(xyz=[[0, 0, 0], [100, 0, 0]])],
+            turns=[dict(xyz=[[100, 0, 0], [120, 20, 0]])],
+        ),
+        junctions={"J": dict(curb=[[120, 0], [150, 0], [150, 30], [120, 30]])},
+    )
+    sites = dict(bridges=[dict(asset="CliffArch", xyz=[50, 0, 0], yaw_deg=0, span_m=20)])
+
+    def oak(x, y, s=1):
+        return ["beech", x * 100, y * 100, 0, 0, s]
+
+    trees = [
+        oak(15, 13),
+        oak(15, 13, 0.7),
+        oak(110, 16),
+        oak(140, 20),
+        oak(0, -40),
+        oak(50, 22),
+        oak(50, 35),
+    ]
+    expected = [trees[1], trees[-1]]
+    for _ in range(2):
+        assert dress.clear_trees(trees, spec, sites) == expected

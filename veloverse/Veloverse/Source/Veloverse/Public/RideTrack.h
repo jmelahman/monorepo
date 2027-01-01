@@ -80,6 +80,8 @@ public:
 	// What the start screen calls the route, and a line about it. Empty in older tracks.
 	UPROPERTY(EditAnywhere) FString Title;
 	UPROPERTY(EditAnywhere) FString Blurb;
+	// Optional direction-specific description; legacy routes use Blurb both ways.
+	UPROPERTY(EditAnywhere) FString ReverseBlurb;
 	// The level's other routes, on its default track (DA_RideTrack) only: the start screen offers
 	// this track and then these, and -RideRoute=TITLE picks one by its title.
 	UPROPERTY(EditAnywhere) TArray<TSoftObjectPtr<URideTrack>> Routes;

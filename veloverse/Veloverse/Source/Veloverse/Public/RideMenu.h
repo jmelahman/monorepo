@@ -15,6 +15,7 @@
 #include "MapDef.h"
 #include "RaceMenu.h"
 #include "RideRecord.h"
+#include "RouteGrades.h"
 #include "Styling/SlateBrush.h"
 #include "Workout.h"
 #include "RideMenu.generated.h"
@@ -217,8 +218,9 @@ private:
 	struct FRouteSurvey
 	{
 		TWeakObjectPtr<const URideTrack> Track;
-		FString Title, Blurb;
-		float Km = 0.f, Climb = 0.f, Highest = 0.f, MaxGrade = 0.f, AvgClimbGrade = 0.f;
+		FString Title;
+		float Km = 0.f, Highest = 0.f;
+		Veloverse::FRouteGrades Forward, Reverse;
 		TArray<float> Heights;                 // metres, evenly along the route
 		TArray<TPair<float, FString>> Islands; // where each island's stretch starts, as shares of the route
 		TArray<FVector2f> Map;                 // the road in map pixels
@@ -235,6 +237,7 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTexture2D> MapTexture;
 	mutable FSlateBrush MapBrush;
 	FString LoadedMapId;
+	bool bInnerSoundDiagram = false;
 	float MapScale = 0.f, MapX0 = 0.f, MapY0 = 0.f, MapWidth = 1232.f, MapHeight = 1130.f;
 	TMap<FString, FVector2f> MapLabels;
 	void ReadMap();

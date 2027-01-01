@@ -10,6 +10,7 @@
 #include "Engine/GameViewportClient.h"
 #include "HAL/IConsoleManager.h"
 #include "Engine/Texture2D.h"
+#include "Engine/World.h"
 #include "Framework/Application/SlateApplication.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
@@ -1455,6 +1456,17 @@ void URideMenu::ReadMap()
 	MapLabels.Reset();
 	MapTexture = nullptr;
 	MapScale = 0.f;
+	// This isolated level has no registered menu artwork. Project the routes onto its
+	// own 12 km square instead of showing the production islands under them.
+	bInnerSoundDiagram = GetWorld() && UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName()) ==
+	                                       TEXT("/Game/World_v2/L_World_v2");
+	if (bInnerSoundDiagram)
+	{
+		MapWidth = MapHeight = 1200.f;
+		MapX0 = MapY0 = 600.f;
+		MapScale = 0.001f; // pixels per cm
+		return;
+	}
 	const FString ContentDir = FPaths::ProjectContentDir();
 	if (!Map.MenuMapJson || !Map.MenuMapJson[0] || !Map.MenuMapImage || !Map.MenuMapImage[0])
 	{
@@ -1521,29 +1533,12 @@ void URideMenu::SurveyRoutes()
 			? FPackageName::GetShortName(
 				  FPackageName::GetLongPackagePath(Track->GetOutermost()->GetName()).LeftChop(5 /* "/Ride" */))
 			: Track->Title;
-		S.Blurb = Track->Blurb;
 		S.bClosed = Track->bClosed;
 		const float Length = Track->Length();
 		S.Km = Length / 100000.f;
-		for (float At = 1000.f; At < Length; At += 1000.f)
-		{
-			S.Climb += FMath::Max(0.f, Track->Height(At) - Track->Height(At - 1000.f)) / 100.f;
-		}
-		// Sustained max grade & average uphill grade over 100 m windows (10000 cm) so single-vertex
-		// seam kinks don't inflate the displayed max grade.
-		double ClimbGradeSum = 0.0;
-		int32 ClimbGradeCount = 0;
-		for (float At = 10000.f; At < Length; At += 5000.f)
-		{
-			const float GradePct = (Track->Height(At) - Track->Height(At - 10000.f)) / 10000.f * 100.f;
-			S.MaxGrade = FMath::Max(S.MaxGrade, GradePct);
-			if (GradePct >= 1.0f)
-			{
-				ClimbGradeSum += GradePct;
-				++ClimbGradeCount;
-			}
-		}
-		S.AvgClimbGrade = ClimbGradeCount > 0 ? static_cast<float>(ClimbGradeSum / ClimbGradeCount) : 0.f;
+		const auto Height = [Track](float At) { return Track->Height(At); };
+		S.Forward = Veloverse::SurveyGrades(Length, Height, false);
+		S.Reverse = Veloverse::SurveyGrades(Length, Height, true);
 		constexpr int32 Columns = 240;
 		for (int32 I = 0; I < Columns; ++I)
 		{
@@ -1555,7 +1550,7 @@ void URideMenu::SurveyRoutes()
 		{
 			const Veloverse::FMapDef& Map = CurrentMap();
 			const FString Island =
-			    IslandColour(Stretch.Name, Map) == Muted ? FString(UTF8_TO_TCHAR(Map.FallbackRegion)) : Stretch.Name;
+			    !bInnerSoundDiagram && IslandColour(Stretch.Name, Map) == Muted ? FString(UTF8_TO_TCHAR(Map.FallbackRegion)) : Stretch.Name;
 			if (S.Islands.Num() == 0 || S.Islands.Last().Value != Island)
 			{
 				S.Islands.Add({FMath::Clamp(Stretch.Metres * 100.f / Length, 0.f, 1.f), Island});

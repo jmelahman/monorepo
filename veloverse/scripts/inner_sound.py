@@ -4,6 +4,7 @@ import json
 import math
 from pathlib import Path
 
+import inner_baths
 import unreal  # ty: ignore[unresolved-import]
 import world_bridges
 import world_landmarks
@@ -124,6 +125,7 @@ def place(lib, src, water):
                 if error > 1:
                     raise RuntimeError("FallsWater pool missed the surveyed audio anchor")
         yield 5
+    yield from inner_baths.place(lib, src)
     for name in ("Headwater", "Estuary", "Crater"):
         mesh = next(
             a
@@ -161,7 +163,7 @@ def sweep(world, src):
             i = min(range(len(line)), key=lambda j: math.dist(line[j], site["xyz"]))
             n = round(site.get("span_m", 50) / 2) + 4
             checks.append((site["asset"], line[i - n : i + n + 1]))
-    for k in ("BA", "FJ", "JF", "NQ", "RJ", "FM", "MU"):
+    for k in ("BA", "FJ", "JF", "NQ", "RJ", "FM", "MU", "NS"):
         checks.append((k, lines[k]))
     failures = []
     for name, line in checks:

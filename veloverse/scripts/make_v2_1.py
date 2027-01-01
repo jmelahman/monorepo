@@ -5,7 +5,7 @@ import shutil
 from pathlib import Path
 
 import numpy as np
-from v2_1 import atlas, review, roads, terrain
+from v2_1 import atlas, baths, review, roads, terrain
 
 OUT = Path.home() / ".cache/veloverse/world_gen/v2_1"
 
@@ -33,10 +33,12 @@ def main():
     )
     h = terrain.grade(h, coast, rough, lake, lines, placements["bridges"])
     h = terrain.carve(h, river, placements["bridges"])
+    baths.cut(h, lines["NS"])
     q = np.rint(h / 0.04) + 32768
     assert q.min() >= 0 and q.max() <= 65535
     q.astype("<u2").tofile(OUT / "height.r16")
     h = (q - 32768) * 0.04
+    baths.write(OUT, h)
     layers = terrain.masks(
         h,
         terrain.full(rough),

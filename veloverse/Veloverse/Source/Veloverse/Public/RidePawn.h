@@ -50,6 +50,13 @@ class FExposureWatch;
 class STextBlock;
 class SBorder;
 
+// One lightweight identity per landscape exclusion; UObject itself is abstract.
+UCLASS(Transient)
+class UInnerRoadGrassKey : public UObject
+{
+	GENERATED_BODY()
+};
+
 // Where the camera rides. Eyes: the rider's, with the body's motion (a line that wanders across the
 // lane and takes the inside of bends, the lean into them, the pedalling and the pull of a surge).
 // Cockpit: the same over the bike's bars. Chase: behind the bike. Steady (named Dolly in the HUD, 15 Nov): the eyes on rails, none
@@ -108,6 +115,8 @@ public:
 	TArray<FVector> CaveSpine;
 	TWeakObjectPtr<UProceduralMeshComponent> CaveShell;
 	TArray<FWeakObjectPtr> CaveGrassBoxes;
+	// Landscape exclusions are keyed by weak owner; keep the road keys alive until EndPlay.
+	UPROPERTY(Transient) TArray<TObjectPtr<UObject>> InnerRoadGrassBoxes;
 	float CaveCover = 0.f;
 	// The bike seen from behind, on the road under the rider, and its bars seen from the saddle,
 	// fixed to the camera. Each is loaded from its path if it's there (/Game/Rider).
