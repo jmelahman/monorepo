@@ -119,6 +119,19 @@ class Plan:
                 raise ValueError(f"Bad lot: {key} {xy}")
             self.lots.append(poly)
         self.items.append(dict(mesh=key, xyz=[*pos, z], yaw=yaw, scale=scale))
+        if key in ("606_retaining_wall_brick", "606_planter_box"):
+            # The 606 wall's soil is offset onto the deck, 4.62 m above
+            # the stem pivot. Standalone planters have a centred soil bed.
+            wall = key == "606_retaining_wall_brick"
+            bed = xy + axes(yaw)[1] * (0.78 if wall else 0)
+            self.add(
+                "/Game/Megascans/urban/boxwood/SM_boxwood_VarC",
+                bed,
+                z + (4.54 if wall else 0.60),
+                yaw,
+                (2.9, 0.92, 0.68 if wall else 0.85),
+                (0.9, 0.9),
+            )
 
     def slab(self, xy, z, w, d, depth=0.85, yaw=0, paint="concrete"):
         pos = self.origin + xy
@@ -269,13 +282,13 @@ class Plan:
         colour = ["", "_buff", "_grey", "_dark"][index % 4]
         self.add(f"chicago_walkup_15m_{floors}f{colour}", xy, z, yaw)
 
-    def street_tree(self, xy, z, index):
+    def street_tree(self, xy, z, index, scale=0.4):
         self.add(
             "/Game/DZ_Assets/DZ_Trees/Meshes/Maple/SM_Maple_1",
             xy,
             z - 0.15,
             index * 137 % 360,
-            0.4,
+            scale,
             (24, 24),
         )
 
@@ -315,10 +328,12 @@ class Plan:
                     self.lamp(xy - inland * 16.7 + along * 5, z, yaw)
                     self.add("606_planter_box", xy - inland * 11 + along * 5, z, yaw)
             for sign in (-1, 1):
-                station = mid + sign * (count * 8 + 3)
+                station = mid + sign * (count * 8 + 5)
                 z = line[station, 2] + 0.025
-                for depth in (17, 24):
-                    self.street_tree(line[station, :2] + inland * depth, z, station + depth)
+                # Tall pairs screen the blind firewalls from both approaches;
+                # keep smaller maples between the shop windows.
+                for depth, scale in [(17, 0.74), (25, 0.87)]:
+                    self.street_tree(line[station, :2] + inland * depth, z, station + depth, scale)
 
     def rail_trail(self, line):
         # The fitted asphalt stays at grade. Carry the shoulders over the
@@ -344,6 +359,9 @@ class Plan:
         for station in range(70, 529, 17):
             xy = line[station, :2] + [0, -25]
             self.street_tree(xy, self.ground(xy), station)
+        # Frame both entrances to the shop terrace, including the cross street at the bend.
+        for xy in [(-96, -7), (-93, 3), (-101, 11), (-231, -40), (-224, -45), (-212, -42)]:
+            self.street_tree(xy, self.ground(xy), sum(xy), 0.72)
 
     def trails(self):
         hw = self.lines["HW"]
@@ -471,8 +489,8 @@ class Plan:
             1.16,
             span=(1.8, 0.8),
         )
-        for s in (10, 16, 22):
-            self.add("606_planter_box", quay(s, 17), 5.05, basin.YAW)
+        # Keep the sightline from the fork to the first slips open.
+        self.add("606_planter_box", quay(9, 17), 5.05, basin.YAW)
         for x, y in [(-35, -24), (-50, -29), (-65, -34), (22, -17)]:
             self.street_tree((x, y), 5.02, x)
 
@@ -513,9 +531,13 @@ class Plan:
             z = np.interp(s + 1, station[:560], hw[:560, 2]) + 0.025
             lo = min(10.8, np.interp(s, station[:560], hw[:560, :2] @ basin.FRAME[1]) + 7.8)
             self.slab(quay(s + 1, (lo + basin.QUAY) / 2), z, 2, basin.QUAY - lo, 1.2, basin.YAW)
-        for i, s in enumerate([54, 118, 186, 344, 420]):
+        # Mark the stair openings on the upper promenade. Keep the middle
+        # and the channel unrailed so a seated rider sees the water.
+        for i, s in enumerate([54, 118, 186, 344, 420, 466]):
             self.slab(quay(s, 26), 1.58, 35, 10, 8, basin.YAW)
             top = np.interp(s, station[:560], hw[:560, 2]) + 0.025
+            for offset in (-13, -7, 14):
+                self.add(PROPS + "Bollard_1", quay(s + offset, 20), top, span=(0.5, 0.5))
             for j in range(23):
                 self.slab(
                     quay(s - 10, 21.2 + j * 0.4),

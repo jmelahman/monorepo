@@ -87,6 +87,7 @@ def place(lib, src):
             for token in (
                 "SM_TP2_",
                 "CafeTable",
+                "boxwood",
                 "Lamp_",
                 "planter_box",
                 "harbour_cargo",

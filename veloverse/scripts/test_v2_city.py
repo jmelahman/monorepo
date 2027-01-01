@@ -63,6 +63,12 @@ def test_lakefront_repeatable_and_clear(tmp_path):
             city.check_clear(plan.clear, triangle)
     boats = [r["xyz"][:2] for r in plan.items if r["mesh"].startswith("boat_")]
     assert len(boats) >= 20 and terrain.sample(plan.h, np.array(boats)).max() < 0
+    # The quay follows the first straight, and the fairway runs through to the inlet.
+    hw = plan.lines["HW"][:529, :2]
+    distance = city.basin.QUAY - hw @ city.basin.FRAME[1] - city.HALF
+    assert 12 <= distance.min() <= distance.max() <= 25
+    channel = plan.origin + np.array([city.quay(308, t) for t in range(30, 385)])
+    assert terrain.sample(plan.h, channel).max() < -2
 
 
 def test_basin_preserves_road_cells_and_hides_bank():
