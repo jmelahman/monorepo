@@ -9,7 +9,7 @@ import road_mesh
 import shapely
 from make_v2_1 import OUT
 from scipy.spatial import cKDTree
-from v2_1 import atlas, baths, falls
+from v2_1 import atlas, baths, city, falls
 from v2_1.roads import HALF, SUMMITS, metres, ride_info
 from v2_1.terrain import HALF as ORIGIN
 from v2_1.terrain import SIZE, STEP, sample, smooth
@@ -175,6 +175,7 @@ def main(out: Path):
     assert info["asset_root"] == "/Game/World_v2"
     spec, sites = read("routes"), read("placements")
     bridges(out, spec, sites)
+    city.write(out, spec)
     jade = np.array(read("jade")["samples"])
     water(out, jade)
     scatter(out, spec, sites, jade)

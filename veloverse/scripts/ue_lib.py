@@ -418,7 +418,7 @@ class Instances:
             )
         )
 
-    def commit(self, cull=None, shadows=True, materials=None, wpo=None):
+    def commit(self, cull=None, shadows=True, materials=None, wpo=None, always_loaded=False):
         """Builds the components. `cull` is a draw distance in cm; `materials` maps mesh path ->
         {slot: material}. `wpo` is the distance in cm past which the material's world position
         offset (wind) stops being evaluated, or False for none at all."""
@@ -443,6 +443,8 @@ class Instances:
                 label=f"{self.folder.split('/')[-1]}_{mesh.get_name()}",
                 folder=self.folder,
             )
+            if always_loaded:
+                actor.set_editor_property("is_spatially_loaded", False)
             root = subobjects.k2_gather_subobject_data_for_instance(actor)[0]
             params = unreal.AddNewSubobjectParams(
                 parent_handle=root,

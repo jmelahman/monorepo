@@ -1,0 +1,422 @@
+"""Lakefront, in metres east/south of H. All levels are absolute metres above sea."""
+
+import json
+import math
+
+import gltf_writer
+import numpy as np
+import shapely as sh
+from make_features import HARBOUR_CARS, _lay_slabs, parked_car_parts
+from rail_plan import RAIL_PANEL_LEN
+from v2_1.roads import HALF
+from v2_1.terrain import SIZE, sample
+
+# Pin the live imports, never search for the newest (possibly partial) version.
+# gltf_writer POSITION bounds: plan span X/Y and top above pivot, excluding foundations.
+KIT = {
+    "skyline_midrise": ("3f86cfd51a", 29.4, 17.4, 45.27),
+    "skyline_artdeco": ("77f6d8cb4e", 25.4, 25.4, 88.00),
+    "skyline_glass_tower": ("dfa4eb1b6a", 27.4, 23.4, 96.45),
+    "skyline_supertall_stepped": ("7e14eac8fe", 34.5, 34.5, 172.33),
+    "skyline_tapered_braced": ("cb110bff32", 31.7, 23.7, 148.32),
+    "landmark_spire_tower": ("aa682ba6c9", 42.0, 42.0, 280.46),
+    "606_planter_box": ("edd47ba5f8", 3.3, 1.6, 0.81),
+    "606_retaining_wall_brick": ("c30196abef", 6.1, 1.9, 5.20),
+    "lakefront_pavilion": ("b755e83a91", 7.8, 4.5, 3.40),
+    "modern_boathouse": ("7207fcce86", 16.7, 10.5, 7.55),
+    "harbour_market_stall": ("910dafadb1", 4.4, 3.0, 2.83),
+    "harbour_cargo": ("ea2f9f22d1", 3.0, 2.1, 1.93),
+    "harbour_crane": ("edbbd30902", 7.1, 3.3, 6.28),
+    "lighthouse": ("7778272963", 14.9, 10.4, 28.00),
+    "pier_60": ("338756612c", 60.0, 4.8, 4.35),
+    "pier_90": ("913d1a1d39", 90.0, 4.8, 4.35),
+    "boat_launch": ("514ca77ddf", 8.3, 2.9, 3.23),
+    "boat_dinghy": ("730492b628", 4.7, 1.9, 1.00),
+    "boat_trawler": ("157f29a50a", 16.6, 5.4, 10.65),
+    "boat_sloop": ("3de588ad23", 11.0, 3.6, 15.63),
+    "chicago_walkup_15m_4f": ("7f87cbaa6b", 15.6, 15.1, 16.18),
+    "chicago_walkup_15m_4f_buff": ("5f1e6bad06", 15.6, 15.1, 16.18),
+    "chicago_walkup_15m_4f_grey": ("a1e0372bc7", 15.6, 15.1, 16.18),
+    "chicago_walkup_15m_4f_dark": ("07f35d718e", 15.6, 15.1, 16.18),
+    "chicago_walkup_15m_5f": ("df7cbd3389", 15.6, 15.6, 19.43),
+    "chicago_walkup_15m_5f_buff": ("12aa0bc484", 15.6, 15.6, 19.43),
+    "chicago_walkup_15m_5f_grey": ("9132851267", 15.6, 15.6, 19.43),
+    "chicago_walkup_15m_5f_dark": ("55b96a0d10", 15.6, 15.6, 19.43),
+}
+PROPS = "/Game/European_Col_Traffic_Props_vol2/Meshes/SM_TP2_"
+LAMP = "/Game/ModernCityEnvironment01/Meshes/SM_Lamp_001"
+RAIL = "/Game/Megascans/coast/modular_metal_guardrail_kit/xb1icckdw_LOD0_TIER1_000"
+
+
+def axes(yaw):
+    c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    return np.array([[c, s], [-s, c]])
+
+
+def footprint(xy, yaw, w, d):
+    return sh.Polygon(xy + np.array([[-w, -d], [w, -d], [w, d], [-w, d]]) @ axes(yaw) / 2)
+
+
+def reserves(spec):
+    net = spec["network"]
+    lines = [sh.LineString(np.array(row["xyz"])[:, :2]) for row in net["roads"] + net["turns"]]
+    pads = [sh.Polygon(j["curb"]) for j in spec["junctions"].values()]
+    return sh.STRtree(lines), sh.STRtree(pads)
+
+
+def check_clear(trees, poly):
+    for index, limit in zip(trees, (HALF + 0.25, 0.25), strict=True):
+        if index.query(poly, predicate="dwithin", distance=limit).size:
+            raise ValueError(f"Lakefront road encroachment: {poly.bounds}")
+
+
+def foundation(h, poly):
+    # Sample the entire lot, not just its centre. Also catch a steep bank within a lot.
+    x, y, u, v = poly.bounds
+    grid = np.mgrid[x - 1 : u + 2, y - 1 : v + 2].reshape(2, -1).T
+    grid = grid[sh.intersects_xy(poly.buffer(1), *grid.T)]
+    heights = sample(h, grid)
+    grade = max(abs(sample(h, grid + delta) - heights).max() for delta in np.eye(2))
+    if heights.min() < 1 or grade > 0.06 or np.ptp(heights) > 0.8:
+        raise ValueError(
+            f"Unsuitable Lakefront foundation: {poly.bounds}, {heights.min()}, {grade}"
+        )
+    return heights.max()
+
+
+class Plan:
+    def __init__(self, h, spec):
+        self.h = h
+        self.origin = np.array(spec["junctions"]["H"]["xyz"][:2])
+        self.lines = {
+            r["key"]: np.array(r["xyz"]) - [*self.origin, 0] for r in spec["network"]["roads"]
+        }
+        self.clear = reserves(spec)
+        self.items = []
+        self.lots = []
+        self.paving = gltf_writer.Mesh()
+        self.rng = np.random.default_rng(606)
+
+    def ground(self, xy):
+        return sample(self.h, (self.origin + xy)[None, :])[0]
+
+    def add(self, key, xy, z, yaw=0, scale=1, span=None):
+        if np.isscalar(scale):
+            scale = (scale,) * 3
+        if span is None:
+            span = KIT[key][1:3]
+        pos = self.origin + xy
+        centre = pos + axes(yaw)[0] * span[0] / 2 if key.startswith("pier_") else pos
+        poly = footprint(centre, yaw, *(np.array(span) * scale[:2]))
+        check_clear(self.clear, poly)
+        if key.startswith(
+            ("skyline", "landmark", "chicago", "lakefront_pavilion", "modern_boathouse")
+        ):
+            if foundation(self.h, poly) > z + 0.04 or any(poly.intersects(p) for p in self.lots):
+                raise ValueError(f"Bad lot: {key} {xy}")
+            self.lots.append(poly)
+        self.items.append(dict(mesh=key, xyz=[*pos, z], yaw=yaw, scale=scale))
+
+    def slab(self, xy, z, w, d, depth=0.85, yaw=0, paint="concrete"):
+        pos = self.origin + xy
+        check_clear(self.clear, footprint(pos, yaw, w, d))
+        self.paving.box(
+            paint, np.array([*pos, z - depth / 2]) * 100, np.array([w, d, depth]) * 100, yaw
+        )
+
+    def tree(self, xy, i):
+        kind, n = [("Oak", 4), ("Maple", 1), ("Oak", 12), ("Maple", 9)][i % 4]
+        self.add(
+            f"/Game/DZ_Assets/DZ_Trees/Meshes/{kind}/SM_{kind}_{n}",
+            xy,
+            self.ground(xy) - 0.22,
+            i * 137 % 360,
+            self.rng.uniform(0.48, 0.74),
+            (24, 24),
+        )
+
+    def lamp(self, xy, z, yaw=0):
+        self.add(LAMP, xy, z, yaw, span=(1.6, 1.6))
+
+    def blocks(self):
+        # The avenue's paired kerbs are also the live traffic sim's lane survey.
+        self.slab((-350, 80), 4.96, 380, 22.6, paint="asphalt")
+        for x in range(-535, -165, 9):
+            self.slab((x, 80), 4.97, 4, 0.15, 0.025, paint="line_old")
+        for i, x in enumerate(
+            [-524, -496, -486, -425, -403, -385, -367, -315, -305, -275, -224, -208, -178]
+        ):
+            for side in (-1, 1):
+                car = HARBOUR_CARS[(i + side) % len(HARBOUR_CARS)]
+                for key, u, v, z, yaw, _, _ in parked_car_parts(
+                    car, x + side * 4, 80 + side * 9.8, 4.96, side * 90
+                ):
+                    self.add(key, (u, v), z, yaw, span=(2, 5) if "Wheel" not in key else (0.3, 0.7))
+        for x, end in [(-448, 272), (-340, 199), (-242, 134)]:
+            for a, b in [(6, 68.7), (91.3, end)]:
+                self.slab((x, (a + b) / 2), 4.96, 12, b - a, paint="asphalt")
+            for y in (65, 95):
+                for j in range(-4, 5, 2):
+                    self.slab((x + j, y), 4.97, 0.85, 3, 0.025, paint="line")
+        # Terraced street walls shorten toward the diagonal trail. The tall crowns
+        # stagger in BOTH axes so they don't merge when viewed end-on from CK.
+        for left, right, end in [
+            (-540, -454, 318),
+            (-442, -346, 260),
+            (-334, -248, 188),
+            (-236, -160, 115),
+        ]:
+            for a, b in [(4, 68.7), (91.3, end)]:
+                self.slab(((left + right) / 2, (a + b) / 2), 5.13, right - left, b - a, 1.25)
+            for x in range(left + 6, right - 3, 25):
+                for y in (66, 94):
+                    if (x, y) == (-180, 94):  # Inside the first diagonal shopfront.
+                        continue
+                    self.lamp((x, y), 5.13, 180 if y == 66 else 0)
+        for x, y, name, height in [
+            (-509, 36, "midrise", 36),
+            (-472, 33, "glass_tower", 79),
+            (-413, 34, "supertall_stepped", 189),
+            (-372, 32, "artdeco", 104),
+            (-307, 27, "midrise", 42),
+            (-269, 35, "glass_tower", 116),
+            (-211, 32, "artdeco", 73),
+            (-181, 27, "midrise", 34),
+            (-512, 118, "artdeco", 94),
+            (-477, 121, "midrise", 51),
+            (-408, 127, "spire", 286),
+            (-365, 116, "glass_tower", 139),
+            (-309, 117, "tapered_braced", 147),
+            (-270, 121, "midrise", 39),
+            (-510, 170, "glass_tower", 117),
+            (-473, 165, "midrise", 47),
+            (-408, 188, "midrise", 43),
+            (-371, 179, "artdeco", 81),
+            (-507, 214, "tapered_braced", 138),
+            (-477, 242, "midrise", 40),
+            (-520, 261, "midrise", 30),
+            (-414, 216, "midrise", 31),
+        ]:
+            key = "landmark_spire_tower" if name == "spire" else "skyline_" + name
+            self.add(key, (x, y), 5.13, 180 if y < 80 else 0, (1, 1, height / KIT[key][3]))
+        # Chamfer the last blocks: the shopfronts, not their blind end walls,
+        # face the trail. Keep the cross-street axes open between rows.
+        line = self.lines["HW"]
+        for start, count in [(185, 4), (272, 5), (389, 5), (510, 6)]:
+            mid = start + 8 * (count - 1)
+            yaw = math.degrees(math.atan2(*(line[mid + 1] - line[mid - 1])[1::-1]))
+            along, inland = axes(yaw)
+            centre = line[mid, :2] + inland * 37
+            self.slab(centre, 5.16, count * 16 + 5, 24, 1.35, yaw)
+            for i in range(count):
+                colour = ["", "_buff", "_grey", "_dark"][(i + start) % 4]
+                xy = centre + along * 16 * (i - (count - 1) / 2)
+                floors = 4 if (i + start) % 3 else 5
+                self.add(f"chicago_walkup_15m_{floors}f{colour}", xy, 5.16, yaw)
+                if i % 2 == 0:
+                    self.lamp(xy - inland * 10, 5.16, yaw)
+            for offset in [-14, 6, 27]:
+                self.tree(centre + along * offset - inland * 21, mid + offset)
+        for i, y in enumerate([0, 17, 34, 51]):
+            self.add(
+                "chicago_walkup_15m_4f" + ["", "_dark", "_grey", "_buff"][i], (-148, y), 5.13, 90
+            )
+        self.slab((-146, 26), 5.13, 28, 75, 1.1)
+        self.add("skyline_midrise", (-221, -20), 5.14, 0, (1, 1, 0.73))
+        self.slab((-221, -20), 5.14, 42, 28)
+        for i, x in enumerate(range(-520, -250, 26)):
+            self.tree((x, -10), i)
+
+    def trails(self):
+        hw = self.lines["HW"]
+        # Walkers use this same 600 m corridor and 4 cm slab lift (LakefrontLife.h).
+        strips = [
+            (((2.55 + i * 1.9, 0.04), (4.45 + i * 1.9, 0.04)), (0, 1.9), (0, 0)) for i in range(3)
+        ]
+        strips.append((((2.55, -0.38), (2.55, 0.04)), (0, 0.42), (0, 1)))
+        strips.append((((8.25, 0.04), (8.25, -0.38)), (0, 0.42), (0, 1)))
+        path = (hw[3:604:3] + np.r_[self.origin, 0]) * 100
+        check_clear(self.clear, sh.LineString(path[:, :2] / 100).offset_curve(-2.55))
+        _lay_slabs(self.paving.part("promenade"), path, -1, strips, self.rng)
+        for i in (3, 603):
+            tangent = hw[i + 1, :2] - hw[i - 1, :2]
+            yaw = math.degrees(math.atan2(*tangent[::-1]))
+            xy = hw[i, :2] - axes(yaw)[1] * 5.4
+            self.slab(xy, hw[i, 2] + 0.039, 0.16, 5.7, 0.45, yaw)
+        for key, count, side in [("HW", 600, -1), ("WH", 600, 1), ("RH", 405, 1)]:
+            line = self.lines[key] if key == "HW" else self.lines[key][::-1]
+            for i in range(15, count, 24):
+                x, y, z = line[i]
+                u, v = line[i + 1, :2] - line[i - 1, :2]
+                yaw = math.degrees(math.atan2(v, u))
+                normal = axes(yaw)[1] * side
+                base = np.array([x, y])
+                if key == "HW":
+                    self.lamp(base + normal * 7.6, z + 0.04, yaw)
+                    if i % 48 == 39:
+                        self.add(
+                            PROPS + "Bench", base + normal * 3.95, z + 0.04, yaw, span=(3.2, 1.1)
+                        )
+                        self.add(
+                            PROPS + "Trashcan",
+                            base + normal * 3.95 + axes(yaw)[0] * 2.3,
+                            z + 0.04,
+                            yaw,
+                            span=(0.9, 0.9),
+                        )
+                    if i % 120 not in (39, 63):
+                        self.tree(base + normal * (19 + i % 7), i // 24)
+                else:
+                    self.lamp(base + normal * 6.4, z - 0.16, yaw)
+                    if i > 40:
+                        self.tree(base + normal * 15, i // 24)
+            if key == "WH":
+                # Bury the 606 stems to coping level. Keep the ironwork and built-in
+                # planters, not a second deck on top of the fitted ride.
+                for i in range(54, 540, 6):
+                    p, q = line[i - 3], line[i + 3]
+                    yaw = math.degrees(math.atan2(*(q - p)[1::-1]))
+                    for sign in (1, -1):
+                        centre = (p[:2] + q[:2]) / 2 + axes(yaw)[1] * sign * 4.3
+                        self.add(
+                            "606_retaining_wall_brick",
+                            centre,
+                            line[i, 2] - 4,
+                            yaw + (180 if sign > 0 else 0),
+                        )
+        # Arrival court in the inside wedge of the fork; the open side faces the inlet.
+        self.slab((-48, 7), 5.06, 39, 19)
+        self.add("lakefront_pavilion", (-59, 2), 5.06, 90)
+        for i in range(3):
+            self.add("606_planter_box", (-49 + i * 7, 14), 5.06, 180)
+        for i in range(2):
+            self.add("harbour_market_stall", (-47 + i * 7, 1), 5.06, 180)
+        for y in (0, 14):
+            self.lamp((-31, y), 5.06)
+        for i in (0, 1, 2, 5, 6):
+            self.add(PROPS + "Bollard_1", (-29.5, 1 + i * 2), 5.06, span=(0.5, 0.5))
+
+    def park(self):
+        # Lake steps: the low shore is hidden by the last roll of turf from H.
+        # Aim the allée at the lantern, with two oblique paths down from HW.
+        self.slab((14, 18), 5.08, 32, 21)
+        self.add("lakefront_pavilion", (22, 18), 5.08, -90)
+        for x in (5, 13, 27):
+            self.add("606_planter_box", (x, 26), 5.08, 180)
+        for y in (10, 24):
+            self.lamp((8, y), 5.08)
+        self.add("modern_boathouse", (-31, 103), 4.74, 180)
+        self.slab((-31, 103), 4.74, 23, 16)
+        for i, (start, end) in enumerate(
+            [
+                ((1, 28), (-9, 344)),
+                ((-124, 119), (-142, 436)),
+                ((-331, 289), (-191, 469)),
+                ((-67, 7), (-132, 32)),
+            ]
+        ):
+            path = np.linspace(start, end, round(math.dist(start, end) / 3) + 1)
+            path += self.origin
+            z = sample(self.h, path) + 0.13
+            if i < 3:
+                z[-1] = 1.59
+            strip = [(((j * 1.9, 0), ((j + 1) * 1.9, 0)), (0, 1.9), (0, 0)) for j in range(-1, 1)]
+            strip.append((((-1.9, -0.45), (-1.9, 0)), (0, 0.45), (0, 1)))
+            strip.append((((1.9, 0), (1.9, -0.45)), (0, 0.45), (0, 1)))
+            check_clear(self.clear, sh.LineString(path).buffer(1.9, cap_style="flat"))
+            _lay_slabs(self.paving.part("promenade"), np.c_[path, z] * 100, 1, strip, self.rng)
+            normal = path[-1] - path[0]
+            normal = normal[::-1] * [-1, 1] / np.linalg.norm(normal)
+            for j in range(4, len(path) - 5, 9):
+                xy = path[j] - self.origin
+                sign = 1 if j % 2 else -1
+                lamp = xy + normal * sign * 2.6
+                self.lamp(lamp, self.ground(lamp))
+                if i == 3 or (i and j == 4):
+                    continue
+                for side in (-1, 1):
+                    if (i, j, side) in [(0, 4, 1), (0, 22, 1), (0, 31, 1)]:
+                        continue
+                    if self.rng.random() < 0.62:
+                        self.tree(xy + normal * side * self.rng.uniform(13, 25), j + side)
+        # Small drifts on the lawn, not a continuous screen across the water.
+        for x, y in [
+            (36, 45),
+            (-70, 132),
+            (-104, 274),
+            (-222, 258),
+            (-189, 333),
+            (-315, 411),
+            (-96, 2),
+        ]:
+            for j in range(3):
+                self.tree((x + 10 * j, y + (j % 2) * 8), j)
+        for x, y in [
+            (-48, 20),
+            (-81, -9),
+            (-103, 23),
+            (18, 33),
+            (41, 49),
+            (-70, 40),
+            (-40, 67),
+            (-114, 150),
+        ]:
+            for j in range(12):
+                pt = np.array([x + j * 0.95, y + self.rng.uniform(-0.6, 0.6)])
+                key = "/Game/Megascans/" + (
+                    "coast/bigleaf_hydrangea/SM_bigleaf_hydrangea_VarA"
+                    if j % 3 == 0
+                    else "urban/boxwood/SM_boxwood_VarC"
+                )
+                self.add(
+                    key, pt, self.ground(pt) - 0.07, j * 79 % 360, self.rng.uniform(0.7, 1), (2, 2)
+                )
+
+    def marina(self):
+        def quay(s, t):
+            return np.array([-80, 410]) + np.array([s, t]) @ axes(-34)
+
+        self.slab(quay(0, -6), 1.58, 294, 23, 4, -34)
+        for i in range(-138, 143, 20):
+            self.lamp(quay(i, -13), 1.58, -34)
+            self.add(PROPS + "Bench", quay(i, -6), 1.58, 146, span=(3.2, 1.1))
+        for i, s in enumerate([-105, -57, -12, 37, 88]):
+            self.add("pier_90" if i % 2 else "pier_60", quay(s, 5), 1.53, 56)
+            for j, t in enumerate([30, 49, 70] if i % 2 else [28, 49]):
+                for sign in (-1, 1):
+                    kind = ["sloop", "launch", "trawler", "dinghy", "sloop"][(i + j + sign) % 5]
+                    if kind == "trawler" and t < 40:
+                        kind = "launch"
+                    self.add(
+                        "boat_" + kind, quay(s + sign * 6, t), 0, 56 + 180 * (j % 2) + sign * 3
+                    )
+        for s in (-129, 119):
+            self.add("harbour_crane", quay(s, 1), 1.58, 56)
+            for i in range(4):
+                self.add("harbour_cargo", quay(s + 6 + i % 2 * 3.2, -1 - i // 2 * 2.6), 1.58, -34)
+        # Return arm shelters the finger piers; leave the east entrance open.
+        self.slab(quay(-141, 63), 1.63, 12, 120, 24, -34)
+        self.slab(quay(-55, 117), 1.67, 160, 12, 27, -34)
+        self.slab(quay(24, 117), 2.02, 23, 19, 28, -34)
+        self.add("lighthouse", quay(24, 117), 2.02, 146)
+        for i in range(43):
+            self.add(RAIL, quay(-134 + i * RAIL_PANEL_LEN, 112), 1.67, -34, span=(7, 0.6))
+
+
+def write(out, spec):
+    h = (np.fromfile(out / "height.r16", "<u2").reshape(SIZE, SIZE).astype(float) - 32768) * 0.04
+    plan = Plan(h, spec)
+    plan.blocks()
+    plan.trails()
+    plan.park()
+    plan.marina()
+    plan.paving.write(out / "Lakefront.gltf")
+    paths = {
+        k: f"/Game/World/Features/v{v}/feat_{k}/StaticMeshes/SM_feat_{k}"
+        for k, (v, *_) in KIT.items()
+        if any(r["mesh"] == k for r in plan.items)
+    }
+    (out / "lakefront.json").write_text(
+        json.dumps(dict(paths=paths, items=plan.items), separators=(",", ":"))
+    )
+    return plan
