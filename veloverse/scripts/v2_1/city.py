@@ -252,7 +252,7 @@ class Plan:
                 self.slab(xy, z, 22, 16, 1.4)
                 self.walkup(xy, z, 90, i + x)
         for x, y in [(-581, 270), (-581, 47), (-608, 237)]:
-            z = foundation(self.h, footprint(self.origin + [x, y], 90, 29.4, 17.4)) + 0.08
+            z = foundation(self.h, footprint(self.origin + np.array([x, y]), 90, 29.4, 17.4)) + 0.08
             self.slab((x, y), z, 22, 34, 1.4)
             self.add("skyline_midrise", (x, y), z, 90, (1, 1, 0.6))
 
@@ -319,6 +319,27 @@ class Plan:
                 for depth in (17, 24):
                     self.street_tree(line[station, :2] + inland * depth, z, station + depth)
 
+    def rail_trail(self, line):
+        # The fitted asphalt stays at grade. Carry the shoulders over the
+        # excavated slopes to the iron coping and expose the brickwork below.
+        path = (line[51:538:3] + np.r_[self.origin, 0]) * 100
+        for sign in (-1, 1):
+            strips = [
+                (((a, 0.025), (b, 0.025)), (0, b - a), (0, 0))
+                for a, b in [(2.56, 5.26), (5.26, 8.1)]
+            ]
+            strips.append((((2.56, -0.32), (2.56, 0.025)), (0, 0.345), (0, 1)))
+            _lay_slabs(self.paving.part("promenade"), path, sign, strips, self.rng)
+        for station in [84, 102, 138, 156, 174, *range(228, 505, 18)]:
+            yaw = math.degrees(math.atan2(*(line[station - 1] - line[station + 1])[1::-1]))
+            xy = line[station, :2] + axes(yaw)[1] * 33
+            self.slab(xy, 4.94, 18.5, 25, 1.6, yaw)
+            self.walkup(xy, 4.94, yaw, station // 18, 4 + int(station % 54 == 12))
+            self.lamp(xy - axes(yaw)[1] * 10.5, 4.94, yaw)
+        for station in range(70, 529, 17):
+            xy = line[station, :2] + [0, -25]
+            self.street_tree(xy, self.ground(xy), station)
+
     def trails(self):
         hw = self.lines["HW"]
         # Walkers use this same 600 m corridor and 4 cm slab lift (LakefrontLife.h).
@@ -359,17 +380,20 @@ class Plan:
                     if i > 555:
                         self.tree(base + normal * (19 + i % 7), i // 24)
                 else:
-                    self.lamp(base + normal * 6.4, z - 0.16, yaw)
-                    if i > 40:
+                    self.lamp(
+                        base + normal * 5.4,
+                        z + 0.025 if key == "WH" and 51 <= i <= 537 else z - 0.16,
+                        yaw,
+                    )
+                    if i > 40 and key == "RH":
                         self.tree(base + normal * 15, i // 24)
             if key == "WH":
-                # Bury the 606 stems to coping level. Keep the ironwork and built-in
-                # planters, not a second deck on top of the fitted ride.
+                self.rail_trail(line)
                 for i in range(54, 540, 6):
                     p, q = line[i - 3], line[i + 3]
                     yaw = math.degrees(math.atan2(*(q - p)[1::-1]))
                     for sign in (1, -1):
-                        centre = (p[:2] + q[:2]) / 2 + axes(yaw)[1] * sign * 4.3
+                        centre = (p[:2] + q[:2]) / 2 + axes(yaw)[1] * sign * 8.1
                         self.add(
                             "606_retaining_wall_brick",
                             centre,
