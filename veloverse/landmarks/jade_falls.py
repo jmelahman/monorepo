@@ -528,22 +528,22 @@ class Rock:
             if y > 0 and abs(here @ ACROSS) < 11:
                 continue  # the outflow
             far = max((x - 85) / 190, (-x - 90) / 90, 0)
-            if self.noise(np.array([x]), y, 40.0, size=55)[0] * 0.7 < far - 0.35:
+            if self.noise(np.array([x]), y, 40.0, size=45)[0] * 0.8 < far - 0.25:
                 continue  # ribs of rock with turf between them, fewer farther out
             step = np.array([[2, 0], [-2, 0], [0, 2], [0, -2]])
             e, w, so, n = s.ground(here + step)
             fall = -np.array([e - w, so - n]) / 4
             slope = np.hypot(*fall)
-            size = rng.choice([0.7, 1.1, 1.9], p=[0.2, 0.35, 0.45]) * rng.uniform(0.8, 1.25)
+            size = rng.choice([0.8, 1.5, 2.6], p=[0.2, 0.35, 0.45]) * rng.uniform(0.8, 1.25)
             size *= min(slope, 1.15)
             clear = roads.query(here)[0] > 7 + 6 * size
             # Only where the ground is near enough a plane for the sheet to lie down on it.
             ring = np.arange(8) * np.pi / 4
             ring = np.column_stack([np.cos(ring), np.sin(ring)]) * 5 * size
             bend = abs(s.ground(here + ring) - s.ground(here[None]) + ring @ fall).max()
-            clear &= bend < 3.5 + 1.5 * size
+            clear &= bend < 3 + 2 * size
             if not (clear and 0.72 < slope < 1.9) or any(
-                np.hypot(*(here - q)) < 4.6 * (size + z) for *q, z in taken
+                np.hypot(*(here - q)) < 2.9 * (size + z) for *q, z in taken
             ):
                 continue
             taken.append((x, y, size))
@@ -551,13 +551,14 @@ class Rock:
             tilt = np.hypot(1, slope)
             normal = np.array([*(down * slope), 1]) / tilt
             side = np.array([-down[1], down[0]])
-            roll, mirror = rng.uniform(-0.35, 0.35), rng.choice([-1, 1])
+            roll, mirror = rng.uniform(-0.15, 0.15), rng.choice([-1, 1])
             c, sn = np.cos(roll), np.sin(roll)
             a = (v[:, 0] * c - v[:, 2] * sn) * size * mirror
             b = (v[:, 0] * sn + v[:, 2] * c) * size / tilt
             # Facing the viewer with up the hill above, +x of the scan is to the right.
             xy = here + side * a[:, None] - down * b[:, None]
-            out = -v[:, 1] * size * 0.9 - 3 * (1 - smooth(rim * size / 1.8)) ** 1.5 + 0.3
+            relief = 0.9 * min(size, 1.0 + 0.3 * size)
+            out = -v[:, 1] * relief - 3 * (1 - smooth(rim * size / 1.8)) ** 1.5 + 0.3
             out -= 6 * smooth((9 - roads.query(xy)[0]) / 2)
             points = np.column_stack([xy, s.ground(xy)]) + normal * out[:, None]
             # The ground may bend away under the sheet: hold its border below the real surface.

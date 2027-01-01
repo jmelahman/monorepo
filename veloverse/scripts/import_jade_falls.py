@@ -25,10 +25,14 @@ SLOTS = {
     "JadeMist": ("JadeMist",),
 }
 SCANS = {
-    # slot: (texture path stem, tint)
-    "JadeGranite": ("coast/granite_cliff_rivav/T_granite_cliff_rivav", (0.72, 0.71, 0.69)),
-    "JadeBoulder": ("mountain/tundra_boulder/T_tundra_boulder", (1.45, 1.38, 1.28)),
+    # slot: (texture path stem, tint, repeats of the close grain over the scan)
+    "JadeGranite": ("coast/granite_cliff_rivav/T_granite_cliff_rivav", (0.72, 0.71, 0.69), 7),
+    "JadeBoulder": ("mountain/tundra_boulder/T_tundra_boulder", (1.45, 1.38, 1.28), 3),
 }
+# The close grain is the clean middle of the granite atlas: U and V (from the top) start and
+# width, and the mean linear green there.
+GRAIN = ((0.12, 0.72), (0.12, 0.6))
+GRAIN_MEAN = 0.142
 # Traces and hardware ray tracing see this share of the rock's triangles; Nanite draws the rest.
 FALLBACK = 0.05
 LODS = ((1.0, 1.0), (0.35, 0.34), (0.1, 0.11))  # screen size, share of triangles
@@ -51,22 +55,49 @@ def painted(g):
     return out
 
 
+def grain(g, repeat):
+    """Fine rock at `repeat` times the scan's own scale, for the metres beside the road where one
+    2K scan over a 20 m panel has nothing left to show: a shade round 1, and a tangent-space
+    tilt to add to the scan's normal. The atlas isn't tileable, so the walk over it turns back
+    at each edge, and the tilt turns with it."""
+    uv = g.node(
+        unreal.MaterialExpressionTextureCoordinate, u_tiling=repeat / 2, v_tiling=repeat / 2
+    )
+    where, turn = (g.node(unreal.MaterialExpressionAppendVector) for _ in range(2))
+    for channel, pin, (low, wide) in zip("rg", "AB", GRAIN, strict=True):
+        part = g.link(g.mask(uv, channel), g.node(unreal.MaterialExpressionFrac))
+        centred = g.add(g.mul(part, 2.0), -1.0)
+        fold = g.link(centred, g.node(unreal.MaterialExpressionAbs))  # 1 to 0 and back to 1
+        g.link(g.add(g.mul(fold, wide), low), where, pin)
+        steep = g.saturate(g.add(g.mul(centred, 1000.0), 0.5))
+        g.link(g.add(g.mul(steep, 2.0), -1.0), turn, pin)
+    scan = SCANS["JadeGranite"][0]
+    colour, bump = (unreal.load_asset(f"/Game/Megascans/{scan}_{k}") for k in "DN")
+    shade = g.add(g.mul(g.mask(g.sample(colour, where), "g"), 0.75 / GRAIN_MEAN), 0.25)
+    tilt = g.mul(g.mul(g.mask(g.sample(bump, where, "normal"), "rg"), turn), 0.8)
+    flat = g.node(unreal.MaterialExpressionAppendVector)
+    g.link(tilt, flat, "A")
+    g.link(g.const(0.0), flat, "B")
+    return shade, flat
+
+
 def stone(lib, slot):
-    scan, tint = SCANS[slot]
+    scan, tint, repeat = SCANS[slot]
     colour, bump = (unreal.load_asset(f"/Game/Megascans/{scan}_{k}") for k in "DN")
     if not colour or not bump:
         raise RuntimeError(f"Missing scan textures for {slot}")
     g = lib.Graph("M_" + slot, FOLDER, in_place=True)
     wet, moss, light, tone = painted(g)
     scan_colour = g.sample(colour)
-    shade = g.mul(g.add(g.mul(tone, 0.5), 0.72), light)
+    speck, tilt = grain(g, repeat)
+    shade = g.mul(g.mul(g.add(g.mul(tone, 0.5), 0.72), light), speck)
     base = g.mul(g.mul(g.mask(scan_colour, "rgb"), g.param("tint", tint)), shade)
     cover = g.saturate(g.mul(moss, g.add(g.mask(scan_colour, "g"), 0.55)))
     base = g.lerp(base, g.param("moss", (0.045, 0.062, 0.014)), g.mul(cover, 0.8))
     base = g.mul(base, g.lerp(g.const((1, 1, 1)), g.param("wet", (0.3, 0.33, 0.36)), wet))
     g.output(
         base,
-        g.sample(bump, kind="normal"),
+        g.add(g.mask(g.sample(bump, kind="normal"), "rgb"), tilt),
         rough=g.add(g.mul(wet, -0.55), 0.86),
         ao=light,
     )
@@ -293,6 +324,9 @@ def place(lib, site):
         actor = lib.mesh_actor(mesh, tuple(pool), label=name, folder="Features/Landmarks")
         actor.set_editor_property("is_spatially_loaded", False)
         part = actor.static_mesh_component
+        # The streamer judges a texture by UV0 alone, so it would load too few mips for the grain.
+        if name in ROCK:
+            part.set_editor_property("force_mip_streaming", True)
         if name in WATER:
             actor.set_actor_enable_collision(False)
             part.set_cast_shadow(False)

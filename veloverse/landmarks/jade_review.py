@@ -99,25 +99,44 @@ class Net:
         n.inputs[0].default_value = strength
         self.link(self.image(path, uv)[0], n.inputs["Color"])
         self.link(n.outputs[0], self.p.inputs["Normal"])
+        return n.outputs[0]
+
+    def grain_uv(self, repeat):
+        """A mirrored walk over the clean middle of the granite atlas, as import_jade_falls."""
+        n = self.nodes.new("ShaderNodeSeparateXYZ")
+        self.link(self.uv(repeat, repeat), n.inputs[0])
+        out = self.nodes.new("ShaderNodeCombineXYZ")
+        for i, (low, wide) in enumerate(((0.12, 0.72), (0.28, 0.6))):
+            fold = self.math("PINGPONG", n.outputs[i], 1.0)
+            self.link(self.math("ADD", self.math("MULTIPLY", fold, wide), low), out.inputs[i])
+        return out.outputs[0]
 
 
-def stone(name, scan, tint):
+def stone(name, scan, tint, repeat):
     net = Net(name)
     folder = FAB / scan
     wet, moss, light, tone = net.painted()
     base = net.image(folder / "D.png", data=False)[0]
     base = net.mix(base, tint, 1.0, "MULTIPLY")
+    fine = net.grain_uv(repeat)
+    speck = net.split(net.image(FAB / GRANITE / "D.png", fine, data=False)[0])[1]
+    speck = net.math("ADD", net.math("MULTIPLY", speck, 0.75 / 0.142), 0.25)
     shade = net.math("ADD", net.math("MULTIPLY", tone, 0.5), 0.72)
-    shade = net.math("MULTIPLY", shade, light)
+    shade = net.math("MULTIPLY", net.math("MULTIPLY", shade, light), speck)
     base = net.mix((0, 0, 0, 1), base, shade)
-    grain = net.split(net.image(folder / "D.png")[0])[1]
+    grain = net.split(net.image(folder / "D.png", data=False)[0])[1]  # one image, one space
     cover = net.math("MULTIPLY", moss, net.math("ADD", grain, 0.55), True)
     base = net.mix(base, (0.045, 0.062, 0.014, 1), net.math("MULTIPLY", cover, 0.8))
     base = net.mix(base, net.mix(base, (0.3, 0.33, 0.36, 1), 1.0, "MULTIPLY"), wet)
     net.link(base, net.p.inputs["Base Color"])
     rough = net.math("SUBTRACT", 0.86, net.math("MULTIPLY", wet, 0.55))
     net.link(rough, net.p.inputs["Roughness"])
-    net.bump(folder / "N.png")
+    broad = net.bump(folder / "N.png")
+    close = net.bump(FAB / GRANITE / "N.png", fine, 0.8)
+    both = net.nodes.new("ShaderNodeVectorMath")
+    net.link(broad, both.inputs[0])
+    net.link(close, both.inputs[1])
+    net.link(both.outputs[0], net.p.inputs["Normal"])
     # The game culls back faces, so a sheet laid inside out must show as a hole here too.
     side = net.nodes.new("ShaderNodeNewGeometry").outputs["Backfacing"]
     net.link(net.math("SUBTRACT", 1.0, side), net.p.inputs["Alpha"])
@@ -255,8 +274,8 @@ SCENE = scene()
 GROUND = ground()
 POOL = terrain()
 kit = dict(
-    JadeGranite=stone("Granite", GRANITE, (0.72, 0.71, 0.69, 1)),
-    JadeBoulder=stone("Boulder", BOULDER, (1.45, 1.38, 1.28, 1)),
+    JadeGranite=stone("Granite", GRANITE, (0.72, 0.71, 0.69, 1), 7),
+    JadeBoulder=stone("Boulder", BOULDER, (1.45, 1.38, 1.28, 1), 3),
     JadeCascade=cascade(),
     JadePool=pool(),
     JadeRiver=pool(True),
