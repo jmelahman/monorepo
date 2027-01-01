@@ -293,11 +293,23 @@ def mouth_slopes(net, e):
     return slope
 
 
+def lap(centre, ends):
+    """`centre` (cm) with the `ends` (0, -1) that meet a pad run 3 cm on under it and 2 mm lower:
+    edge to edge they leave a hairline crack that a wheel's trace falls through."""
+    centre = centre.copy()
+    for end in ends:
+        on = centre[end, :2] - centre[1 if end == 0 else -2, :2]
+        centre[end, :2] += on * 3 / np.linalg.norm(on)
+        centre[end, 2] -= 0.2
+    return centre
+
+
 def write(net, lines, out, decks):
     for key, e in zip(lines, net.edges.values(), strict=True):
         lo, hi = e.span()
         # road_mesh lays the tarmac 2 cm under the line it is given.
         centre = e.xyz[lo : hi + 1] * 100 + (0, 0, 2)
+        centre = lap(centre, [end for node, end in ((e.a, 0), (e.b, -1)) if node in net.pads])
         slope = mouth_slopes(net, e)[lo : hi + 1]
         for i, piece in enumerate(
             road_mesh.road_pieces(centre, HALF * 100, piece=1000, cross_slope=slope)

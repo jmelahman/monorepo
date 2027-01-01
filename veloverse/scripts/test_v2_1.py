@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 np = pytest.importorskip("numpy")
-pytest.importorskip("shapely")
+shapely = pytest.importorskip("shapely")
 pytest.importorskip("scipy")
 pytest.importorskip("PIL")
 
@@ -92,6 +92,8 @@ def test_road_ends_meet_their_junction_pads(monkeypatch, tmp_path):
             if node not in net.pads:
                 continue
             pad = drawn[f"road_pad_{node}"]
+            middle = shapely.Point(row[1:3, :2].mean(axis=0) / 100)
+            assert net.pads[node].contains(middle), (key, node)  # laps under it: no crack
             for corner in row[1:3]:  # the tarmac's two edges; the outer two are the skirt
                 near = pad[np.linalg.norm(pad[:, :2] - corner[:2], axis=1) < 5]
                 assert len(near), (key, node)  # no gap in plan

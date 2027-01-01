@@ -11,7 +11,7 @@ from make_v2_1 import OUT
 from PIL import Image
 from scipy import ndimage
 from v2_1 import atlas, city, plants
-from v2_1.roads import EASE, HALF, SUMMITS, metres, ride_info
+from v2_1.roads import EASE, HALF, SUMMITS, lap, metres, ride_info
 from v2_1.terrain import HALF as ORIGIN
 from v2_1.terrain import SIZE, STEP, smooth
 
@@ -49,6 +49,7 @@ def bridges(out, spec, sites):
         # the bridge 2 cm down). Up to its line away from the deck, to meet the junction's pad.
         off_deck = np.maximum(abs(np.arange(len(line)) - i) - n, 0)
         ribbon = line * 100 + np.outer(2 * smooth(off_deck / EASE), (0, 0, 1))
+        ribbon = lap(ribbon, (0, -1))
         tilt = np.array(road["cross_slope"])
         for j, part in enumerate([slice(0, i - n + 1), slice(i + n, None)]):
             pieces = road_mesh.road_pieces(
