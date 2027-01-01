@@ -1,13 +1,14 @@
 """Build Phase 1 from veloverse: nix develop -c python3 scripts/make_v2_1.py"""
 
 import json
+import os
 import shutil
 from pathlib import Path
 
 import numpy as np
 from v2_1 import atlas, baths, review, roads, terrain
 
-OUT = Path.home() / ".cache/veloverse/world_gen/v2_1"
+OUT = Path(os.environ.get("OC_V2_OUT", Path.home() / ".cache/veloverse/world_gen/v2_1"))
 
 
 def write(name, data):
