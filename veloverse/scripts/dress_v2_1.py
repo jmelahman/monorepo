@@ -10,7 +10,7 @@ import shapely
 from make_v2_1 import OUT
 from PIL import Image
 from scipy import ndimage
-from v2_1 import atlas, city, plants
+from v2_1 import atlas, cay, city, plants
 from v2_1.roads import EASE, HALF, SUMMITS, lap, metres, ride_info
 from v2_1.terrain import HALF as ORIGIN
 from v2_1.terrain import SIZE, STEP, smooth
@@ -179,6 +179,7 @@ def main(out: Path):
     spec, sites = read("routes"), read("placements")
     bridges(out, spec, sites)
     city.write(out, spec)
+    cay.write(out, spec)
     jade = np.array(read("jade")["samples"])
     water(out, jade)
     shore_map(out, jade)

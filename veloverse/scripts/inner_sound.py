@@ -6,6 +6,7 @@ from pathlib import Path
 
 import import_jade_falls
 import inner_baths
+import inner_cay
 import inner_city
 import unreal  # ty: ignore[unresolved-import]
 import world_bridges
@@ -219,6 +220,7 @@ def place(lib, src, water):
         yield 5
     yield from inner_baths.place(lib, src)
     yield from inner_city.place(lib, src)
+    yield from inner_cay.place(lib, src)
     place_ground_cover(lib, src)
     yield 5
     for name in ("Headwater", "Estuary", "Crater"):

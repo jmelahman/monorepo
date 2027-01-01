@@ -1,0 +1,204 @@
+"""Roadside schedule in Lakefront's frame. All chainages start at the trimmed road mouths."""
+
+import json
+import math
+
+import numpy as np
+from make_features import _lay_slabs
+from v2_1 import city
+from v2_1.city import axes, footprint, foundation
+from v2_1.terrain import SIZE
+
+# Include projecting porches, outside stairs and the offset shed on the D cottage.
+HOUSES = {
+    "harbour_house_a": ("b550dc86f3", 10.9, 8.8),
+    "harbour_house_b": ("e83273a2a3", 16, 9),
+    "harbour_house_c": ("ff18172ed4", 14.1, 11.4),
+    "harbour_house_d": ("762fdebc57", 14.2, 7.2),
+}
+KIT = city.KIT | HOUSES
+PALM = "/Game/Megascans/coast/tropical_palm/SM_tropical_palm_Var"
+FAN = "/Game/Megascans/coast/alexandra_palm/SM_alexandra_palm_Var"
+REED = "/Game/Megascans/shared/giant_reed/SM_giant_reed_Var"
+MARRAM = "/Game/Megascans/coast/marram_grass/SM_marram_grass_Var"
+
+
+class Plan(city.Plan):
+    def station(self, key, i, offset):
+        line = self.lines[key]
+        tangent = line[i + 1, :2] - line[i - 1, :2]
+        yaw = math.degrees(math.atan2(*tangent[::-1]))
+        return line[i, :2] + offset * axes(yaw)[1], line[i, 2], yaw
+
+    def walk(self, key, start, end, side, width=3):
+        path = (self.lines[key][start : end + 1 : 2] + np.r_[self.origin, 0]) * 100
+        a, b = 2.6, 2.6 + width
+        strips = [
+            (((a, -0.55), (a, 0.04)), (0, 0.59), (0, 1)),
+            (((a, 0.04), (b, 0.04)), (0, width), (0, 0)),
+            (((b, 0.04), (b, -0.72)), (0, 0.76), (0, 1)),
+        ]
+        _lay_slabs(self.paving.part("promenade"), path, side, strips, self.rng)
+
+    def house(self, key, i, side, depth, kind):
+        xy, _, yaw = self.station(key, i, side * depth)
+        yaw += 180 if side < 0 else 0
+        name = "harbour_house_" + kind
+        span = HOUSES[name][1:]
+        scale = (0.93, 0.94, self.rng.uniform(0.78, 0.96))
+        lot = footprint(xy + self.origin, yaw, *(np.array(span) * scale[:2]))
+        if any(lot.intersects(other) for other in self.lots):
+            raise ValueError(f"Overlapping lot: {key} {i}")
+        self.lots.append(lot)
+        z = foundation(self.h, lot)
+        self.add(name, xy, z, yaw, scale, span)
+
+    def palm(self, xy, height, yaw):
+        # The scanned palms are 1-1.6 m high juveniles, not street trees.
+        # Use their fronds on a tapered stem with the licensed palm bark.
+        z = self.ground(xy) - 0.24
+        axis = axes(yaw)[0]
+        lean = self.rng.uniform(0.28, 1.18)
+        part = self.paving.part("bark")
+        segments = 12
+        for j in range(13):
+            u = j / 12
+            centre = xy + axis * lean * (2 * u - u * u)
+            radius = 0.16 + 0.12 * (1 - u) ** 6 + 0.035 * math.cos(u * math.pi)
+            for k in range(segments + 1):
+                normal = axes(k * 360 / segments)[0]
+                pos = np.r_[self.origin + centre + radius * normal, z + height * u]
+                idx = part.vertex(pos * 100, (*normal, 0), (k / segments, u * height / 1.5))
+                if j and k:
+                    part.quad(idx - segments - 2, idx - segments - 1, idx, idx - 1)
+        head = centre
+        self.add(PALM + self.rng.choice(["A", "C"]), head, z + height - 0.52, yaw, 1.74, (3.6, 3.6))
+        self.add(FAN + "B", head, z + height - 0.44, yaw + 105, 1.65, (1.8, 1.8))
+
+    def market(self):
+        # Navy stripes distinguish the market light from Lakefront's red beacon.
+        xy = np.array([876, 3124]) - self.origin
+        z = self.ground(xy) + 0.26
+        self.slab(xy, z, 20, 15, 2, 12, "stone")
+        self.add("lighthouse", xy, z, 12, 0.84, (21, 11))
+        for key, side, end in [("CR", 1, 404), ("CK", -1, 238)]:
+            self.walk(key, 4, end, side, 7.2)
+            self.walk(key, 4, end, -side, 5)
+            for i in range(12, end - 4, 22):
+                p, z, yaw = self.station(key, i, side * 8.8)
+                self.lamp(p, z + 0.04, yaw)
+            for j, i in enumerate(range(25, end - 9, 6)):
+                p, z, yaw = self.station(key, i, side * 5.9)
+                yaw += 180 if side < 0 else 0
+                if j % 12 in (0, 1, 2, 3, 6, 7, 8):
+                    self.add("harbour_market_stall", p, z + 0.04, yaw)
+                elif j % 12 == 5:
+                    self.add("harbour_cargo", p, z + 0.04, yaw, 0.78)
+                elif j % 12 == 10:
+                    self.cafe(p, z + 0.04, yaw)
+            for j, i in enumerate(range(79, end - 9, 18)):
+                if j % 6 != 3:
+                    self.house(key, i, side, 19 + (j % 3), "cabd"[j % 4])
+            # Broad sitting steps terrace the upper bank. Reeds mark the
+            # last half metre, below the line of moored fishing dinghies.
+            for i in range(85, end - 15, 6):
+                p, z, yaw = self.station(key, i, -side * 10.9)
+                self.slab(p, 7.03, 6.08, 6.8, 1.4, yaw, "stone")
+                for j in range(10):
+                    q = p - axes(yaw)[1] * side * (4.08 + 1.4 * j)
+                    self.slab(q, 6.93 - 0.59 * j, 6.14, 1.44, 1.35, yaw, "stone")
+                if i % 24 == 13:
+                    self.add(city.PROPS + "Bench", p, 7.03, yaw, span=(3.2, 1.1))
+                if i % 42 == 1:
+                    q, _, _ = self.station(key, i, -side * 56)
+                    if self.ground(q) < -0.48:
+                        self.add("boat_dinghy", q, 0.04, yaw + 17)
+                for _ in range(6):
+                    q, _, _ = self.station(key, i, -side * self.rng.uniform(32, 40))
+                    q += axes(yaw)[0] * self.rng.uniform(-3, 3)
+                    level = self.ground(q)
+                    if -0.14 < level < 0.55:
+                        self.add(
+                            REED + self.rng.choice(["B", "C", "D"]),
+                            q,
+                            level - 0.1,
+                            self.rng.uniform(0, 360),
+                            self.rng.uniform(0.6, 1),
+                            (1.7, 1.7),
+                        )
+
+    def crossing(self, start, end):
+        # The retaining edge continues as a piled walk over each tidal pass.
+        # Low, open rails keep the horizon visible from a 1.6 m eye.
+        for i in range(start, end, 3):
+            p, z, yaw = self.station("CK", i, 5.32)
+            self.slab(p, z + 1.09, 0.13, 0.13, 1.49, yaw, "white")
+            for dz in (0.43, 1.06):
+                self.slab(p + axes(yaw)[0] * 1.5, z + dz, 3.09, 0.09, 0.085, yaw, "wood")
+            if (i - start) % 12 == 0:
+                q = p - axes(yaw)[1] * 1.16
+                self.slab(q, z - 0.28, 0.68, 0.68, z + 6, yaw, "concrete")
+                self.slab(q, z - 0.26, 0.74, 2.8, 0.53, yaw, "concrete")
+
+    def boardwalk(self):
+        # Two headlands and the middle strand; the existing paved tempo
+        # line carries riders over the water, never a sand lane.
+        self.walk("CK", 238, 3360, 1)
+        self.crossing(244, 727)
+        self.crossing(3088, 3358)
+        self.walk("CK", 852, 1452, -1)
+        for i in range(890, 1421, 90):
+            for j, (delta, depth) in enumerate([(0, 18), (17, 20), (36, 18), (54, 20)]):
+                self.house("CK", i + delta, -1, depth, "bdca"[(i // 90 + j) % 4])
+            # A sand lane bounded by paired low plaster walls opens each
+            # courtyard to the water. The road stays paved throughout.
+            for offset in (66, 72):
+                p, z, yaw = self.station("CK", i + offset, -16)
+                self.slab(p, z + 0.46, 0.36, 20, 1.2, yaw, "plaster")
+                self.slab(p, z + 0.53, 0.45, 20.1, 0.1, yaw, "clay")
+        for i in range(767, 3050, 16):
+            p, z, yaw = self.station("CK", i, self.rng.uniform(8.0, 9.6))
+            self.palm(p, self.rng.uniform(5.5, 9), yaw + 90 + self.rng.uniform(-45, 45))
+            if i % 64 == 63:
+                q, _, _ = self.station("CK", i, 4.65)
+                self.add(city.PROPS + "Bench", q, z + 0.04, yaw, span=(3.2, 1.1))
+            if 865 < i < 1450 or i % 48 == 47:
+                q, _, _ = self.station("CK", i + 6, -8.5)
+                self.palm(q, self.rng.uniform(5, 8), yaw - 90)
+        for i in (45, 64):
+            p, _, yaw = self.station("CK", i, 10.7)
+            self.palm(p, 7, yaw + 90)
+        for i in range(800, 3040, 23):
+            side = self.rng.choice([-1, 1]) if i > 1470 else 1
+            for _ in range(7):
+                p, _, _ = self.station(
+                    "CK", i + self.rng.integers(-6, 7), side * self.rng.uniform(12, 23)
+                )
+                self.tuft(p)
+
+    def tuft(self, p):
+        self.add(
+            MARRAM + self.rng.choice(["A", "B", "G"]),
+            p,
+            self.ground(p) - 0.09,
+            self.rng.uniform(0, 360),
+            self.rng.uniform(0.65, 1.22),
+            (1.3, 1.3),
+        )
+
+
+def write(out, spec):
+    h = (np.fromfile(out / "height.r16", "<u2").reshape(SIZE, SIZE).astype(float) - 32768) * 0.04
+    plan = Plan(h, spec)
+    plan.market()
+    plan.boardwalk()
+    plan.paving.write(out / "Cay.gltf")
+    paths = {
+        k: f"/Game/World/Features/v{v}/feat_{k}/StaticMeshes/SM_feat_{k}"
+        for k, (v, *_) in KIT.items()
+        if any(r["mesh"] == k for r in plan.items)
+    }
+    (out / "cay.json").write_text(
+        json.dumps(dict(paths=paths, items=plan.items), separators=(",", ":"))
+    )
+    return plan
