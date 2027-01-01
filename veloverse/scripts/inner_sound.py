@@ -4,6 +4,7 @@ import json
 import math
 from pathlib import Path
 
+import import_jade_falls
 import inner_baths
 import unreal  # ty: ignore[unresolved-import]
 import world_bridges
@@ -82,6 +83,10 @@ def place(lib, src, water):
         scale = (1, 1, 1)
         if name == "Lantern Cut":
             continue  # Runtime procedural shell in RideCave.cpp
+        if name == "Waterfall":
+            import_jade_falls.place(lib, site)
+            yield 5
+            continue
         if name == "SeaArch":
             # The arch is bored through local Y. Centre the wave cave at road height.
             scale = (site["scale"],) * 3
@@ -95,35 +100,14 @@ def place(lib, src, water):
         elif name == "Glacier":
             yaw -= 90
             pos = offset(pos, yaw, 12, 24, -10)
-        elif name == "Waterfall":
-            # Local +Y upstream. Pin (-5,-16,23.5) to the pool; 90.28 is the lip.
-            yaw += 90
-            scale = (0.38, 0.32, site["drop_m"] / (90.28 - 23.5))
-            pos = offset(pos, yaw, 5 * scale[0], 16 * scale[1], -23.5 * scale[2])
-        for part in ("FallsRock", "FallsWater") if name == "Waterfall" else (name,):
-            actor = lib.mesh_actor(
-                meshes[part],
-                tuple(v * 100 for v in pos),
-                yaw,
-                tuple(a * b for a, b in zip(scale, flip, strict=True)),
-                label=part,
-                folder="Features/Landmarks",
-            )
-            if part == "FallsWater":
-                # FBX reflects one horizontal axis; transform the actual basin back to world cm.
-                origin = actor.get_actor_location()
-                size = actor.get_actor_scale3d()
-                pool = offset(
-                    (origin.x, origin.y, origin.z),
-                    actor.get_actor_rotation().yaw,
-                    -500 * flip[0] * size.x,
-                    -1600 * flip[1] * size.y,
-                    2350 * size.z,
-                )
-                error = math.dist(pool, [v * 100 for v in site["xyz"]])
-                unreal.log(f"Inner Sound pool cm: {pool}; placement error {error:.3f} cm")
-                if error > 1:
-                    raise RuntimeError("FallsWater pool missed the surveyed audio anchor")
+        lib.mesh_actor(
+            meshes[name],
+            tuple(v * 100 for v in pos),
+            yaw,
+            tuple(a * b for a, b in zip(scale, flip, strict=True)),
+            label=name,
+            folder="Features/Landmarks",
+        )
         yield 5
     yield from inner_baths.place(lib, src)
     for name in ("Headwater", "Estuary", "Crater"):
