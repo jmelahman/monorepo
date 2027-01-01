@@ -211,8 +211,58 @@ class Plan:
         self.slab((-146, 26), 5.13, 28, 75, 1.1)
         self.add("skyline_midrise", (-221, -20), 5.14, 0, (1, 1, 0.73))
         self.slab((-221, -20), 5.14, 42, 28)
-        for i, x in enumerate(range(-520, -250, 26)):
-            self.tree((x, -10), i)
+        self.infill()
+
+    def infill(self):
+        # Close the avenue right up to the foot of the towers. The spire and
+        # braced towers already meet the south kerb, so leave their doors clear.
+        for y, yaw, runs in [
+            (56, 180, [(-530, 5), (-384, 2), (-324, 5), (-226, 4)]),
+            (104, 0, [(-482, 2), (-276, 2), (-226, 1)]),
+        ]:
+            for first, count in runs:
+                for i in range(count):
+                    self.walkup((first + 16 * i, y), 5.13, yaw, i + first, 4 + i % 2)
+        for x, yaw, start, count in [
+            (-464, 180, 139, 1),
+            (-433, 90, 158, 3),
+            (-357, -90, 207, 1),
+            (-324, 90, 144, 3),
+            (-226, 90, 10, 1),
+            (-530, 90, 281, 2),
+            (-465, -90, 276, 2),
+        ]:
+            for i in range(count):
+                self.walkup((x, start + 16 * i), 5.13, yaw, i + start)
+        for x, y in [(-491, 284), (-387, 237), (-290, 154)]:
+            self.add("skyline_midrise", (x, y), 5.13, 0, (1, 1, 0.65))
+
+        # Pocket squares in the tower setbacks rather than a second street.
+        for x, y in [(-408, 61), (-494, 195), (-384, 151), (-293, 176)]:
+            for i in (-1, 1):
+                self.street_tree((x + i * 6, y), 5.13, x + i)
+                self.add("606_planter_box", (x + i * 6, y), 5.13)
+            self.cafe(np.array([x, y]), 5.13, 0)
+
+        # End the grid on a lower, staggered western edge.
+        for x, start, count in [(-557, 40, 8), (-557, 196, 10), (-583, 92, 8), (-611, 143, 4)]:
+            for i in range(count):
+                xy = (x, start + i * 16)
+                z = foundation(self.h, footprint(self.origin + xy, 90, 15.6, 15.6)) + 0.08
+                self.slab(xy, z, 22, 16, 1.4)
+                self.walkup(xy, z, 90, i + x)
+        for x, y in [(-581, 270), (-581, 47), (-608, 237)]:
+            z = foundation(self.h, footprint(self.origin + [x, y], 90, 29.4, 17.4)) + 0.08
+            self.slab((x, y), z, 22, 34, 1.4)
+            self.add("skyline_midrise", (x, y), z, 90, (1, 1, 0.6))
+
+        # Turn the corner toward River Gate with gaps that lengthen into park.
+        line = self.lines["RH"][::-1]
+        for i, station in enumerate([70, 86, 102, 120, 138]):
+            yaw = math.degrees(math.atan2(*(line[station + 1] - line[station - 1])[1::-1]))
+            xy = line[station, :2] + axes(yaw)[1] * 33
+            self.slab(xy, 4.96, 17, 24, 1.2, yaw)
+            self.walkup(xy, 4.96, yaw, i)
 
     def walkup(self, xy, z, yaw, index, floors=4):
         colour = ["", "_buff", "_grey", "_dark"][index % 4]
