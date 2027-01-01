@@ -39,14 +39,15 @@ def test_headland_backs_the_lip_without_touching_roads_or_pool():
     before = np.where(yy < -25, 60 + np.clip(east, 0, 90) * 0.85, 60.0)
     h = before.copy()
     falls.headland(h, river, roads, STEP)
-    assert (h >= before).all()
+    beyond = np.hypot(xx, yy) > 33
+    assert (h >= before)[beyond].all()  # only the plunge pool is dug out
 
     def at(p):
         return tuple(np.rint(p[:, 1::-1] / STEP + 300).astype(int).T)
 
     for road in roads:
         assert (h[at(road)] <= np.maximum(before[at(road)], road[:, 2] + 0.3)).all()
-    assert (h[np.hypot(xx, yy) < 12] == 60).all()
+    assert (h <= before)[np.hypot(xx, yy) < 8].all()
     near = river[(river[:, 1] < -30) & (river[:, 1] > -200)][:-9]
     assert (near[:, 2] - h[at(near)]).max() < 8  # the river no longer hangs in the air
 

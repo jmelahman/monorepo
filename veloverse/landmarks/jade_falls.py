@@ -24,9 +24,19 @@ LIP = falls.LIP
 ROAD_CLEAR = 6.0  # metres from a road's centre line to the nearest rock
 CELL = 0.5  # metres, the grid that finds the outermost rock
 Z0, Z1 = -14.0, 104.0
-GRANITE, BOULDER = "granite_cliff_rivav", "nordic_beach_boulder_venjcjyqx"
+GRANITE, BOULDER = "granite_cliff_rivav", "tundra_boulder"
 FLOW = np.array([0.443, 0.896])  # the river's heading at the lip
 ACROSS = np.array([0.896, -0.443])
+
+
+SPEED = 2.0  # m/s over the lip
+# Ledges that break the fall: metres along the wall from the stream's middle, half-width, top,
+# reach past the stream's middle, and how deep the buttress below each one is.
+LEDGES = (
+    (-4.6, 3.6, 61.0, 0.9, 16.0),
+    (3.9, 3.8, 35.0, 1.0, 14.0),
+    (-3.6, 3.6, 19.0, 0.7, 12.0),
+)
 
 
 def smooth(t):
@@ -60,6 +70,8 @@ class Site:
         jade = json.loads((source / "jade.json").read_text())["samples"]
         river = np.array(jade)
         self.pool = river[np.argmin(np.diff(river[:, 2])) + 1, :3]
+        above = river[river[:, 2] > self.pool[2] + 80, :2] - self.pool[:2]
+        self.river = cKDTree(np.vstack([above, -FLOW * (falls.SETBACK - 3)]))
         axis = (np.arange(n) - (n - 1) / 2) * step
         i, j = (np.flatnonzero(abs(axis - c) < 420) for c in self.pool[:2])
         land = (height[np.ix_(j, i)].astype(float) - 32768) * 0.04 - self.pool[2]
@@ -95,6 +107,19 @@ class Site:
         t = (u - k)[..., None]
         row = self.wall[k] * (1 - t) + self.wall[k + 1] * t
         return row[..., :2] + unit(row[..., 3:]) * d[..., None]
+
+    def stream(self, z):
+        """Where the middle of the free-falling water is at height z: u and metres out."""
+        t = np.sqrt(2 * (LIP - z) / 9.81)
+        u, d = self.local((self.lip + FLOW * SPEED * t)[None])
+        return float(u[0]), float(d[0])
+
+    def course(self, back):
+        """The river's middle, back metres upstream of the pool."""
+        mid = -FLOW * np.asarray(back)[..., None]
+        nearest = self.river.data[self.river.query(mid)[1]]
+        bend = ((nearest - mid) @ ACROSS) * smooth((np.asarray(back) - 15) / 7)
+        return mid + ACROSS * bend[..., None]
 
     def along(self, values, u):
         return np.interp(u, np.arange(len(values)), values)
@@ -233,8 +258,12 @@ class Rock:
         d -= 2.2 * smooth((15 - abs(v)) / 8) * smooth((z - 40) / 10) * smooth((LIP - 8 - z) / 9)
         d += 1.2 * smooth((7 - abs(v)) / 4) * smooth((z - LIP + 9) / 6)
         for at, width, top, out, deep in LEDGES:
+            mid, reach = s.stream(top)
             under = smooth((top - z) / 1.6) * np.exp(-np.maximum(top - z, 0) / deep)
-            d += out * under * np.exp(-(((v - at) / width) ** 2))
+            shape = under * np.exp(-(((u - mid - at) / width) ** 4))
+            d += np.maximum(reach + out - d, 0) * shape
+        # A broken footing carries the wall down into the pool.
+        d += 2.8 * smooth((16 - z) / 9) * smooth((26 - abs(v)) / 10)
         # Both ends turn back into the hill.
         for end in (u, self.length - u):
             d -= 9 * smooth((14 - end) / 14) ** 1.5
@@ -252,7 +281,7 @@ class Rock:
         relief = -v[:, 1] * size
         u = u0 + x
         d = self.face(u, z) + relief * 0.85 + depth
-        d -= 5.5 * (1 - smooth(edge / 3.2)) ** 1.5  # the sheet's border sinks into the mass
+        d -= 4.5 * (1 - smooth(edge / 1.9)) ** 1.5  # the sheet's border sinks into the mass
         # Never closer to a road than its verge.
         room = s.along(s.reach, np.clip(u, 0, self.length)) - 0.5
         d = room - np.logaddexp(0, (room - d) / 0.6) * 0.6
@@ -264,6 +293,8 @@ class Rock:
         z = np.where(over > 0, rim * (1 - t) + lid * t + np.minimum(over, 1.0) * (1 - t), z)
         d = np.where(over > 0, d - over * (0.35 + 0.65 * t), d)
         xy = s.at(u, d)
+        bed = LIP - 0.9 + np.maximum(s.river.query(xy)[0] - 4.4, 0) * 1.1
+        z = np.where(z > LIP - 4, np.minimum(z, bed), z)  # the river keeps its channel
         points = np.column_stack([xy, z])
         faces = scan.f if mirror > 0 else scan.f[:, ::-1]
         tri = scan.tri if mirror > 0 else scan.tri[:, ::-1]
@@ -291,10 +322,19 @@ class Rock:
                             u, z + jitter, size, rng.choice([-1, 1]), roll, rng.uniform(-1.2, 0.8)
                         )
                     )
-                u += rng.uniform(13, 17) * size
+                u += rng.uniform(11, 15) * size
             z += 12.5
             row += 1
         return out
+
+    def exposed(self):
+        """Grid cells of the face that stand clear of the ground in front and below the rim."""
+        s = self.site
+        u = np.arange(round(self.length / CELL) + 1) * CELL
+        z = np.arange(round((Z1 - Z0) / CELL) + 1) * CELL + Z0
+        uu, zz = np.meshgrid(u, z, indexing="ij")
+        ground = s.ground(s.at(uu, self.face(uu, zz) + 1.0))
+        return (zz > ground - 0.5) & (zz < s.along(s.rim, uu) - 0.5) & (uu > 12) & (uu < 228)
 
     def outermost(self, panels):
         """Grid of the outermost rock: metres out from the foot line, by u and z."""
@@ -329,13 +369,15 @@ class Rock:
             level = nd.map_coordinates(self.blur[radius], [i, j], order=1)
             light += share * smooth(1 - (level - d - 0.3) / (radius * 0.55))
         streak = noise(u * 5, z * 0.22, 2.0, size=10) + 0.6 * noise(u * 13, z * 0.4, 4.0, size=10)
-        fall = smooth((z + 4) / LIP)
-        spray = 1 - smooth((abs(v) - 5 - 12 * (1 - fall) + streak * 4) / 7)
+        # Wet where the traced water runs, and wider below each place where it breaks.
+        near = cKDTree(self.water[:, :3]).query(points)[0]
+        fall = np.clip(1 - z / LIP, 0, 1)
+        spray = smooth((3.5 + 6 * fall - near + streak * 2.5) / 3.5)
         seep = smooth((noise(u, 0.0, 21.0, size=26) + 0.55 * streak - 0.42) / 0.22)
         seep = seep * smooth((s.along(s.rim, u) - z + 2) / 8)
         pool = smooth((9 - z + streak * 3) / 6) * smooth((34 - np.hypot(*points[:, :2].T)) / 9)
         wet = np.maximum(np.maximum(spray, pool), seep * 0.85)
-        damp = np.maximum(smooth((34 - abs(v)) / 22), wet * 0.6)
+        damp = np.maximum(smooth((26 + 8 * fall - near) / 20), wet * 0.6)
         moss = smooth((normal[:, 2] * 1.3 + 0.55 * noise(*points.T, size=5) - 0.35) / 0.5) * (
             0.35 + 0.65 * damp
         )
@@ -344,12 +386,25 @@ class Rock:
         tone = 0.5 + 0.5 * noise(u, z * 1.8, 30.0, size=42)
         return np.column_stack([wet, moss, 0.25 + 0.75 * np.clip(light, 0, 1), tone])
 
-    def build(self):
+    def shape(self):
+        """Lay the panels; the water is traced over them before mesh() paints them wet."""
         panels = self.panels()
-        self.grid = self.outermost(panels)
+        for _ in range(60):  # one more panel over the deepest gap, until none is left
+            self.grid = self.outermost(panels)
+            depth = nd.distance_transform_edt(self.holes & self.exposed())
+            i, j = np.unravel_index(depth.argmax(), depth.shape)
+            if depth.max() < 2.5:
+                break
+            size = self.rng.uniform(0.85, 1.25)
+            mirror = self.rng.choice([-1, 1])
+            panels.append(self.place(i * CELL, Z0 + j * CELL, size, mirror, 0.0, -0.6))
         self.blur = {r: nd.gaussian_filter(self.grid, r / CELL / 2) for r in (3, 9)}
-        soup, where = Soup(), []
-        for p in panels:
+        self.laid = panels
+
+    def mesh(self, water):
+        self.water = water
+        soup = Soup()
+        for p in self.laid:
             scan, tri = p["scan"], p["faces"]
             i = np.clip(np.rint(p["u"] / CELL).astype(int), 0, self.grid.shape[0] - 1)
             j = np.clip(np.rint((p["z"] - Z0) / CELL).astype(int), 0, self.grid.shape[1] - 1)
@@ -363,14 +418,43 @@ class Rock:
             mesh = keep(mesh, ok)
             if len(mesh[4]):
                 soup.add(*mesh)
-                where.append(np.full(len(mesh[4]), 0))
+        soup.add(*self.bed())
         return soup.merged()
+
+    def bed(self):
+        """The river's rock channel behind the lip, under the kit's own stretch of water."""
+        back, side = np.meshgrid(
+            np.arange(falls.SETBACK + 0.3, 34, 0.7), np.arange(-11, 11.1, 0.7), indexing="ij"
+        )
+        xy = self.site.course(back) + ACROSS * side[..., None]
+        z = LIP - 1.0 + np.maximum(abs(side) - 3.9, 0) * 0.62
+        z += 0.35 * self.noise(*np.moveaxis(xy, -1, 0), size=4) - 0.5 * smooth((16 - back) / 3)
+        # It dives into the cliff before it could stand out past the rim.
+        out = self.site.local(xy.reshape(-1, 2))[1].reshape(z.shape)
+        z = np.minimum(z, LIP + 1.9) - 5 * smooth((out + 6.5) / 3) * smooth((abs(side) - 4) / 2)
+        points = np.column_stack([xy.reshape(-1, 2), z.ravel()])
+        n, m = back.shape
+        ids = np.arange(n * m).reshape(n, m)
+        a, b, c, d = ids[:-1, :-1], ids[1:, :-1], ids[1:, 1:], ids[:-1, 1:]
+        faces = np.stack([a, d, c, a, c, b], -1).reshape(-1, 3)
+        normal = normals(points, faces)
+        if normal[:, 2].mean() < 0:
+            normal, faces = -normal, faces[:, ::-1]
+        proud = ((out > -5) & (abs(side) > 4.3)).ravel()
+        faces = faces[~proud[faces].any(1)]
+        # A mirrored walk over the clean middle of the granite atlas.
+        fold = [abs((q / 17) % 2 - 1) for q in (back.ravel(), side.ravel())]
+        uv = np.column_stack([0.12 + 0.72 * fold[0], 0.12 + 0.6 * fold[1]])
+        wet = smooth((6.5 - abs(side.ravel())) / 2)
+        moss = smooth((abs(side.ravel()) - 5) / 3) * 0.8
+        colour = np.column_stack([wet, moss, np.full(n * m, 0.85), np.full(n * m, 0.45)])
+        return points, normal, uv, colour, faces
 
     def stones(self):
         """Talus on the toe, blocks round the pool and broken rock on the ledges."""
         s, rng, scan = self.site, self.rng, self.boulder
         spots = []
-        for _ in range(520):  # talus, biggest at the bottom of the heap
+        for _ in range(300):  # talus, biggest at the bottom of the heap
             u = rng.uniform(4, self.length - 4)
             d = abs(rng.normal(0, 3.4)) - 0.5
             spots.append((*s.at(np.array([u]), np.array([d]))[0], rng.lognormal(-0.45, 0.5), 0.3))
@@ -393,16 +477,18 @@ class Rock:
             down = FLOW @ [x, y]
             if down > 0 and abs(ACROSS @ [x, y]) < 2.5 and size > 0.5:
                 continue  # leave the outflow's middle open
-            ground = float(s.ground([[x, y]])[0])
-            if not np.isfinite(ground) or ground > 24:
-                continue
+            ring = np.array([[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) * size * 1.3 + [x, y]
+            ring = s.ground(ring)
+            ground = (ring[0] + ring.min()) / 2
+            if not np.isfinite(ground) or ground > 34 or np.ptp(ring) > 2.4 * size:
+                continue  # too steep for a stone to rest
             soup.add(*self.stone(scan, (x, y, ground), size, sink))
-        for at, width, top, out, _ in LEDGES:
+        for at, width, top, _, _ in LEDGES:
             for _ in range(7):
-                u = s.lip_u + at + rng.uniform(-1, 1) * width * 0.9
+                u = s.stream(top)[0] + at + rng.uniform(-1, 1) * width * 0.9
                 i = int(np.clip(u / CELL, 0, self.grid.shape[0] - 1))
                 j = int((top - 1.5 - Z0) / CELL)
-                d = self.grid[i, j] - rng.uniform(0.3, out * 0.55)
+                d = self.grid[i, j] - rng.uniform(0.3, 2.2)
                 x, y = s.at(np.array([u]), np.array([d]))[0]
                 soup.add(*self.stone(scan, (x, y, top - 1.0), rng.uniform(0.45, 0.9), 0.35, wet=1))
         return soup.merged()
@@ -437,14 +523,6 @@ class Rock:
         return v[src], n[src], scan.uv, colour[src], tri
 
 
-# Ledges that break the fall: metres across from the lip, half-width, top, reach, depth below.
-LEDGES = (
-    (-5.5, 4.5, 60.0, 5.2, 13.0),
-    (5.0, 5.5, 31.0, 5.0, 12.0),
-    (-9.0, 4.0, 22.0, 4.0, 12.0),
-)
-
-
 class Water:
     G = 9.81
 
@@ -453,44 +531,51 @@ class Water:
         self.rng, self.noise = np.random.default_rng(seed), Noise(seed)
         self.hard = nd.gaussian_filter(nd.grey_dilation(rock.grid, 3), 0.8)
 
-    def drop(self, across, speed, lift=0.35, z=LIP, start=None, dt=0.05):
-        """One thread of water: ballistic, slowed and thrown outward wherever it meets rock."""
-        s = self.site
+    def drop(self, across, speed, lift=0.35, spread=0.0, dt=0.05):
+        """One thread of the main fall: ballistic, slowed and thrown outward where it meets rock."""
+        s, rng = self.site, self.rng
         p = np.zeros((1, 3))
-        p[0, :2] = s.lip + ACROSS * across if start is None else start
-        p[0, 2] = z
-        v = np.array([*(FLOW * speed), 0.0])
-        path, hits, age = [(*p[0], 0.0, 0.0)], 0.0, 0.0
+        p[0] = *(s.lip + ACROSS * across), LIP
+        v = np.array([*(FLOW * speed + ACROSS * spread), 0.0])
+        path, white, age = [(*p[0], 0.0, 0.0)], 0.0, 0.0
         while p[0, 2] > -0.3 and age < 12:
-            drag = 1 - 0.012 * dt * np.linalg.norm(v)
-            v = v * drag
+            v *= 1 - 0.012 * dt * np.linalg.norm(v)  # air slows a broken stream
             v[2] -= self.G * dt
             p[0] += v * dt
-            u, d = s.local(p[:, :2])
-            i, j = u / CELL, (p[:, 2] - Z0) / CELL
-            rock = nd.map_coordinates(self.hard, [i, j], order=1, mode="nearest")[0] + lift
-            if d[0] < rock:
-                k = int(np.clip(u[0], 0, len(s.wall) - 1))
-                out = s.wall[k, 3:]
-                push = min(rock - d[0], 0.9)
+            (u,), (d,) = s.local(p[:, :2])
+            rock = self.surface(u, p[0, 2])[0] + lift
+            if d < rock:
+                out = s.wall[int(u), 3:]
+                push = min(rock - d, 0.9)
                 p[0, :2] += out * push
-                inward = v[:2] @ out
-                v[:2] += out * max(-inward, 0)
+                v[:2] += out * max(-(v[:2] @ out), 0)
                 if push > 0.25:  # a ledge, not a graze
-                    v[2] *= 0.35
-                    v[:2] += out * 1.6 + ACROSS * self.rng.normal(0, 0.5)
-                    hits = 1.0
+                    v[2] *= rng.uniform(0.3, 0.6)
+                    v[:2] += out * rng.uniform(0.2, 0.9) + ACROSS * rng.normal(0, 0.4)
+                    white = 1.0
                 else:
                     v[2] *= 0.93
-            hits *= 0.985
+            white *= 0.985
             age += dt
-            path.append((*p[0], age, hits))
+            path.append((*p[0], age, white))
         return np.array(path)
+
+    def surface(self, u, z):
+        at = np.broadcast_arrays(np.atleast_1d(u) / CELL, (np.atleast_1d(z) - Z0) / CELL)
+        return nd.map_coordinates(self.hard, at, order=1, mode="nearest")
+
+    def trickle(self, u, top, bottom):
+        """One thread that runs down the face itself, wandering as the rock leads it."""
+        z = np.arange(top, bottom, -0.4)
+        wander = u + np.cumsum(self.noise(z, 0.0, 3.0, size=9) * 0.09)
+        d = nd.gaussian_filter1d(self.surface(wander, z), 1.5, mode="nearest") + 0.12
+        xy = self.site.at(wander, d)
+        return np.column_stack([xy, z, (top - z) / 5.0, 0 * z])
 
     def sheet(self, threads, density, flow=1.0, u0=0.0):
         """A ribbon through neighbouring threads, torn where they part."""
         steps = max(len(t) for t in threads)
-        pick = np.linspace(0, 1, min(110, steps))
+        pick = np.linspace(0, 1, min(90, steps))
         rows = []
         for t in threads:
             at = pick * (len(t) - 1)
@@ -506,7 +591,7 @@ class Water:
         side = np.linspace(0, 1, n)[:, None]
         edge = smooth(np.minimum(side, 1 - side) * 5)
         thick = density * (0.18 + 0.82 * edge)
-        thick = thick * np.clip(start / torn, 0.35, 1.0) ** 0.5 * (1 - 0.055 * age)
+        thick = thick * np.clip(start / torn, 0.3, 1.0) ** 0.4 * (1 - 0.03 * age)
         thick = thick + 0.16 * grid[..., 4]  # impact whips the water white
         ids = np.arange(n * m).reshape(n, m)
         a, b, c, d = ids[:-1, :-1], ids[1:, :-1], ids[1:, 1:], ids[:-1, 1:]
@@ -514,7 +599,8 @@ class Water:
         wide = np.maximum(gap[:, :-1], gap[:, 1:]).reshape(-1) < 2.6
         faces = faces[np.repeat(wide, 2)]
         normal = normals(points, faces)
-        normal = np.where((normal[:, :2] @ FLOW)[:, None] < 0, -normal, normal)
+        if (normal[:, :2] @ FLOW).mean() < 0:
+            normal, faces = -normal, faces[:, ::-1]
         across = np.cumsum(np.pad(gap[:, :6].mean(1), (1, 0)))[:, None]
         uv = np.stack([np.broadcast_to(u0 + across / 6.0, age.shape), age * flow / 1.5], -1)
         colour = np.stack([thick, grid[..., 4], edge * np.ones_like(age), np.ones_like(age)], -1)
@@ -526,29 +612,35 @@ class Water:
         def swell(x, k):
             return self.noise(x, k * 7.0, 1.0, size=3.0)
 
-        for layer, (half, mean, density, lift) in enumerate(
-            [(4.2, 2.3, 0.86, 0.45), (3.9, 2.7, 0.62, 0.8), (4.6, 1.5, 0.52, 0.3)]
+        # half-width, speed, density, distance off the rock, sideways spread in m/s per metre
+        for layer, (half, mean, density, lift, fan) in enumerate(
+            [
+                (4.4, SPEED, 1.0, 0.45, 0.06),
+                (4.1, SPEED + 0.45, 0.85, 0.9, 0.13),
+                (4.4, SPEED - 0.6, 0.8, 0.3, 0.1),
+                (3.2, SPEED + 0.9, 0.6, 1.4, 0.22),
+            ]
         ):
-            across = np.linspace(-half, half, 34)
+            across = np.linspace(-half, half, 44)
             edge = 1 - (abs(across) / half) ** 3
-            speed = mean * (0.55 + 0.45 * edge) + 0.35 * swell(across, layer)
-            threads = [self.drop(a, v, lift) for a, v in zip(across, speed, strict=True)]
+            speed = mean * (0.6 + 0.4 * edge) + 0.3 * swell(across, layer)
+            threads = [
+                self.drop(a, v, lift, a * fan + 0.25 * w)
+                for a, v, w in zip(across, speed, swell(across, layer + 9), strict=True)
+            ]
             soup.add(*self.sheet(threads, density, u0=layer * 0.37))
         # Side trickles slide down the wet wall on either hand.
         for at, width, density in [
-            (-13, 1.1, 0.42),
-            (-8.5, 1.5, 0.5),
-            (8.5, 1.3, 0.5),
-            (12.5, 0.9, 0.4),
-            (17, 0.8, 0.34),
+            (-15, 0.9, 0.5),
+            (-9.5, 1.5, 0.62),
+            (10, 1.5, 0.62),
+            (15, 0.9, 0.5),
+            (24, 0.8, 0.46),
         ]:
             u = s.lip_u + at
-            top = float(s.along(s.rim, u)) - 0.2
             us = np.linspace(u - width, u + width, 7)
-            j = int((top - 1.5 - Z0) / CELL)
-            ds = np.array([self.hard[int(k / CELL), j] + 0.2 for k in us])
-            starts = s.at(us, ds)
-            threads = [self.drop(0, 0.15, 0.22, top, xy) for xy in starts]
+            top = float(s.along(s.rim, u)) - 0.3
+            threads = [self.trickle(k, top, float(s.along(s.toe, u)) - 1) for k in us]
             soup.add(*self.sheet(threads, density, flow=0.8, u0=rng.uniform(0, 1)))
         return soup.merged()
 
@@ -556,9 +648,8 @@ class Water:
         """The river's last metres, over the lip's own channel to the edge."""
         n = 26
         back = np.linspace(falls.FEEDER + 3, falls.SETBACK - 0.5, n)
-        side = np.linspace(-4.5, 4.5, 13)
-        centre = -FLOW[None] * back[:, None]
-        points = centre[:, None] + ACROSS[None, None] * side[None, :, None]
+        side = np.linspace(-1, 1, 13) * (4.5 + 2.0 * smooth((back - 17) / 6))[:, None]
+        points = self.site.course(back)[:, None] + ACROSS * side[..., None]
         z = LIP + 0.03 + 0.0047 * (back - falls.SETBACK)
         z = z - 0.25 * smooth((falls.SETBACK + 2.5 - back) / 3)
         z = z[:, None] + 0.05 * self.noise(points[..., 0], points[..., 1], 0, size=2.0)
@@ -619,7 +710,8 @@ class Water:
         for a in rng.uniform(-1, 1, 4):
             cards.append((*(centre + ACROSS * a * 8 + FLOW * rng.uniform(-2, 6)), 3.5, 12, 8, 0.36))
         for at, _, top, out, _ in LEDGES:
-            xy = s.at(np.array([s.lip_u + at]), np.array([out + 1.0]))[0]
+            mid, reach = s.stream(top)
+            xy = s.at(np.array([mid + at]), np.array([reach + out + 1.0]))[0]
             cards.append((*xy, top + 1.5, 11, 10, 0.36))
         for x, y, z, w, h, strength in cards:
             for turn in (-0.5, 0.5):
@@ -662,10 +754,11 @@ def check(site, granite, stones, water, pool):
 def main(out, source):
     site = Site(source)
     rock = Rock(site, out / "scans")
-    granite = rock.build()
-    stones = rock.stones()
+    rock.shape()
     water = Water(site, rock)
     cascade = water.build()
+    granite = rock.mesh(cascade[0])
+    stones = rock.stones()
     ends = cascade[0][cascade[0][:, 2] < 0.6][:, :2]
     ends = ends[np.hypot(*ends.T) < 16]
     near = ends[abs(ends @ ACROSS) < 7]
@@ -690,14 +783,10 @@ def main(out, source):
             high=points.max(0).round(2).tolist(),
         )
     stats["triangles"] = sum(sum(m["triangles"].values()) for m in stats["meshes"].values())
-    above = rock.holes & (np.arange(rock.grid.shape[1]) * CELL + Z0 > 0)
-    u = np.arange(rock.grid.shape[0]) * CELL
-    z = np.arange(rock.grid.shape[1]) * CELL + Z0
-    face = (z[None] > site.along(site.toe, u)[:, None]) & (
-        z[None] < site.along(site.rim, u)[:, None]
+    face = rock.exposed()
+    stats["checks"]["uncovered_face_share"] = round(
+        float((rock.holes & face).sum() / face.sum()), 4
     )
-    stats["checks"]["uncovered_face_cells"] = int((above & face).sum())
-    stats["checks"]["face_cells"] = int(face.sum())
     (out / "jade_stats.json").write_text(json.dumps(stats, indent=1) + "\n")
     print(json.dumps(stats, indent=1))
 

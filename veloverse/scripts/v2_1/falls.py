@@ -72,7 +72,7 @@ def channel(river):
 
 
 def headland(h, river, roads, step):
-    """Raise the ground behind the cliff to the river's banks, in place."""
+    """Raise the ground behind the cliff to the river's banks and open the pool to its foot."""
     half = (len(h) - 1) // 2
     cut = int(np.argmin(np.diff(river[:, 2]))) + 1
     pool = river[cut, :3]
@@ -108,12 +108,26 @@ def headland(h, river, roads, step):
     shapely.prepare(block)
     inside = shapely.contains_xy(block, *rel.T)
     edge = shapely.distance(shapely.LineString(open_side), shapely.points(rel))
-    top = np.minimum(top, ground + edge * 0.7)
+    top = np.minimum(top, ground + edge * 1.05)
     # Past the kit's western end a craggy hillside climbs from the road instead of a cliff.
     hillside = line[j, 2] - 0.16 + np.maximum(0, off - 8) * (1.9 + np.clip(rough * 4, -0.3, 0.3))
     sheltered = (behind > BACK) & (k > 0) & (k < len(wall) - 1)
-    raised = np.where(sheltered, top, np.minimum(top, hillside))
-    raised = np.where(inside & (sheltered | (rel[:, 1] < -35) | (rel[:, 0] > 30)), raised, ground)
+    # Each end of the cliff is buried in a spur that falls away along its foot.
+    west = np.minimum(top, hillside - k * 0.9)
+    east = top - (len(wall) - 1 - k) * 1.2 - np.maximum(-behind, 0) * 0.8
+    first = k < len(wall) / 2
+    spur = np.where(first & (rel[:, 1] < -35), west, ground)
+    spur = np.where(~first & (rel[:, 0] > 30), np.where(behind > BACK, top, east), spur)
+    raised = np.where(inside, np.where(sheltered, top, np.maximum(spur, ground)), ground)
+    # The plunge pool reaches the foot of the wall; the bank below the road slopes so that a
+    # rider can see down to it.
+    near = np.hypot(*rel.T)
+    basin = pool[2] - 3 + np.maximum(near - 10, 0) * 0.8
+    basin = np.maximum(basin, line[j, 2] - 0.16 - np.maximum(0, off - 6.5) * 0.9)
+    front = (near < 32) & (behind < 1) & (rel[:, 1] < 16)
+    front &= (k > 110) & (off > 6.5)  # a strip along each road keeps its ground
+    ground = np.where(front, np.minimum(ground, basin), ground)
+    raised = np.where(front, ground, raised)
     # Farther up, where the valley floor dips under the river, give it gentle shoulders.
     shoulder = up[i, 2] + 1 - np.maximum(0, bank - 4) * 0.8
     shoulder = np.minimum(shoulder, line[j, 2] - 0.16 + np.maximum(0, off - 12) * 0.6)

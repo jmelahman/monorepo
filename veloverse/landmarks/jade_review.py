@@ -14,20 +14,21 @@ from mathutils import Vector  # ty: ignore[unresolved-import]
 KIT, GEN, STILLS = map(Path, sys.argv[sys.argv.index("--") + 1 :][:3])
 WANTED = sys.argv[sys.argv.index("--") + 4 :]
 FAB = Path.home() / ".cache/veloverse/fab_prep"
-GRANITE, BOULDER = "granite_cliff_rivav", "nordic_beach_boulder_venjcjyqx"
+GRANITE, BOULDER = "coast/granite_cliff_rivav", "mountain/tundra_boulder"
 # Eye and target in plan metres from the pool: x east, y south, z above the pool; then lens (mm
 # on a 36 mm sensor). Road eyes get their height from the road.
 SHOTS = {
     "near": ((-24, 14, None), (-3, -11, 36), 15),
     "junction": ((-31, 4, None), (-4, -12, 30), 15),
     "near_up": ((-24, 14, None), (-6, -12, 75), 18),
-    "base": ((-24, 14, None), (0, -4, 4), 24),
+    "base": ((-20.5, 8, None), (2, -2, 2), 20),
     "south": ((-25, 53, None), (-4, -10, 42), 17),
     "approach": ((-36, 148, None), (-8, -10, 42), 28),
     "far_approach": ((-34, 300, None), (-4, -10, 45), 40),
     "north": ((-65, -75, None), (-30, -35, 22), 17),
     "wide": ((180, 330, 70), (0, -20, 45), 32),
     "km": ((260, 960, 75), (0, -10, 50), 60),
+    "lip": ((20, 60, 112), (-5, -12, 88), 50),
     "top": ((60, 90, 150), (-5, -25, 70), 24),
 }
 
@@ -102,7 +103,7 @@ class Net:
 
 def stone(name, scan, tint):
     net = Net(name)
-    folder = FAB / "coast" / scan
+    folder = FAB / scan
     wet, moss, light, tone = net.painted()
     base = net.image(folder / "D.png", data=False)[0]
     base = net.mix(base, tint, 1.0, "MULTIPLY")
@@ -130,7 +131,9 @@ def cascade():
     alpha = net.math("MULTIPLY", net.math("SUBTRACT", body, cut), 3.2, True)
     net.link(net.math("MULTIPLY", alpha, 0.96), net.p.inputs["Alpha"])
     white = net.math("ADD", net.math("MULTIPLY", body, 1.1), net.math("MULTIPLY", hit, 0.3), True)
-    net.link(net.mix((0.36, 0.47, 0.5, 1), (0.9, 0.93, 0.94, 1), white), net.p.inputs["Base Color"])
+    net.link(
+        net.mix((0.66, 0.74, 0.77, 1), (0.95, 0.97, 0.97, 1), white), net.p.inputs["Base Color"]
+    )
     net.p.inputs["Roughness"].default_value = 0.35
     net.p.inputs["Subsurface Weight"].default_value = 0.0
     net.bump(KIT / "JadeStreaks_N.png", net.uv(1, 0.62), 0.6)
@@ -249,8 +252,8 @@ SCENE = scene()
 GROUND = ground()
 POOL = terrain()
 kit = dict(
-    JadeGranite=stone("Granite", GRANITE, (0.98, 0.95, 0.9, 1)),
-    JadeBoulder=stone("Boulder", BOULDER, (0.95, 0.95, 0.93, 1)),
+    JadeGranite=stone("Granite", GRANITE, (0.72, 0.71, 0.69, 1)),
+    JadeBoulder=stone("Boulder", BOULDER, (1.45, 1.38, 1.28, 1)),
     JadeCascade=cascade(),
     JadePool=pool(),
     JadeRiver=pool(True),

@@ -9,8 +9,8 @@ from pathlib import Path
 import bpy  # ty: ignore[unresolved-import]
 import numpy as np  # ty: ignore[unresolved-import]
 
-SCANS = {"granite_cliff_rivav": 0, "nordic_beach_boulder_venjcjyqx": 3500}
-ROOT = Path.home() / ".cache/veloverse/fab_prep/coast"
+SCANS = {"coast/granite_cliff_rivav": 0, "mountain/tundra_boulder": 1200}
+ROOT = Path.home() / ".cache/veloverse/fab_prep"
 
 
 def dump(name, triangles, out):
@@ -34,7 +34,7 @@ def dump(name, triangles, out):
     points = read(mesh.vertices, "co", 3, "f") @ world[:3, :3].T + world[:3, 3]
     faces = read(mesh.loop_triangles, "vertices", 3, "i")
     uv = read(mesh.uv_layers[0].data, "uv", 2, "f")[read(mesh.loop_triangles, "loops", 3, "i")]
-    np.savez(out / f"{name}.npz", v=points, f=faces, uv=uv)
+    np.savez(out / f"{Path(name).name}.npz", v=points, f=faces, uv=uv)
     print("Dumped", name, len(faces), "triangles")
 
 
