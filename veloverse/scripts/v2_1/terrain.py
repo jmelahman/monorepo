@@ -116,6 +116,79 @@ def placements(lines, coast, river):
     return dict(bridges=spans, landmarks=marks), decks
 
 
+def foothills(h, dr, rolls, ribs, rough):
+    """Spurs running out of the western uplands and dry tributary beds toward Jade."""
+    x, y = a.X, a.Y
+    # Warp the axes across the strike. Taper the noses well before the floodplain.
+    u = x + 2 * rolls + rough * 3
+    v = y + 1.5 * ribs + rough * 3
+    rise = np.zeros_like(x)
+    for cx, cy, length, width, dip, height in [
+        (218, 329, 44, 14, 0.18, 89),
+        (216, 380, 53, 12, -0.19, 65),
+        (158, 396, 37, 10, 0.36, 38),
+        (231, 412, 42, 9, 0.25, 49),
+        (197, 440, 35, 8, -0.24, 31),
+        (265, 460, 24, 6, -0.26, 25),
+        (283, 465, 9, 5, 0.12, 18),
+        (325, 453, 19, 7, -0.33, 31),
+        (322, 435, 16, 9, 0.48, 40),
+    ]:
+        rise += height * np.exp(
+            -(((u - cx) / length) ** 2) - ((v - cy - dip * (u - cx)) / width) ** 2
+        )
+    h += rise * smooth((dr - 5) / 9) * smooth((475 - y) / 12) * smooth((y - 274) / 30)
+    # Longitudinal floor controls include the VT and RJ ford elevations.
+    # These are seasonal drainage courses, not extra water meshes or outlets.
+    for width, path in [
+        (
+            12,
+            [
+                (147, 339, 109),
+                (174, 352, 60),
+                (207, 345, 47),
+                (231, 358, 42),
+                (255, 351, 38),
+                (280, 357, 33),
+                (318, 362, 21),
+            ],
+        ),
+        (
+            8,
+            [
+                (126, 368, 83),
+                (162, 381, 52),
+                (195, 397, 41),
+                (224, 389, 34),
+                (250, 402, 28),
+                (273, 397, 23),
+                (302, 399, 14),
+            ],
+        ),
+        (
+            6,
+            [
+                (132, 407, 51),
+                (154, 419, 39),
+                (182, 414, 31),
+                (212, 426, 25),
+                (239, 436, 18),
+                (289, 432, 12),
+                (323, 431, 7),
+            ],
+        ),
+    ]:
+        px, py, pz = np.array(path).T
+        course = np.interp(x, px, py) + 2.6 * rolls + 0.65 * ribs
+        breadth = width * (1 + 0.28 * np.tanh(rolls) + 0.18 * np.tanh(rough))
+        distance = abs(y - course)
+        floor = np.interp(x, px, pz)
+        banks = floor + (1.55 + 0.46 * ribs) * distance + 0.12 * distance**2
+        fade = smooth((x - px[0]) / 14) * smooth((px[-1] - x) / 6) * smooth((dr - 2) / 6)
+        h = a.mix(h, banks, fade * smooth((breadth - distance) / (breadth * 0.87)))
+    return h
+
+
 def sculpt(h, coast, rough, dr):
     """Relief in metres, after the broad road fit but before cutting the verge."""
     x, y = a.X, a.Y
@@ -140,6 +213,7 @@ def sculpt(h, coast, rough, dr):
     h = np.maximum(h, 5 + 2 * rough + 1.6 * rolls)
     h += relief * (0.35 + smooth(h / 55) + smooth(h / 320))
     h = np.logaddexp(h, 1.5 + rough * 0.36)
+    h = foothills(h, dr, rolls, ribs, rough)
     h = 986 - np.logaddexp(0, (986 - h) / 15) * 15
 
     # Raised marine bench, not a horizontal slice through an inland hill.
@@ -192,6 +266,18 @@ def sculpt(h, coast, rough, dr):
     rim = (24 + 13 * rolls + 7 * ribs + 4 * crags) * smooth((edge - 30) / 90)
     bed = a.LAKE_LEVEL + edge * 0.082 + rim
     h = a.mix(h, bed, smooth((215 - edge) / 115))
+    # A collapsed horseshoe, not a continuous raised ring. Recesses between
+    # buttresses feed talus fans down to the back of the shallow littoral.
+    angle = np.arctan2(y - 87, x - 156)
+    far = smooth((0.38 - np.cos(angle + 0.62)) / 0.74)
+    buttress = 0.5 + 0.28 * np.cos(5 * angle + 0.7) + 0.22 * np.sin(9 * angle + rough * 0.6)
+    flute = np.sin(26 * angle + 2 * ribs + rough + 0.012 * edge)
+    crest = 153 + 22 * rolls + 14 * ribs + 10 * flute
+    wall = (60 + 98 * buttress + 9 * crags + 6 * detail + 13 * flute) * np.exp(
+        -(((edge - crest) / 74) ** 2)
+    )
+    talus = (41 + 8 * ribs - 6 * flute) * smooth((edge - 12) / 106) * smooth((271 - edge) / 124)
+    h += far * smooth((edge - 24) / 66) * (wall + talus) * smooth((315 - edge) / 92)
     # Open the breached east rim to the Q overlook. Leave both headwalls.
     qx, qy, qz = a.nodes["Q"]
     sight = np.hypot(x - qx, y - qy) * a.UNIT
@@ -313,6 +399,17 @@ def carbonate(x, y, soil):
     return np.maximum(barrier, cove)
 
 
+def oasis(x, y):
+    # Surveyed oasis camera target (4327, 3091) in world metres.
+    return smooth((95 - np.hypot((x - 300) * a.UNIT - 4327, (y - 300) * a.UNIT - 3091)) / 60)
+
+
+def dune_pocket(x, y, rough):
+    # The lee basin behind the D-K coastal ridge, with a damp spring hollow.
+    r = np.hypot((x - 523 + 0.29 * (y - 439) + rough * 6) / 46, (y - 439 + rough * 7) / 62)
+    return smooth((1.12 - r) / 0.54) * (1 - oasis(x, y))
+
+
 def masks(h, rough, lava, dr, lake, out):
     slope = np.degrees(np.arctan(np.hypot(*np.gradient(h, STEP))))
     east = np.linspace(-30, 630, SIZE, dtype="f")[None, :]
@@ -322,6 +419,32 @@ def masks(h, rough, lava, dr, lake, out):
         + rough * 0.09
         + 0.32 * smooth((180 - dr) / 120)
     )
+    south = east.T
+    # Local relief against an 80 m neighbourhood distinguishes damp folds
+    # from dry exposed shoulders, even at the same absolute elevation.
+    mean = nd.gaussian_filter(h[::4, ::4], 7)
+    folds = np.tanh((nd.zoom(mean, SIZE / len(mean), order=1) - h) / 4)
+    lee = smooth((east + rough * 9 - 370) / 76)
+    north = smooth((322 - south + rough * 12) / 194)
+    dunes = dune_pocket(east, south, rough)
+    interior = (
+        smooth((east + rough * 9 - 91) / 65)
+        * smooth((315 - east) / 42)
+        * smooth((south - 262) / 52)
+        * smooth((468 - south) / 34)
+    )
+    wet -= interior * (0.19 - 0.16 * folds + 0.035 * rough) * smooth((dr - 95) / 120)
+    wet = a.mix(
+        wet,
+        0.33
+        + 0.18 * north
+        + 0.25 * folds
+        + 0.085 * rough
+        - 0.21 * dunes
+        + 0.56 * oasis(east, south),
+        lee,
+    )
+    wet = a.sat(wet)
     for key, value in [("moisture", wet), ("slope", slope / 90), ("crater_lake", lake)]:
         np.rint(value * 255).astype("u1").tofile(out / f"{key}.r8")
     remaining = np.full(h.shape, 255, dtype="u1")
@@ -337,7 +460,6 @@ def masks(h, rough, lava, dr, lake, out):
         layers.append(name)
         q.tofile(out / f"{name}.r8")
 
-    south = east.T
     soil = rough + 0.46 * (wet - 0.5) - slope / 40
     coral = carbonate(east, south, soil) * smooth((dr - 65) / 180)
     # Gravel on dark soil for ground lava; jointed rock above the swash.
@@ -347,11 +469,22 @@ def masks(h, rough, lava, dr, lake, out):
     rock = smooth((lava + soil * 0.08 - 0.42) / 0.46)
     exposed = smooth((143 - east + soil * 13) / 72) * smooth((480 - south + soil * 10) / 60)
     ledge = exposed * smooth((10 + soil * 3 - h) / 8)
+    cliff = np.maximum(cliff, lee * smooth((slope + soil * 2 - 13) / 13))
     layer("Rock", np.maximum(cliff, np.maximum(rock, ledge) * (1 - strand)))
     layer("Snow", smooth((h + rough * 21 - 328) / 55))
     layer("Sand", coral * smooth((5 - h) / 1.6) * smooth((6 - slope) / 2))
-    layer("Heath", np.maximum(strand, smooth((h + soil * 15 - 110) / 80)))
-    layer("Desert", smooth((0.32 - wet) / 0.2) * smooth((120 - h) / 55))
+    scrub = (
+        lee
+        * (1 - dunes)
+        * smooth((h - 6) / 21)
+        * smooth((0.43 - wet) / 0.32)
+        * (0.53 + 0.26 * np.tanh(rough))
+    )
+    layer("Heath", np.maximum.reduce([strand, scrub, smooth((h + soil * 15 - 110) / 80)]))
+    layer(
+        "Desert",
+        dunes * smooth((0.42 - wet) / 0.24) * smooth((90 - h) / 34) * smooth((19 - slope) / 10),
+    )
     layer("Forest", smooth((wet - 0.42) / 0.36) * smooth((h - 5) / 12))
     layer("Grass", 1)
     biome.tofile(out / "biome.r8")

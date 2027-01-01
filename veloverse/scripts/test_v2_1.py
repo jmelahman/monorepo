@@ -214,3 +214,27 @@ def test_crater_mesh_is_one_level_fan_buried_in_the_bank(monkeypatch, tmp_path):
     assert d[0] < -250
     assert np.allclose(d[1:], 7.75)
     assert np.max(np.linalg.norm(np.diff(xyz[1:], axis=0), axis=1)) < 10
+
+
+def test_dune_field_excludes_terraced_coast_and_spring():
+    for key in ("NE", "ME"):
+        assert not terrain.dune_pocket(*atlas.edges[key][1].T, 0).any()
+    assert terrain.dune_pocket(*atlas.nodes["K"][:2], 0) > 0.5
+    assert terrain.dune_pocket(523, 439, 0) == 1
+    assert terrain.dune_pocket(543.4, 473.9, 0) == 0
+    assert 0 < terrain.dune_pocket(543.4, 470.5, 0) < 1
+
+
+def test_cover_excludes_ocean_and_crater_and_counts_mixed_cells(tmp_path):
+    review = pytest.importorskip("v2_1.review")
+    (tmp_path / "info.json").write_text('{"layers":["Grass","Desert"]}')
+    for name, values in {
+        "crater_lake": [0, 255, 0, 0],
+        "biome": [1, 1, 0, 1],
+        "Desert": [255, 255, 51, 153],
+        "Grass": [0, 0, 204, 102],
+    }.items():
+        np.array(values, "u1").tofile(tmp_path / f"{name}.r8")
+    cover = review.land_cover(tmp_path, np.array([0, 80, 15, 25]))
+    assert cover["Desert"]["dominant_pct"] == 50
+    assert cover["Desert"]["weight_pct"] == pytest.approx(40)

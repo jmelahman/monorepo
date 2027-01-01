@@ -132,16 +132,19 @@ def scatter(out, spec, sites, jade):
     clear = cKDTree([s["xyz"][:2] for s in sites["landmarks"]]).query(xy)[0]
     xy = xy[(d > 9) & (d < 290) & (bank > jade[idx, 3] / 2 + 6) & (clear > 90)]
     z = sample(h, xy)
+    # Wind-pruned pine scrub in damp limestone folds, taller woods to windward.
+    lee = smooth((xy[:, 0] - metres(380)) / (70 * atlas.UNIT))
+    scrub = lee * smooth((210 - sample(grid("moisture"), xy).astype(float)) / 65)
     trees = [
         [
-            ("pine" if alt > 95 else rng.choice(["beech", "birch", "pine"])),
+            ("pine" if alt > 95 or dry > 0.25 else rng.choice(["beech", "birch", "pine"])),
             round(x * 100),
             round(y * 100),
             round(alt * 100) - 32,
             int(rng.integers(360)),
-            round(rng.uniform(0.64, 1.24), 2),
+            round(rng.uniform(0.64, 1.24) * (1 - 0.46 * dry), 2),
         ]
-        for (x, y), alt in zip(xy, z, strict=True)
+        for (x, y), alt, dry in zip(xy, z, scrub, strict=True)
         if 8 < alt < 315
     ]
     trees = clear_trees(trees, spec, sites)

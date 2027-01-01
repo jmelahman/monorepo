@@ -85,6 +85,9 @@ def views(out, qa, h, lines):
         ("jade", "JF", 0.83, 285),
         ("caldera", "NQ", 1, 154),
         ("crown", "MU", 1, 119),
+        ("interior", "VT", 0.47, 8),
+        ("terraced_coast", "ED", 0.32, 127),
+        ("river_gate", "RJ", 0.36, 244),
     ]:
         x, y, z = lines[key][round(fraction * (len(lines[key]) - 1))]
         angle = np.radians(bearing)
@@ -235,6 +238,23 @@ def profiles(qa, climbs, river, lines):
     image.save(qa / "v2_1_profiles.png")
 
 
+def land_cover(out, h):
+    """Area fractions of above-tide ground, excluding the perched lake."""
+
+    def grid(name):
+        return np.fromfile(out / f"{name}.r8", "u1").reshape(h.shape)
+
+    land = (h > 0) & (grid("crater_lake") < 128)
+    layers = json.loads((out / "info.json").read_text())["layers"]
+    dominant = grid("biome")[land]
+    return {
+        name: dict(
+            weight_pct=grid(name)[land].mean() / 2.55, dominant_pct=100 * (dominant == i).mean()
+        )
+        for i, name in enumerate(layers)
+    }
+
+
 def check(out):
     global FONT
     FONT = subprocess.check_output(["fc-match", "-f", "%{file}", "Inter"]).decode()
@@ -259,6 +279,9 @@ def check(out):
     (qa / "stats.json").write_text(json.dumps(report, indent=2))
     for k, m in report.items():
         print(k, *(round(v, 3) for v in m.values()))
+    cover = land_cover(out, h)
+    (qa / "land_cover.json").write_text(json.dumps(cover, indent=2))
+    print("Desert", cover["Desert"])
     overview(out, qa, h, lines, river)
     profiles(qa, climbs, river, lines)
     views(out, qa, h, lines)

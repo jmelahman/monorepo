@@ -201,8 +201,9 @@ Set `OC_V2_OUT` to an **absolute, private export directory** for both
 `scripts/make_v2_1.py` and `scripts/dress_v2_1.py`. Without it they still share
 `~/.cache/veloverse/world_gen/v2_1`. Run make first; it checks the quantized
 landscape, road meshes and routes, and writes the overview, profiles, stats and
-six 1.6 m eye-height hillshades to the ticket's scratch `qa/`. Save that folder
-between comparisons. The views show terrain and water, not Unreal materials,
+nine 1.6 m eye-height hillshades to the ticket's scratch `qa/`. Save that folder
+between comparisons. `land_cover.json` reports mean paint weight and dominant-layer
+area above tide, excluding the crater lake. The views show terrain and water, not Unreal materials,
 bridge decks, vegetation or buildings.
 
 Reserve the alluvial bench west of H (atlas x 242–259, y 482–491, roughly
