@@ -201,24 +201,9 @@ class Plan:
         ]:
             key = "landmark_spire_tower" if name == "spire" else "skyline_" + name
             self.add(key, (x, y), 5.13, 180 if y < 80 else 0, (1, 1, height / KIT[key][3]))
-        # Chamfer the last blocks: the shopfronts, not their blind end walls,
-        # face the trail. Keep the cross-street axes open between rows.
-        line = self.lines["HW"]
-        for start, count in [(185, 4), (272, 5), (389, 5), (510, 6)]:
-            mid = start + 8 * (count - 1)
-            yaw = math.degrees(math.atan2(*(line[mid + 1] - line[mid - 1])[1::-1]))
-            along, inland = axes(yaw)
-            centre = line[mid, :2] + inland * 37
-            self.slab(centre, 5.16, count * 16 + 5, 24, 1.35, yaw)
-            for i in range(count):
-                colour = ["", "_buff", "_grey", "_dark"][(i + start) % 4]
-                xy = centre + along * 16 * (i - (count - 1) / 2)
-                floors = 4 if (i + start) % 3 else 5
-                self.add(f"chicago_walkup_15m_{floors}f{colour}", xy, 5.16, yaw)
-                if i % 2 == 0:
-                    self.lamp(xy - inland * 10, 5.16, yaw)
-            for offset in [-14, 6, 27]:
-                self.tree(centre + along * offset - inland * 21, mid + offset)
+        # Road-facing promenade, with the shop floor on the same continuous
+        # grade as the pavement. Small gaps between rows are tree courts.
+        self.shopfronts()
         for i, y in enumerate([0, 17, 34, 51]):
             self.add(
                 "chicago_walkup_15m_4f" + ["", "_dark", "_grey", "_buff"][i], (-148, y), 5.13, 90
@@ -228,6 +213,61 @@ class Plan:
         self.slab((-221, -20), 5.14, 42, 28)
         for i, x in enumerate(range(-520, -250, 26)):
             self.tree((x, -10), i)
+
+    def walkup(self, xy, z, yaw, index, floors=4):
+        colour = ["", "_buff", "_grey", "_dark"][index % 4]
+        self.add(f"chicago_walkup_15m_{floors}f{colour}", xy, z, yaw)
+
+    def street_tree(self, xy, z, index):
+        self.add(
+            "/Game/DZ_Assets/DZ_Trees/Meshes/Maple/SM_Maple_1",
+            xy,
+            z - 0.15,
+            index * 137 % 360,
+            0.4,
+            (24, 24),
+        )
+
+    def cafe(self, xy, z, yaw):
+        self.add("/Game/ModernCityEnvironment01/Meshes/SM_CafeTable01", xy, z, yaw, span=(2, 1.2))
+        for sign in (-1, 1):
+            self.add(
+                PROPS + "Bench",
+                xy + axes(yaw)[1] * sign * 1.26,
+                z,
+                yaw + (180 if sign < 0 else 0),
+                span=(3.2, 1.1),
+            )
+
+    def shopfronts(self):
+        line = self.lines["HW"]
+        path = (line[42:613:3] + np.r_[self.origin, 0]) * 100
+        strips = [(((2.56, -0.42), (2.56, 0.025)), (0, 0.45), (0, 1))]
+        for j in range(10):
+            strips.append((((2.56 + j * 3, 0.025), (5.56 + j * 3, 0.025)), (0, 3), (0, 0)))
+        strips.append((((32.56, 0.025), (32.56, -1.7)), (0, 1.7), (0, 1)))
+        _lay_slabs(self.paving.part("promenade"), path, 1, strips, self.rng)
+        for start, count in [(65, 5), (164, 6), (278, 6), (392, 6), (505, 6)]:
+            mid = start + 8 * (count - 1)
+            yaw = math.degrees(math.atan2(*(line[mid + 1] - line[mid - 1])[1::-1]))
+            along, inland = axes(yaw)
+            centre = line[mid, :2] + inland * 21.6
+            for i in range(count):
+                station = start + i * 16
+                z = line[station, 2] + 0.025
+                xy = centre + along * 16 * (i - (count - 1) / 2)
+                self.walkup(xy, z, yaw, i + start, 4 if (i + start) % 3 else 5)
+                self.street_tree(xy - inland * 11.3, z, station)
+                if i % 2:
+                    self.cafe(xy - inland * 10.8 + along * 5, z, yaw)
+                else:
+                    self.lamp(xy - inland * 16.7 + along * 5, z, yaw)
+                    self.add("606_planter_box", xy - inland * 11 + along * 5, z, yaw)
+            for sign in (-1, 1):
+                station = mid + sign * (count * 8 + 3)
+                z = line[station, 2] + 0.025
+                for depth in (17, 24):
+                    self.street_tree(line[station, :2] + inland * depth, z, station + depth)
 
     def trails(self):
         hw = self.lines["HW"]

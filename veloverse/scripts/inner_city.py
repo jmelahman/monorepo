@@ -82,7 +82,20 @@ def place(lib, src):
         instances = lib.Instances("Features/Lakefront")
         for row in rows:
             instances.add(mesh, [v * 100 for v in row["xyz"]], row["yaw"], row["scale"])
+        small = any(
+            token in key
+            for token in (
+                "SM_TP2_",
+                "CafeTable",
+                "Lamp_",
+                "planter_box",
+                "harbour_cargo",
+                "/HarbourCars/",
+                "guardrail_kit",
+            )
+        )
         instances.commit(
+            cull=35000 if small else None,
             materials={mesh.get_path_name(): overrides},
             wpo=15000,
             always_loaded=key.startswith(("skyline_", "landmark_", "lighthouse")),

@@ -66,3 +66,13 @@ def cut(h, lines, step, half):
         weight = np.clip(np.minimum.reduce([k - start, stop - k, south - 12, 56 - south]) / 9, 0, 1)
         mask = safe & ~basin & (weight > 0)
         h[j[mask], i[mask]] += (4.8 - h[j[mask], i[mask]]) * weight[mask]
+
+    # Bring the west end of the shop terrace up to the promenade. A shallow
+    # transition behind the street wall joins it to the city bench.
+    hw = lines["HW"]
+    _, k = cKDTree(hw[:, :2]).query(xy)
+    inland = np.gradient(hw[:, :2], axis=0)[k, ::-1] * [-1, 1]
+    d = (inland * (xy - hw[k, :2])).sum(axis=1)
+    weight = np.clip(np.minimum.reduce([k - 24, 624 - k, d - 6, 45 - d]) / 6, 0, 1)
+    mask = safe & (weight > 0)
+    h[j[mask], i[mask]] += (hw[k[mask], 2] - 0.22 - h[j[mask], i[mask]]) * weight[mask]
