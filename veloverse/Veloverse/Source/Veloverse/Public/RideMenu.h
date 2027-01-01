@@ -100,6 +100,7 @@ public:
 	void ScrollKit(float By); // down the options, in frame units
 	void ClickHit(const FString& Key) { Press(Key); } // as a click on it does (the tours)
 	FString KitState() const; // for the tour's log
+	FString RouteState(); // the Routes page's title, way and grades, for the same
 	void PickPanelSlot(int32 Slot); // the chooser for a slot of the power panel
 	void SetStatsAdvanced(bool bAdv) { bStatsAdvanced = bAdv; }
 	void SetStatsPeriod(int32 P) { Period = FMath::Clamp(P, 0, 3); } // week, month, year, all time

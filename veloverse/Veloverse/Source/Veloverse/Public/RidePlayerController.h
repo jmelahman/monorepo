@@ -77,6 +77,7 @@ private:
 	void PauseTour();
 	void SharedTour();
 	void RaceTour();
+	void EveryRouteTour();
 	void DetectQualityOnFirstLaunch();
 	void UseCursor();
 	void Open(ERideMenuPage Page);

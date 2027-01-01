@@ -2014,6 +2014,7 @@ void ARidePawn::WarnIdleFlags() const
 		{TEXT("RideTourCredits"), TEXT("RideTour=")},
 		{TEXT("RideTourShared"), TEXT("RideTour=")},
 		{TEXT("RideTourRoutesOnly"), TEXT("RideTour=")},
+		{TEXT("RideTourEveryRoute"), TEXT("RideTour=")},
 		{TEXT("RideTourShareCheck"), TEXT("RideTour=")},
 		{TEXT("RideTourWorkshopOffSteam"), TEXT("RideTour=")},
 		{TEXT("RideTourPause"), TEXT("RideTour=")},

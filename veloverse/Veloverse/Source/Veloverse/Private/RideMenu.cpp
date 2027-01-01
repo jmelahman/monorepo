@@ -1501,6 +1501,21 @@ const URideMenu::FRouteSurvey* URideMenu::SurveyOf(const URideTrack* Track) cons
 	return Surveys.FindByPredicate([&](const FRouteSurvey& S) { return S.Track.Get() == Track; });
 }
 
+FString URideMenu::RouteState()
+{
+	const ARidePawn* Pawn = Rider();
+	const URideTrack* Road = Pawn && Pawn->Routes.IsValidIndex(PendingRoute) ? Pawn->Routes[PendingRoute].Get() : nullptr;
+	const FRouteSurvey* S = Road ? SurveyOf(Road) : nullptr;
+	if (!S)
+	{
+		return TEXT("no route");
+	}
+	const auto& G = bPendingReverse ? S->Reverse : S->Forward;
+	return FString::Printf(TEXT("%s%s, %.1f km, climbs %.0f m, steepest %.1f%%, average climb %.1f%%: %s"), *S->Title,
+	                       bPendingReverse ? TEXT(" reversed") : TEXT(""), S->Km, G.Climb, G.MaxGrade, G.AvgClimbGrade,
+	                       *PreviewTrack(Pawn, PendingRoute)->Blurb);
+}
+
 // Each route's length, climbing, profile, islands and line on the map, worked out once.
 void URideMenu::SurveyRoutes()
 {

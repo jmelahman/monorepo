@@ -38,6 +38,7 @@ needs=(
 	RideTourCredits:RideTour=
 	RideTourShared:RideTour=
 	RideTourRoutesOnly:RideTour=
+	RideTourEveryRoute:RideTour=
 	RideTourShareCheck:RideTour=
 	RideTourWorkshopOffSteam:RideTour=
 	RideTourPause:RideTour=

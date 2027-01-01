@@ -142,7 +142,8 @@ void ARidePlayerController::OnPossess(APawn* InPawn)
 		FParse::Value(FCommandLine::Get(), TEXT("RideTourRide="), TourRide);
 		FParse::Value(FCommandLine::Get(), TEXT("RideTourRoute="), TourRoute);
 		const bool bCharts = FParse::Value(FCommandLine::Get(), TEXT("RideTourCharts="), ChartTourBatch);
-		const float Interval = bCharts && !ChartTourBatch.StartsWith(TEXT("bench")) ? .8f : 2.f;
+		const bool bEveryRoute = FParse::Param(FCommandLine::Get(), TEXT("RideTourEveryRoute"));
+		const float Interval = bEveryRoute || (bCharts && !ChartTourBatch.StartsWith(TEXT("bench"))) ? .8f : 2.f;
 		GetWorldTimerManager().SetTimer(TourTimer, this, &ARidePlayerController::Tour, Interval, true);
 	}
 }
@@ -1321,6 +1322,82 @@ void ARidePlayerController::ChartTour()
 	++TourStep;
 }
 
+// -RideTourEveryRoute: each route picked by its card, reversed and confirmed, then turned round again,
+// with a still of both pages; the last is left reversed, ended and restarted. The log's "RIDE every
+// route" lines say what each page promised and what the rider got, and end in a count of mismatches.
+void ARidePlayerController::EveryRouteTour()
+{
+	ARidePawn* R = Rider();
+	if (!R || (TourStep == 0 && GetWorld()->GetRealTimeSeconds() < 20.f))
+	{
+		return;
+	}
+	constexpr int32 Steps = 11;
+	const int32 Total = R->Routes.Num(), Route = TourStep / Steps, Step = TourStep % Steps;
+	++TourStep;
+	auto Shot = [&](const TCHAR* Way)
+	{
+		const FString File = TourDir / FString::Printf(TEXT("route_%02d_%s.png"), Route, Way);
+		FScreenshotRequest::RequestScreenshot(File, true, false);
+		UE_LOG(LogTemp, Display, TEXT("RIDE every route %d page %s: %s"), Route, Way, *Menu->RouteState());
+	};
+	auto Check = [&](int32 Index, bool bReversed, const TCHAR* When)
+	{
+		const FString Want = R->Routes[Index]->Title + (bReversed ? TEXT(" (Reverse)") : TEXT(""));
+		const bool bOk = R->Track && R->Track->Title == Want && R->RouteIndex() == Index && R->bRouteReversed == bReversed;
+		TourKeys += bOk ? 0 : 1;
+		UE_LOG(LogTemp, Display, TEXT("RIDE every route %d %s: %s, riding %s, %.1f km"), Index, When, bOk ? TEXT("ok") : TEXT("WRONG"),
+		       R->Track ? *R->Track->Title : TEXT("none"), R->Track ? R->Track->Length() / 100000.f : 0.f);
+	};
+	if (Route >= Total)
+	{
+		switch (Step)
+		{
+		case 0: EndRide(); break;
+		case 1: Restart(); break;
+		case 2: Check(Total - 1, true, TEXT("restarted")); break;
+		case 3: FScreenshotRequest::RequestScreenshot(TourDir / TEXT("restarted.png"), true, false); break;
+		case 5:
+			UE_LOG(LogTemp, Display, TEXT("RIDE every route: %d routes, %d wrong"), Total, TourKeys);
+			Quit();
+			break;
+		default: break;
+		}
+		return;
+	}
+	const bool bLast = Route == Total - 1;
+	switch (Step)
+	{
+	case 0:
+		TourKeys = FMath::Max(TourKeys, 0);
+		ShowRoutes();
+		Menu->SetPendingRoute(Route); // scrolls its card into view
+		break;
+	case 1: Menu->ClickHit(FString::Printf(TEXT("route%d"), Route)); break;
+	case 2: Shot(TEXT("forward")); break;
+	case 3: Menu->ClickHit(TEXT("start")); break;
+	case 4: Check(Route, false, TEXT("forward")); break;
+	case 5: ShowRoutes(); break;
+	case 6: Menu->ClickHit(TEXT("route_reverse")); break;
+	case 7: Shot(TEXT("reverse")); break;
+	case 8: Menu->ClickHit(TEXT("start")); break;
+	case 9:
+		Check(Route, true, TEXT("reverse"));
+		if (!bLast)
+		{
+			ShowRoutes();
+		}
+		break;
+	default:
+		if (!bLast)
+		{
+			Menu->ClickHit(TEXT("route_reverse")); // forward again for the next card
+			Menu->ClickHit(TEXT("start"));
+		}
+		break;
+	}
+}
+
 void ARidePlayerController::Tour()
 {
 	if (!ChartTourBatch.IsEmpty())
@@ -1473,6 +1550,12 @@ void ARidePlayerController::Tour()
 		default: Quit(); return;
 		}
 		++TourStep;
+		return;
+	}
+	static const bool bEveryRoute = FParse::Param(FCommandLine::Get(), TEXT("RideTourEveryRoute"));
+	if (bEveryRoute)
+	{
+		EveryRouteTour();
 		return;
 	}
 	static const bool bRoutesOnly = FParse::Param(FCommandLine::Get(), TEXT("RideTourRoutesOnly"));
