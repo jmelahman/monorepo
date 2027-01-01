@@ -9,7 +9,7 @@ import road_mesh
 import shapely
 from make_v2_1 import OUT
 from scipy.spatial import cKDTree
-from v2_1 import atlas, baths
+from v2_1 import atlas, baths, falls
 from v2_1.roads import HALF, SUMMITS, metres, ride_info
 from v2_1.terrain import HALF as ORIGIN
 from v2_1.terrain import SIZE, STEP, sample, smooth
@@ -53,7 +53,9 @@ def bridges(out, spec, sites):
 def water(out, jade):
     # Split at the vertical reach: only the waterfall kit renders the drop.
     cut = np.argmin(np.diff(jade[:, 2])) + 1
-    for name, p in [("Headwater", jade[:cut]), ("Estuary", jade[cut:])]:
+    # Its own channel runs the last few metres to the lip.
+    above = np.hypot(*(jade[:cut, :2] - jade[cut, :2]).T) > falls.SETBACK + 5
+    for name, p in [("Headwater", jade[:cut][above]), ("Estuary", jade[cut:])]:
         mesh = gltf_writer.Mesh()
         part = mesh.part("Water")
         side = np.gradient(p[:, :2], axis=0)[:, ::-1] * [1, -1]

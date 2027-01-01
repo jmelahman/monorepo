@@ -6,7 +6,7 @@ import shutil
 from pathlib import Path
 
 import numpy as np
-from v2_1 import atlas, baths, review, roads, terrain
+from v2_1 import atlas, baths, falls, review, roads, terrain
 
 OUT = Path(os.environ.get("OC_V2_OUT", Path.home() / ".cache/veloverse/world_gen/v2_1"))
 
@@ -21,7 +21,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     h, coast, dr, lake, rough, _, lava = atlas.field()
     net, lines = roads.fit(h, lake)
-    river = terrain.jade()
+    river = falls.channel(terrain.jade())
     placements, decks = terrain.placements(lines, terrain.full(coast), river)
     write("placements", placements)
     write(
@@ -34,6 +34,7 @@ def main():
     )
     h = terrain.grade(h, coast, rough, dr, lines, placements["bridges"])
     h = terrain.carve(h, river, placements["bridges"])
+    falls.headland(h, river, list(lines.values()), terrain.STEP)
     baths.cut(h, lines["NS"])
     q = np.rint(h / 0.04) + 32768
     assert q.min() >= 0 and q.max() <= 65535
