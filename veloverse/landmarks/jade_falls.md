@@ -7,10 +7,17 @@ The Vael/Jade fall of `L_World_v2`, modelled 1:1 in metres. It replaces the stre
   surveyed audio anchor (`PlungePoolM` in `DefaultGame.ini`, `WaterfallAudio.h`), and its axes
   along the world's. **Place at the pool, yaw 0, scale 1.** Never scale one axis.
 - **Land:** `scripts/v2_1/falls.py` (`headland()`) raises the valley the river comes off and
-  carves the pool. It owns the cliff line (`FOOT`) the rock follows, so run it first.
+  carves the pool. It owns the cliff line (`FOOT`) the rock follows, so run it first. Above the
+  lip it lifts the river (up to `RISE` 16 m) and the hill round it, so the cliff is cut into the
+  valley wall. No ground under a road moves. Change it and both the land and the kit are stale.
 - **Rock** (`JadeRock1`–`5`): an amphitheatre of Granite Cliff scans with Tundra Boulder talus,
-  Nanite. The nearest rock is 6.4 m from a road's centre line.
-- **Water:** `JadeWater` (strands and lace), `JadePool` (pool and the rapid at the lip),
+  Nanite. Level beds and a few broad slabs carry the scans, with dark clefts between them;
+  outcrops run out into both hillsides. The nearest rock is 6.1 m from a road's centre line.
+- **Winding:** the game culls back faces and Blender does not, so an inside-out panel looks right
+  in Blender and is a hole (and black shade) in the game. `jade_falls.py` refuses one, and
+  `jade_review.py` culls as the game does.
+- **Water:** `JadeWater` (strands and lace), `JadePool` (pool and the `FEEDER` 44 m of rapid
+  above the lip),
   `JadeMist` (spray cards).
 
 ## Rebuild
@@ -49,7 +56,9 @@ The cascade's V is time, so panning at a steady rate makes the water speed up as
   round the fall, from `python3 scripts/jade_test_level.py crop GEN JADE_DIR/level`. Nothing
   outside `/Game/World_v2/JadeTest` is saved; delete that folder to remove it. The ride sounds
   of `L_World_v2` are not wired to it.
-- `stills`, `clip`: Medium quality, clear daylight, 1080p.
+- `stills`, `clip`: Medium quality, clear daylight, 1080p. `JADE_SHOTS` picks stills by name:
+  `chase_near`, `chase_approach` and `rider_near` ride; `junction`, `approach`, `wide` and `far`
+  are fixed cameras.
 
 In `L_World_v2`, `inner_sound.place()` calls `import_jade_falls.place()` in the dress stage's
 features group. It fails when the kit isn't imported, or the pool is over 1 cm from the anchor.
