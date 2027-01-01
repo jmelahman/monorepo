@@ -59,6 +59,7 @@ def palette(out, h, stride):
     by_name = dict(
         zip(["Rock", "Snow", "Sand", "Desert", "Heath", "Forest", "Grass"], colors, strict=True)
     )
+    by_name["Verge"] = by_name["Sand"]
     return sum(
         np.fromfile(out / f"{k}.r8", "u1").reshape(h.shape)[::stride, ::stride, None]
         * (by_name[k].astype("f") / 255)

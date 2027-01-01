@@ -250,10 +250,11 @@ def test_crater_mesh_is_one_level_fan_buried_in_the_bank(monkeypatch, tmp_path):
 def test_dune_field_excludes_terraced_coast_and_spring():
     for key in ("NE", "ME"):
         assert not terrain.dune_pocket(*atlas.edges[key][1].T, 0).any()
-    assert terrain.dune_pocket(*atlas.nodes["K"][:2], 0) > 0.5
+    assert terrain.dune_pocket(*atlas.nodes["K"][:2], 0) == 0
     assert terrain.dune_pocket(523, 439, 0) == 1
-    assert terrain.dune_pocket(543.4, 473.9, 0) == 0
-    assert 0 < terrain.dune_pocket(543.4, 470.5, 0) < 1
+    assert terrain.dune_pocket(*atlas.nodes["D"][:2], 0) == 0
+    assert terrain.oasis(*atlas.nodes["D"][:2]) == 1
+    assert terrain.oasis(543.4, 473.9) == 0
 
 
 def test_cover_excludes_ocean_and_crater_and_counts_mixed_cells(tmp_path):

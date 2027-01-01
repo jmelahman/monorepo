@@ -5,7 +5,7 @@ from scipy import ndimage as nd
 from scipy.spatial import cKDTree
 from shapely.geometry import LineString
 from v2_1 import atlas as a
-from v2_1 import basin
+from v2_1 import basin, shore
 from v2_1.roads import along, metres, runs
 
 SIZE = 4065
@@ -510,17 +510,19 @@ def carbonate(x, y, soil):
 
 
 def oasis(x, y):
-    # Surveyed oasis camera target (4327, 3091) in world metres.
-    return smooth((95 - np.hypot((x - 300) * a.UNIT - 4327, (y - 300) * a.UNIT - 3091)) / 60)
+    return smooth(
+        (95 - np.hypot((x - 300) * a.UNIT - shore.WELL[0], (y - 300) * a.UNIT - shore.WELL[1])) / 60
+    )
 
 
 def dune_pocket(x, y, rough):
     # The lee basin behind the D-K coastal ridge, with a damp spring hollow.
     r = np.hypot((x - 523 + 0.29 * (y - 439) + rough * 6) / 46, (y - 439 + rough * 7) / 62)
-    return smooth((1.12 - r) / 0.54) * (1 - oasis(x, y))
+    kiln = np.hypot((x - 300) * a.UNIT - shore.K[0], (y - 300) * a.UNIT - shore.K[1])
+    return smooth((1.12 - r) / 0.54) * (1 - oasis(x, y)) * smooth((kiln - 300) / 115)
 
 
-def masks(h, rough, lava, dr, lake, out):
+def masks(h, rough, lava, dr, lake, out, coast_paint):
     slope = np.degrees(np.arctan(np.hypot(*np.gradient(h, STEP))))
     east = np.linspace(-30, 630, SIZE, dtype="f")[None, :]
     wet = a.sat(
@@ -569,6 +571,13 @@ def masks(h, rough, lava, dr, lake, out):
         np.maximum(q, best, out=best)
         layers.append(name)
         q.tofile(out / f"{name}.r8")
+
+    j, i, bare, apron = coast_paint
+    # Verge uses bright_desert_sand without the shared Sand hydrangeas or Desert cactus.
+    cover = np.zeros_like(h)
+    cover[j, i] = bare
+    layer("Verge", cover)
+    lee[j, i] *= 1 - apron
 
     soil = rough + 0.46 * (wet - 0.5) - slope / 40
     coral = carbonate(east, south, soil) * smooth((dr - 65) / 180)

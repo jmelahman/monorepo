@@ -34,3 +34,23 @@ the junction mouth, not the node. No changes to the graph, bridges or wearing co
   Torrey and stone pines; Megascans Alexandra, tropical and fan palms, giant
   reed, reed grass, toad rush, marram and mossy stone wall. Prefer existing
   meshes and slot overrides over new building or plant imports.
+
+## Paint and import
+
+The original generator (88bee236f) faded Sand out from 4–7 m and used a
+moisture-only desert below 65 m. Later coastal limits (3.4–5 m, 4–6°),
+the lee ellipse and an explicit wet exclusion around the *camera* explain
+the two lawn views. The grass was present in the exported weights, before
+the editor imported them. Generic tree scatter then sampled Forest.
+
+The isolated ground stage reads each info.layers plane as a landscape
+weight via climb_world.landscape. Keep the live MI_WorldGround read-only.
+Reserve the maintained strand, dry rollers, spring margins and clear shoulders
+first with its existing **Verge** (bright_desert_sand, no grass output); spend
+only the remainder on the atlas layers. The shared **Sand** would grow
+hydrangeas and **Desert** would grow cacti and sandstone. This is dry warm
+sand, not a promise of white film colour: check tint, waterline and turbidity
+in-engine before sign-off. The world preset's ordinary rippled/wet Sand still
+has its original elevation, shelter and slope gates. No road-distance texture
+from the live hub is assumed to match this network. The spring is separate
+from the sea, not a new river or a change to the height datum.
