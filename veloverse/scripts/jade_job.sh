@@ -16,9 +16,12 @@ logs=$dir/qa
 mkdir -p "$logs"
 
 editor() { # SCRIPT LOG: the Python runner hides a script's own failure, so read the log for it
-	# No fixed start-up map: the engine's empty one opens in seconds.
+	rm -f "$logs/$2"
+	# No fixed start-up map: the engine's empty one opens in seconds. "JADE done" comes after the
+	# last save, so an editor that then hangs on its way out has still done the work.
 	OC_EDITOR=1 OC_START_MAP=/Engine/Maps/Entry timeout 40m \
-		bash "$here/ue_run.sh" "$here/$1" "$logs/$2" || return 1
+		bash "$here/ue_run.sh" "$here/$1" "$logs/$2" ||
+		echo "jade_job: the editor for $1 ended badly; going by its log" >&2
 	if ! grep -q "JADE done" "$logs/$2" || grep -q "JADE failed" "$logs/$2"; then
 		echo "jade_job: $1 failed; see $logs/$2" >&2
 		return 1
