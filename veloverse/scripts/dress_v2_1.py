@@ -9,8 +9,8 @@ import road_mesh
 import shapely
 from make_v2_1 import OUT
 from scipy.spatial import cKDTree
-from v2_1 import baths
-from v2_1.roads import HALF, SUMMITS, ride_info
+from v2_1 import atlas, baths
+from v2_1.roads import HALF, SUMMITS, metres, ride_info
 from v2_1.terrain import HALF as ORIGIN
 from v2_1.terrain import SIZE, STEP, sample, smooth
 
@@ -50,7 +50,7 @@ def bridges(out, spec, sites):
     spec["island"] = spec["routes"]["All coast"]
 
 
-def water(out, jade, lake):
+def water(out, jade):
     # Split at the vertical reach: only the waterfall kit renders the drop.
     cut = np.argmin(np.diff(jade[:, 2])) + 1
     for name, p in [("Headwater", jade[:cut]), ("Estuary", jade[cut:])]:
@@ -67,16 +67,18 @@ def water(out, jade, lake):
         mesh.write(out / f"{name}.gltf")
     mesh = gltf_writer.Mesh()
     part = mesh.part("Water")
-    ids = {}
-    for y, x in zip(*np.where(lake > 127), strict=True):
-        quad = []
-        for dx, dy in [(0, 0), (1, 0), (1, 1), (0, 1)]:
-            k = (x + dx, y + dy)
-            if k not in ids:
-                xy = (np.array(k) - ORIGIN - 0.5) * STEP
-                ids[k] = part.vertex([*(xy * 100), 10308], uv=xy / 10)
-            quad.append(ids[k])
-        part.quad(*quad)
+    # Bury the smooth fan perimeter a few metres into the rising littoral.
+    centre = metres([156, 87])
+    part.vertex([*(centre * 100), atlas.LAKE_LEVEL * 100], uv=centre / 10)
+    count = 512
+    theta = np.arange(count) * 2 * np.pi / count
+    radius = atlas.crater_radius(theta) + 0.025
+    dy = 15 * radius * np.sin(theta)
+    dx = 22 * radius * np.cos(theta) - 0.35 * dy
+    for xy in centre + atlas.UNIT * np.column_stack([dx, dy]):
+        part.vertex([*(xy * 100), atlas.LAKE_LEVEL * 100], uv=xy / 10)
+    for i in range(count):
+        part.triangle(0, 1 + i, 1 + (i + 1) % count)
     mesh.write(out / "Crater.gltf")
 
 
@@ -166,7 +168,7 @@ def main(out: Path):
     spec, sites = read("routes"), read("placements")
     bridges(out, spec, sites)
     jade = np.array(read("jade")["samples"])
-    water(out, jade, np.fromfile(out / "crater_lake.r8", "u1").reshape(SIZE, SIZE))
+    water(out, jade)
     scatter(out, spec, sites, jade)
     update_rides(info, spec)
     for name, data in [("ride_routes", spec), ("ride_info", info), ("sites", sites)]:

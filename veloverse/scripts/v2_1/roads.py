@@ -100,6 +100,49 @@ class AtlasNetwork(road_network.Network):
         return steps
 
 
+# Relative effort at successive shelves, traverses and spurs. Integrate positive
+# pitches and normalize the rise, not the grade, so the surveyed endpoints hold.
+PITCHES = {
+    "NQ": (
+        [0, 0.12, 0.24, 0.32, 0.46, 0.54, 0.63, 0.72, 0.81, 0.9, 1],
+        [3, 4, 6, 3, 4, 7, 3, 4, 8.7, 4, 3],
+    ),
+    "FM": (
+        [0, 0.08, 0.17, 0.27, 0.32, 0.44, 0.54, 0.65, 0.78, 0.86, 0.94, 1],
+        [4, 7, 8, 4, 5, 8, 7, 3, 6, 8, 5, 3],
+    ),
+    "MU": (
+        [
+            0,
+            0.07,
+            0.13,
+            0.2,
+            0.25,
+            0.33,
+            0.39,
+            0.45,
+            0.53,
+            0.57,
+            0.66,
+            0.72,
+            0.77,
+            0.83,
+            0.89,
+            0.95,
+            1,
+        ],
+        [6, 8, 10, 7, 5, 10, 9, 6, 9, 10.8, 6, 8, 10, 5, 8, 10.6, 5],
+    ),
+}
+
+
+def climb(key, station, start, end):
+    knots, weights = PITCHES[key]
+    pitch = np.interp(station / station[-1], knots, weights)
+    rise = np.r_[0, np.cumsum(np.diff(station) * (pitch[:-1] + pitch[1:]) / 2)]
+    return start + (end - start) * rise / rise[-1]
+
+
 def fit(h, lake):
     smooth = nd.gaussian_filter(h, 12)
 
@@ -153,10 +196,21 @@ def fit(h, lake):
         # by a fade (which would double the grade just outside a junction).
         station = np.cumsum(a.sat((np.minimum(d, d[-1] - d) - 35) / 45))
         station *= d[-1] / station[-1]
-        profile = nd.gaussian_filter1d(np.interp(station, controls, z), 15)
+        profile = np.interp(station, controls, z)
+        if k in SUMMITS:
+            profile = climb(k, station, z[0], z[-1])
+        elif k == "FM":
+            up = station <= 6960
+            profile[up] = climb(k, station[up], z[0], 465)
+        profile = nd.gaussian_filter1d(profile, 15)
         if k == "FM":
             profile += (465 - profile.max()) * np.exp(-(((station - 6960) / 150) ** 2))
         xyz = np.column_stack([*[np.interp(d, s, col) for col in xy.T], profile])
+        if k == "PN":
+            # Give the low PS road room below Pumice Saddle (formerly a
+            # 73 m wall across a 17 m gap). Zero displacement at the strait.
+            offset = a.sat(1 - ((d - 825) / 495) ** 2) ** 3
+            xyz[:, :2] += offset[:, None] * [65, -32]
         graph["edges"].append(dict(a=k[0], b=k[1], xyz=xyz, bridges=[]))
     seqs = {name: ("S" if name == "Rift traverse" else s[0], s) for name, s in RIDES.items()}
     net = AtlasNetwork(graph, seqs, lambda p: np.zeros(len(p)), half=HALF)

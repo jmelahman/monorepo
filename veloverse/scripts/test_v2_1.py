@@ -184,3 +184,33 @@ def test_tree_clearance_uses_fitted_links_turns_pads_and_scaled_crowns():
     expected = [trees[1], trees[-1]]
     for _ in range(2):
         assert dress.clear_trees(trees, spec, sites) == expected
+
+
+@pytest.mark.parametrize(
+    "key,run,gain,peak", [("NQ", 3280, 155, 9.5), ("FM", 6960, 406, 8.5), ("MU", 11775, 915, 11.2)]
+)
+def test_climb_shelves_and_pitches(key, run, gain, peak):
+    station = np.arange(run + 1)
+    z = roads.climb(key, station, 0, gain)
+    assert z[-1] == pytest.approx(gain)
+    assert np.all(np.diff(z) > 0)
+    grade = (z[50:] - z[:-50]) * 2
+    assert peak - 1.2 < grade.max() < peak
+    assert grade.min() < grade.max() - 4
+
+
+def test_crater_mesh_is_one_level_fan_buried_in_the_bank(monkeypatch, tmp_path):
+    dress = pytest.importorskip("dress_v2_1")
+    meshes = {}
+    monkeypatch.setattr(
+        dress.gltf_writer.Mesh, "write", lambda self, path: meshes.update({path.stem: self})
+    )
+    dress.water(tmp_path, terrain.jade())
+    part = meshes["Crater"].parts["Water"]
+    xyz = np.asarray(part.positions) / 100
+    assert len(part.indices) == 3 * (len(xyz) - 1)
+    assert np.allclose(xyz[:, 2], atlas.LAKE_LEVEL)
+    d = atlas.crater_distance(*(xyz[:, :2] / atlas.UNIT + 300).T)
+    assert d[0] < -250
+    assert np.allclose(d[1:], 7.75)
+    assert np.max(np.linalg.norm(np.diff(xyz[1:], axis=0), axis=1)) < 10

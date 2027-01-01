@@ -32,7 +32,7 @@ def main():
             estuary_start=int(np.searchsorted(river[:, 1], roads.metres(460))),
         ),
     )
-    h = terrain.grade(h, coast, rough, lake, lines, placements["bridges"])
+    h = terrain.grade(h, coast, rough, dr, lines, placements["bridges"])
     h = terrain.carve(h, river, placements["bridges"])
     baths.cut(h, lines["NS"])
     q = np.rint(h / 0.04) + 32768

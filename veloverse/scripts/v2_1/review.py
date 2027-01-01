@@ -10,6 +10,7 @@ import road_ground
 from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
 from scratch import scratch_path
+from v2_1.atlas import LAKE_LEVEL
 from v2_1.roads import along
 from v2_1.terrain import SIZE, STEP, sample
 
@@ -41,10 +42,8 @@ def stats(p):
     )
 
 
-def overview(out, qa, h, lines, river):
+def palette(out, h, stride):
     # North up. Hillshade and colour both derive from the exported height and masks.
-    z = h[::3, ::3]
-    side = len(z)
     colors = np.array(
         [
             [117, 111, 99],
@@ -57,10 +56,67 @@ def overview(out, qa, h, lines, river):
         ]
     )
     layers = json.loads((out / "info.json").read_text())["layers"]
-    rgb = sum(
-        np.fromfile(out / f"{k}.r8", "u1").reshape(h.shape)[::3, ::3, None] * c / 255
-        for k, c in zip(layers, colors, strict=True)
+    by_name = dict(
+        zip(["Rock", "Snow", "Sand", "Desert", "Heath", "Forest", "Grass"], colors, strict=True)
     )
+    return sum(
+        np.fromfile(out / f"{k}.r8", "u1").reshape(h.shape)[::stride, ::stride, None]
+        * (by_name[k].astype("f") / 255)
+        for k in layers
+    )
+
+
+def views(out, qa, h, lines):
+    """Project depth slices front to back; the running skyline hides the far slope."""
+    rgb = palette(out, h, 1)
+    dy, dx = np.gradient(h, STEP)
+    light = (0.72 + dx * 0.77 + dy * 0.45) / np.sqrt(1 + dx**2 + dy**2)
+    rgb *= np.clip(0.41 + 0.71 * light, 0.32, 1.13)[:, :, None]
+    lake = np.fromfile(out / "crater_lake.r8", "u1").reshape(h.shape) > 127
+    rgb[lake] = [41, 126, 148]
+    surface = np.where(lake, LAKE_LEVEL, h)
+    width, height, focal = 960, 540, 580
+    depth = np.geomspace(1.8, 6500, 2900)[:, None]
+    col = np.arange(width)
+    for name, key, fraction, bearing in [
+        ("lakefront", "HW", 0.025, 325),
+        ("cay", "CK", 0.18, 31),
+        ("big_sur", "WA", 0.453, 199),
+        ("jade", "JF", 0.83, 285),
+        ("caldera", "NQ", 1, 154),
+        ("crown", "MU", 1, 119),
+    ]:
+        x, y, z = lines[key][round(fraction * (len(lines[key]) - 1))]
+        angle = np.radians(bearing)
+        right = (col - width / 2) / focal
+        ix = (x + depth * (np.cos(angle) - right * np.sin(angle))) / STEP + SIZE // 2
+        iy = (y + depth * (np.sin(angle) + right * np.cos(angle))) / STEP + SIZE // 2
+        elev = ndimage.map_coordinates(surface, [iy, ix], order=1)
+        elev = np.maximum(elev, 0)
+        skyline = np.maximum.accumulate((elev - z - 1.6) * focal / depth, axis=0)
+        rows = height * 0.43 - np.arange(height)
+        idx = np.stack([np.searchsorted(ray, rows) for ray in skyline.T], axis=1)
+        d = depth[np.minimum(idx, len(depth) - 1), 0]
+        coords = [grid[np.minimum(idx, len(depth) - 1), col] for grid in (iy, ix)]
+        color = np.stack(
+            [ndimage.map_coordinates(c, coords, order=1, cval=70) for c in rgb.transpose(2, 0, 1)],
+            axis=2,
+        )
+        # Intersect sea level after sampling: interpolating pre-coloured
+        # water cells would give even a straight beach saw teeth.
+        ground = ndimage.map_coordinates(h, coords, order=1, cval=-100)
+        sea = ground <= 0
+        color[sea] = [18, 67, 90] + np.exp(ground[sea, None] / 6) * [53, 131, 102]
+        sky = np.array([186, 210, 225]) - np.maximum(rows, 0)[:, None, None] * [0.34, 0.18, 0.07]
+        fog = np.where(idx == len(depth), 1, 1 - np.exp(-d / 4200))[:, :, None]
+        frame = color * (1 - fog) + sky * fog
+        Image.fromarray(frame.clip(0, 255).astype("u1")).save(qa / f"{name}.png")
+
+
+def overview(out, qa, h, lines, river):
+    z = h[::3, ::3]
+    side = len(z)
+    rgb = palette(out, h, 3)
     dy, dx = np.gradient(z, STEP * 3)
     light = (0.8 + dx * 0.6 + dy * 0.55) / np.sqrt(1 + dx**2 + dy**2)
     rgb *= np.clip(0.52 + 0.63 * light, 0.43, 1.36)[:, :, None]
@@ -205,6 +261,7 @@ def check(out):
         print(k, *(round(v, 3) for v in m.values()))
     overview(out, qa, h, lines, river)
     profiles(qa, climbs, river, lines)
+    views(out, qa, h, lines)
     print(qa)
     drop = -np.diff(river[:, 2])
     assert np.all(drop > 0) and np.array_equal(drop[drop > 1], [92])
