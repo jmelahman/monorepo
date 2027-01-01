@@ -5,6 +5,7 @@ from scipy import ndimage as nd
 from scipy.spatial import cKDTree
 from shapely.geometry import LineString
 from v2_1 import atlas as a
+from v2_1 import basin
 from v2_1.roads import along, metres, runs
 
 SIZE = 4065
@@ -356,6 +357,7 @@ def grade(h, coast, rough, dr, lines, spans):
             x, y = np.rint(point[:2] / STEP + HALF).astype(int)
             pad = h[y - 2 : y + 3, x - 2 : x + 3]
             np.minimum(pad, point[2] - 0.16, out=pad)
+    basin.cut(h, lines, STEP, HALF)
     return h
 
 

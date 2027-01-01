@@ -8,6 +8,8 @@ import numpy as np
 import shapely as sh
 from make_features import HARBOUR_CARS, _lay_slabs, parked_car_parts
 from rail_plan import RAIL_PANEL_LEN
+from v2_1 import basin
+from v2_1.basin import quay
 from v2_1.roads import HALF
 from v2_1.terrain import SIZE, sample
 
@@ -264,7 +266,7 @@ class Plan:
                             yaw,
                             span=(0.9, 0.9),
                         )
-                    if i % 120 not in (39, 63):
+                    if i > 555:
                         self.tree(base + normal * (19 + i % 7), i // 24)
                 else:
                     self.lamp(base + normal * 6.4, z - 0.16, yaw)
@@ -297,110 +299,70 @@ class Plan:
             self.add(PROPS + "Bollard_1", (-29.5, 1 + i * 2), 5.06, span=(0.5, 0.5))
 
     def park(self):
-        # Lake steps: the low shore is hidden by the last roll of turf from H.
-        # Aim the allée at the lantern, with two oblique paths down from HW.
-        self.slab((14, 18), 5.08, 32, 21)
-        self.add("lakefront_pavilion", (22, 18), 5.08, -90)
-        for x in (5, 13, 27):
-            self.add("606_planter_box", (x, 26), 5.08, 180)
-        for y in (10, 24):
-            self.lamp((8, y), 5.08)
-        self.add("modern_boathouse", (-31, 103), 4.74, 180)
-        self.slab((-31, 103), 4.74, 23, 16)
-        for i, (start, end) in enumerate(
-            [
-                ((1, 28), (-9, 344)),
-                ((-124, 119), (-142, 436)),
-                ((-331, 289), (-191, 469)),
-                ((-67, 7), (-132, 32)),
-            ]
-        ):
-            path = np.linspace(start, end, round(math.dist(start, end) / 3) + 1)
-            path += self.origin
-            z = sample(self.h, path) + 0.13
-            if i < 3:
-                z[-1] = 1.59
-            strip = [(((j * 1.9, 0), ((j + 1) * 1.9, 0)), (0, 1.9), (0, 0)) for j in range(-1, 1)]
-            strip.append((((-1.9, -0.45), (-1.9, 0)), (0, 0.45), (0, 1)))
-            strip.append((((1.9, 0), (1.9, -0.45)), (0, 0.45), (0, 1)))
-            check_clear(self.clear, sh.LineString(path).buffer(1.9, cap_style="flat"))
-            _lay_slabs(self.paving.part("promenade"), np.c_[path, z] * 100, 1, strip, self.rng)
-            normal = path[-1] - path[0]
-            normal = normal[::-1] * [-1, 1] / np.linalg.norm(normal)
-            for j in range(4, len(path) - 5, 9):
-                xy = path[j] - self.origin
-                sign = 1 if j % 2 else -1
-                lamp = xy + normal * sign * 2.6
-                self.lamp(lamp, self.ground(lamp))
-                if i == 3 or (i and j == 4):
-                    continue
-                for side in (-1, 1):
-                    if (i, j, side) in [(0, 4, 1), (0, 22, 1), (0, 31, 1)]:
+        # A double allée on the seaward bank, open at the harbour entrance.
+        for start, end in [(8, 235), (387, 544)]:
+            for j, s in enumerate(range(start, end, 14)):
+                for t in (191, 213 + 8 * math.sin(s)):
+                    if abs(s - 116) < 17 and t == 191:
                         continue
-                    if self.rng.random() < 0.62:
-                        self.tree(xy + normal * side * self.rng.uniform(13, 25), j + side)
-        # Small drifts on the lawn, not a continuous screen across the water.
-        for x, y in [
-            (36, 45),
-            (-70, 132),
-            (-104, 274),
-            (-222, 258),
-            (-189, 333),
-            (-315, 411),
-            (-96, 2),
-        ]:
-            for j in range(3):
-                self.tree((x + 10 * j, y + (j % 2) * 8), j)
-        for x, y in [
-            (-48, 20),
-            (-81, -9),
-            (-103, 23),
-            (18, 33),
-            (41, 49),
-            (-70, 40),
-            (-40, 67),
-            (-114, 150),
-        ]:
-            for j in range(12):
-                pt = np.array([x + j * 0.95, y + self.rng.uniform(-0.6, 0.6)])
-                key = "/Game/Megascans/" + (
-                    "coast/bigleaf_hydrangea/SM_bigleaf_hydrangea_VarA"
-                    if j % 3 == 0
-                    else "urban/boxwood/SM_boxwood_VarC"
-                )
-                self.add(
-                    key, pt, self.ground(pt) - 0.07, j * 79 % 360, self.rng.uniform(0.7, 1), (2, 2)
-                )
+                    self.tree(quay(s, t), j)
+                self.lamp(quay(s, 173), 4.96, basin.YAW)
+                if j % 2:
+                    self.add(PROPS + "Bench", quay(s, 169), 4.96, basin.YAW, span=(3.2, 1.1))
+        self.add("modern_boathouse", quay(116, 190), 4.99, basin.YAW)
+        self.slab(quay(116, 190), 4.99, 25, 29, 2, basin.YAW)
+        # Pedestrian crossing at the quiet end, clear of both the slips and channel.
+        self.slab(quay(494, 94), 5.59, 5, 154, 0.55, basin.YAW, "promenade")
+        for s in (491.7, 496.3):
+            for i in range(43):
+                self.add(RAIL, quay(s, 22 + i * RAIL_PANEL_LEN), 5.59, 51, span=(7, 0.6))
+        for t in range(38, 165, 26):
+            self.slab(quay(494, t), 5.08, 3, 1.6, 12, basin.YAW)
 
     def marina(self):
-        def quay(s, t):
-            return np.array([-80, 410]) + np.array([s, t]) @ axes(-34)
-
-        self.slab(quay(0, -6), 1.58, 294, 23, 4, -34)
-        for i in range(-138, 143, 20):
-            self.lamp(quay(i, -13), 1.58, -34)
-            self.add(PROPS + "Bench", quay(i, -6), 1.58, 146, span=(3.2, 1.1))
-        for i, s in enumerate([-105, -57, -12, 37, 88]):
-            self.add("pier_90" if i % 2 else "pier_60", quay(s, 5), 1.53, 56)
-            for j, t in enumerate([30, 49, 70] if i % 2 else [28, 49]):
+        for i, (a, b, lo, hi) in enumerate(basin.WALLS):
+            z = [4.78, 5.04, 5.73, 4.96, 4.96, 4.94, 4.94][i]
+            self.slab(quay((a + b) / 2, (lo + hi) / 2), z, b - a, hi - lo, 22, basin.YAW)
+        # Cap the wall at the actual promenade grade, with a low landing
+        # and steps down to each finger. The wall hides the whole raster cut.
+        hw = self.lines["HW"]
+        station = hw[:, :2] @ basin.FRAME[0]
+        for s in range(basin.HEAD, basin.END, 2):
+            z = np.interp(s + 1, station[:560], hw[:560, 2]) + 0.025
+            lo = min(10.8, np.interp(s, station[:560], hw[:560, :2] @ basin.FRAME[1]) + 7.8)
+            self.slab(quay(s + 1, (lo + basin.QUAY) / 2), z, 2, basin.QUAY - lo, 1.2, basin.YAW)
+        for i, s in enumerate([54, 118, 186, 344, 420]):
+            self.slab(quay(s, 26), 1.58, 35, 10, 8, basin.YAW)
+            top = np.interp(s, station[:560], hw[:560, 2]) + 0.025
+            for j in range(23):
+                self.slab(
+                    quay(s - 10, 21.2 + j * 0.4),
+                    top - (top - 1.58) * (j + 1) / 24,
+                    4,
+                    0.4,
+                    5,
+                    basin.YAW,
+                )
+            self.add("pier_90" if i % 2 else "pier_60", quay(s, 30), 1.53, 51)
+            for j, t in enumerate([52, 72, 98] if i % 2 else [50, 74]):
                 for sign in (-1, 1):
                     kind = ["sloop", "launch", "trawler", "dinghy", "sloop"][(i + j + sign) % 5]
-                    if kind == "trawler" and t < 40:
-                        kind = "launch"
                     self.add(
-                        "boat_" + kind, quay(s + sign * 6, t), 0, 56 + 180 * (j % 2) + sign * 3
+                        "boat_" + kind, quay(s + sign * 6, t), 0, 51 + 180 * (j % 2) + sign * 3
                     )
-        for s in (-129, 119):
-            self.add("harbour_crane", quay(s, 1), 1.58, 56)
-            for i in range(4):
-                self.add("harbour_cargo", quay(s + 6 + i % 2 * 3.2, -1 - i // 2 * 2.6), 1.58, -34)
-        # Return arm shelters the finger piers; leave the east entrance open.
-        self.slab(quay(-141, 63), 1.63, 12, 120, 24, -34)
-        self.slab(quay(-55, 117), 1.67, 160, 12, 27, -34)
-        self.slab(quay(24, 117), 2.02, 23, 19, 28, -34)
-        self.add("lighthouse", quay(24, 117), 2.02, 146)
-        for i in range(43):
-            self.add(RAIL, quay(-134 + i * RAIL_PANEL_LEN, 112), 1.67, -34, span=(7, 0.6))
+            if i in (0, 4):
+                self.add("harbour_crane", quay(s + 13, 26), 1.58, 51)
+                for n in range(4):
+                    self.add(
+                        "harbour_cargo",
+                        quay(s + 5 + 3.2 * (n % 2), 24 + 3 * (n // 2)),
+                        1.58,
+                        basin.YAW,
+                    )
+        # The light marks the tip of the eastern arm, opposite the first slips.
+        self.slab(quay(234, 134), 2, 12, 64, 10, basin.YAW)
+        self.slab(quay(234, 102), 2.02, 23, 19, 10, basin.YAW)
+        self.add("lighthouse", quay(234, 102), 2.02, 141)
 
 
 def write(out, spec):

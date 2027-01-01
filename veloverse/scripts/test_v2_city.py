@@ -63,3 +63,40 @@ def test_lakefront_repeatable_and_clear(tmp_path):
             city.check_clear(plan.clear, quad)
     boats = [r["xyz"][:2] for r in plan.items if r["mesh"].startswith("boat_")]
     assert len(boats) >= 20 and terrain.sample(plan.h, np.array(boats)).max() < 0
+
+
+def test_basin_preserves_road_cells_and_hides_bank():
+    if not os.getenv("OC_V2_OUT"):
+        pytest.skip("Set OC_V2_OUT to the isolated make_v2_1 survey")
+    from v2_1 import basin
+
+    out = Path(os.environ["OC_V2_OUT"])
+    spec = json.loads((out / "routes.json").read_text())
+    lines = {r["key"]: np.array(r["xyz"]) for r in spec["network"]["roads"]}
+    h = np.full((terrain.SIZE, terrain.SIZE), 5, dtype="f")
+    basin.cut(h, lines, terrain.STEP, terrain.HALF)
+    y, x = np.where(h != 5)
+    changed = (np.c_[x, y] - terrain.HALF) * terrain.STEP
+    # Include landscape cells whose corners interpolate onto a road or turn.
+    roads, pads = city.reserves(spec)
+    points = sh.points(changed)
+    assert not roads.query(
+        points, predicate="dwithin", distance=city.HALF + terrain.STEP * 2**0.5
+    ).size
+    assert not pads.query(points, predicate="dwithin", distance=terrain.STEP * 2**0.5).size
+
+    # Check every vertex of every mixed dry/submerged cell against actual
+    # wall boxes. The seaward end is open to the existing deep inlet.
+    plan = city.Plan(h, spec)
+    plan.marina()
+    walls = []
+    for box in np.array(plan.paving.parts["concrete"].positions).reshape(-1, 24, 3) / 100:
+        if box[:, 2].min() < -5 and box[:, 2].max() > 4.5:
+            walls.append(sh.MultiPoint(box[:, :2]).convex_hull)
+    wet = h < 0
+    edge = terrain.nd.maximum_filter(wet, 3) != terrain.nd.minimum_filter(wet, 3)
+    y, x = np.where(edge)
+    bank = (np.c_[x, y] - terrain.HALF) * terrain.STEP
+    bank = bank[(bank - plan.origin) @ basin.FRAME[1] < 340]
+    assert len(bank) > 500
+    assert sh.intersects_xy(sh.union_all(walls), *bank.T).all()
