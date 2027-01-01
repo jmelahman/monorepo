@@ -190,6 +190,35 @@ def foothills(h, dr, rolls, ribs, rough):
     return h
 
 
+def sea_arch_cove(ex, ey, rough, ribs, crags, detail, arch_xyz):
+    """Signed distance (m, negative = sea) for an irregular cove below SeaArch on AB.
+
+    Cuts deep water (-6 to -10 m) across the flat west marine bench right to the
+    foot of a steep rocky cliff immediately beneath the seaward leg of SeaArch,
+    framed by two projecting rocky headlands. Never reaches the AB road ledge.
+    """
+    ax, ay, _ = arch_xyz
+    # Local cove coords: u >= 0 heads straight west out to open sea; v runs N-S.
+    u = ax - ex
+    v = ey - ay
+    warp_v = 44 * rough + 19 * ribs + 8 * crags + 2.5 * detail
+    warp_u = 11 * ribs + 5 * crags + 2 * detail
+    # Slight sinuous cove axis curving out to open water.
+    vc = v + 28 * np.sin(np.maximum(u, 0) / 145) + warp_v
+    # Narrow amphitheatre at the arch cliff (half-width ~125 m), flaring toward the ocean.
+    half_w = 118 + 0.34 * np.maximum(u - 60, 0) + 18 * smooth((u - 300) / 220)
+    # Keep the eastern cliff wall tightly aligned with the seaward leg outer face
+    # (~45 m west of AB centerline), bowing back inland of the two headlands.
+    leg_margin = 47.5 + 0.0022 * np.minimum(abs(v), 280) ** 2 + warp_u * smooth((abs(v) - 35) / 70)
+    west_dist = u - leg_margin
+    side_dist = half_w - abs(vc)
+    # Smooth corner rounding so the cove has organic crescent walls, no straight cuts.
+    k = 55.0
+    d_in = -np.logaddexp(-west_dist / k, -side_dist / k) * k
+    # Positive = inside cove water; return signed distance where negative = sea.
+    return -d_in
+
+
 def sculpt(h, coast, rough, dr):
     """Relief in metres, after the broad road fit but before cutting the verge."""
     x, y = a.X, a.Y
@@ -261,6 +290,36 @@ def sculpt(h, coast, rough, dr):
         depth * (0.047 - 0.033 * sand) + np.maximum(depth - 42 - sand * 165 - 12 * ribs, 0) * 0.19
     )
     h = np.where(d > 0, np.maximum(0.12, h), -shelf)
+    # Cut an irregular coastal sea cove into the flat west bench right below SeaArch
+    # so surf & deep water (-6..-10 m) meet a steep cliff directly under its seaward leg.
+    ab_src = a.edges["AB"][1]
+    sa_pt = metres(ab_src[round(len(ab_src) * 0.4)])
+    wx_m = (x - 300) * a.UNIT
+    wy_m = (y - 300) * a.UNIT
+    cove_d = sea_arch_cove(wx_m, wy_m, rough, ribs, crags, detail, (*sa_pt, 0.0))
+    # Only affect the west bench & cliff corridor (east edge stops strictly outside AB).
+    cove_mask = smooth((wx_m - (-5100)) / 180) * smooth(((-3998) - wx_m) / 24)
+    cove_d_masked = np.where(cove_mask > 0.01, cove_d, 1e6)
+    d = np.minimum(d, cove_d_masked)
+    cove_water = np.maximum(-cove_d_masked, 0)
+    cove_bank = np.maximum(cove_d_masked, 0)
+    cove_flank = smooth((abs(wy_m - sa_pt[1]) - 85) / 145)
+    cove_floor = -(
+        np.minimum(10.5, 0.42 * cove_water) * (1 - 0.58 * cove_flank)
+        + 0.04 * cove_water * cove_flank
+        + 0.6 * crags
+        + 0.3 * detail
+        + 1.1
+    )
+    cove_cliff = (
+        cove_bank * 0.85
+        + 2.5 * smooth(cove_bank / 12)
+        + (2.2 * rough + 1.4 * ribs + 0.6 * crags) * smooth(cove_bank / 24)
+    )
+    in_cove = cove_mask * smooth((165 - cove_d) / 145)
+    cove_profile = np.where(cove_d <= 0, cove_floor, cove_cliff)
+    h = np.where((in_cove > 0.02) & (cove_d <= 0), np.minimum(h, cove_floor), h)
+    h = a.mix(h, np.minimum(h, cove_profile), in_cove * smooth((-cove_d + 4) / 14))
 
     # Slumped caldera: a submerged bowl, shallow littoral and broken rock rim.
     edge = a.crater_distance(x, y)
@@ -361,7 +420,7 @@ def grade(h, coast, rough, dr, lines, spans):
     return h
 
 
-def carve(h, river, spans):
+def carve(h, river, spans, arch_xyz=None):
     # Incise after grading, including both bridge throats and the flared estuary.
     axis = (np.arange(SIZE) - HALF) * STEP
     centre = np.interp(axis, river[:, 1], river[:, 0])
@@ -379,9 +438,9 @@ def carve(h, river, spans):
     basin = np.hypot(axis[x] - px, axis[y] - py)
     h[y, x] = np.minimum(h[y, x], pool - 3 + np.maximum(basin - 5, 0) * 4)
     # A wave-cut gorge runs out to open water from beneath the 96 m deck.
-    # Keep the open arch span clear (±39 m) while exposing both end abutment
-    # piers (|d| = 43.2-48.0 m) seated squarely in steep rock walls. Never cut
-    # beneath the approach road ends at |d| >= 47.5 m.
+    # Keep the open span clear (±35.5 m) while burying both end piers
+    # (|d| = 43.2-48.0 m), arch rib ends (|d| = 43.2), and outermost columns
+    # (|d| = 42.0) solidly in rock. Never cut beneath the WA approach ends.
     span = next(s for s in spans if s["asset"] == "CliffArch")
     cx, cy, _ = span["xyz"]
     offset = axis[None, :] - cx
@@ -390,15 +449,53 @@ def carve(h, river, spans):
         5 * np.sin(offset / 15) + 1.5 * np.sin(offset / 6)
     )
     channel = cy + far * (np.minimum(offset, 0) * 0.16 + wander)
-    half_w = a.mix(39.0, 25 - np.minimum(offset, 0) * 0.09, far)
+    half_w = a.mix(35.5, 25 - np.minimum(offset, 0) * 0.09, far)
     # Steep rocky headwalls at the piers, gentler natural sides away from the span.
-    wall_slope = a.mix(5.6, 1.4 + 0.31 * np.sin(offset / 11), far)
+    wall_slope = a.mix(3.6, 1.4 + 0.31 * np.sin(offset / 11), far)
     trench = np.maximum(abs(axis[:, None] - channel) - half_w, offset - 50)
     cut = np.maximum(-9, trench * wall_slope)
-    # Guard the road abutment ends under the bridge deck (no road cell lowered).
+    # Guard the road abutment ends under the bridge deck (no WA road cell lowered).
     approach = smooth((abs(offset) - 6) / 6)
     cut = np.where((approach < 1) & (abs(axis[:, None] - cy) >= 44.5), h, cut)
     np.minimum(h, cut, out=h)
+    # Final safety pass for the SeaArch coastal cove so deep surf (-6..-10 m)
+    # reaches the steep rock cliff toe directly below the seaward leg.
+    if arch_xyz is not None:
+        ax, ay, az = arch_xyz
+        wx = axis[None, :]
+        wy = axis[:, None]
+        # Fast bounding box around cove + headlands.
+        rows = np.where((axis > ay - 460) & (axis < ay + 460))[0]
+        cols = np.where((axis > ax - 900) & (axis < ax - 10))[0]
+        if len(rows) and len(cols):
+            r0, r1 = int(rows[0]), int(rows[-1]) + 1
+            c0, c1 = int(cols[0]), int(cols[-1]) + 1
+            xx = wx[:, c0:c1]
+            yy = wy[r0:r1, :]
+            u = ax - xx
+            v = yy - ay
+            w_v = 24 * np.sin(u / 135) + 15 * np.sin(v / 72 + u / 190) + 6 * np.sin(v / 26)
+            w_u = 6 * np.sin(v / 44) + 3.0 * np.sin(v / 17)
+            half_cw = 112 + 0.33 * np.maximum(u - 55, 0)
+            # Solid cliff-edge rock ledge cradling the entire seaward leg of SeaArch
+            # (pos leg spans roughly x in [ax-44, ax-11], y in [ay-32, ay+8] at base 28.97 m).
+            # Taper sharply beyond the outer leg face into the cliff plunging to -9.5 m surf.
+            edge = 50.5 + 0.0028 * np.minimum(abs(v), 260) ** 2 + w_u * smooth((abs(v) - 26) / 55)
+            west_d = u - edge
+            side_d = half_cw - abs(v + w_v)
+            k = 45.0
+            inside = -np.logaddexp(-west_d / k, -side_d / k) * k
+            flank = smooth((abs(v) - 80) / 140)
+            floor = -(np.minimum(9.5, 0.62 * np.maximum(inside, 0)) * (1 - 0.55 * flank) + 0.4)
+            cliff_t = smooth((inside + 2.0) / 10.5)
+            sub = h[r0:r1, c0:c1]
+            target = a.mix(np.maximum(sub, 30.2 * (u < edge)), floor, cliff_t)
+            sub[:] = np.where(inside > -2.0, np.minimum(sub, target), sub)
+            # Raise only the rocky cliff shoulder directly under the seaward leg (outside AB).
+            pad_u = smooth((u - 8.0) / 8.0) * smooth((52.0 - u) / 5.0)
+            pad_v = smooth((v - (-44.0)) / 8.0) * smooth((18.0 - v) / 9.0)
+            pad_w = pad_u * pad_v * smooth((ax - 12.0 - xx) / 8.0)
+            sub[:] = a.mix(sub, np.maximum(sub, az - 5.2), pad_w)
     return h
 
 
@@ -483,7 +580,18 @@ def masks(h, rough, lava, dr, lake, out):
     exposed = smooth((143 - east + soil * 13) / 72) * smooth((480 - south + soil * 10) / 60)
     ledge = exposed * smooth((10 + soil * 3 - h) / 8)
     cliff = np.maximum(cliff, lee * smooth((slope + soil * 2 - 13) / 13))
-    layer("Rock", np.maximum(cliff, np.maximum(rock, ledge) * (1 - strand)))
+    # Expose a wet rocky foreshore and bare cliff rock around the SeaArch cove.
+    ab_edge = a.edges["AB"][1]
+    _sa_mx, sa_my = metres(ab_edge[round(len(ab_edge) * 0.4)])
+    wx_m = (east - 300) * a.UNIT
+    wy_m = (south - 300) * a.UNIT
+    cove_band = (
+        smooth((wx_m - (-4950)) / 120)
+        * smooth(((-3975) - wx_m) / 35)
+        * smooth((390 - abs(wy_m - sa_my)) / 110)
+    )
+    foreshore = cove_band * smooth((20 + soil * 4 - h) / 10)
+    layer("Rock", np.maximum.reduce([cliff, foreshore, np.maximum(rock, ledge) * (1 - strand)]))
     layer("Snow", smooth((h + rough * 21 - 328) / 55))
     layer("Sand", coral * smooth((5 - h) / 1.6) * smooth((6 - slope) / 2))
     scrub = (

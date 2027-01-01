@@ -297,7 +297,7 @@ def test_cliffarch_footings_seated_and_no_road_cell_lowered():
     carved = terrain.carve(graded.copy(), river, sites["bridges"])
 
     # No non-bridge WA road sample lowered by the CliffArch gorge carve (only deck interiors
-    # cross water). Pre-existing Jade river bank incising under JC is owned separately.
+    # cross water). JC's bank incising at the RiverTruss abutment is reported separately.
     ca = next(b for b in sites["bridges"] if b["asset"] == "CliffArch")
     lo, hi = ca["indices"]
     wa = lines["WA"]
@@ -306,7 +306,8 @@ def test_cliffarch_footings_seated_and_no_road_cell_lowered():
     delta = terrain.sample(carved, wa[keep, :2]) - terrain.sample(graded, wa[keep, :2])
     assert np.all(delta >= -0.001), f"WA lowered by {delta.min():.3f} m"
 
-    # Both CliffArch footings bear on rock with zero floating samples; center span is open water.
+    # Both piers, both arch rib ends (|x|=43.2, z=-19.45), and outermost columns (|x|=42,
+    # z=-17.66) bear solidly in rock with zero floating samples; center span clears water.
     a_end, b_end = wa[lo], wa[hi]
     axis = (b_end - a_end) / np.linalg.norm(b_end - a_end)
     pivot = (a_end + b_end) / 2
@@ -323,54 +324,82 @@ def test_cliffarch_footings_seated_and_no_road_cell_lowered():
             pivot[2] - 0.02 + fz,
         )
 
-    for xs in (np.linspace(-48.0, -43.2, 5), np.linspace(43.2, 48.0, 5)):
+    for label, xs, ys, lz in (
+        ("neg pier", np.linspace(-48.0, -43.2, 5), np.linspace(-3.7, 3.7, 5), -28.0),
+        ("pos pier", np.linspace(43.2, 48.0, 5), np.linspace(-3.7, 3.7, 5), -28.0),
+        ("neg rib end", [-43.2], [-2.4, 2.4], -19.45),
+        ("pos rib end", [43.2], [-2.4, 2.4], -19.45),
+        ("neg outer col", [-42.0], [-2.4, 2.4], -17.66),
+        ("pos outer col", [42.0], [-2.4, 2.4], -17.66),
+    ):
         for lx in xs:
-            for ly in np.linspace(-3.7, 3.7, 5):
-                xy, fz = bridge_xy_z(lx, ly, -28.0)
+            for ly in ys:
+                xy, fz = bridge_xy_z(lx, ly, lz)
                 gz = float(terrain.sample(carved, xy)[0])
                 assert fz <= gz, (
-                    f"CliffArch footing floats at ({lx:.1f},{ly:.1f}): {fz:.2f} > {gz:.2f}"
+                    f"CliffArch {label} floats at ({lx:.1f},{ly:.1f}): {fz:.2f} > {gz:.2f}"
                 )
     for lx in (-32.0, 0.0, 32.0):
         xy, _ = bridge_xy_z(lx, 0.0, 0.0)
         assert float(terrain.sample(carved, xy)[0]) < 0.0
 
 
-def test_seaarch_elevation_versus_surf_ceiling():
-    # Documents why 1.5x SeaArch (opening ceiling 26.2 m above base) cannot stand in
-    # water (z=-3 m => ceiling 23.2 m) while carrying unchanged AB (min z > 35 m).
-    h0, coast0, _, lake0, *_ = atlas.field()
+def test_seaarch_cove_surf_and_legs_seated():
+    from scipy import ndimage
+
+    h0, coast0, dr0, lake0, rough0, _, _ = atlas.field()
     _, lines = roads.fit(h0, lake0)
     river = terrain.jade()
     coast = terrain.full(coast0)
     sites, _ = terrain.placements(lines, coast, river)
     sa = next(m for m in sites["landmarks"] if m["asset"] == "SeaArch")
+    graded = terrain.grade(h0, coast0, rough0, dr0, lines, sites["bridges"])
+    carved = terrain.carve(graded.copy(), river, sites["bridges"], arch_xyz=sa["xyz"])
+
+    # Road heights on AB remain unchanged by the cove cut.
     ab = lines["AB"]
-    sea_level_arch_ceiling_m = -3.0 + 26.2
-    assert ab[:, 2].min() > sea_level_arch_ceiling_m + 10.0
-    coast_dist_m = float(terrain.sample(coast, np.array([sa["xyz"][:2]]))[0]) * atlas.UNIT
-    assert coast_dist_m > 500.0
+    ab_delta = terrain.sample(carved, ab[:, :2]) - terrain.sample(graded, ab[:, :2])
+    assert np.all(np.abs(ab_delta) <= 0.001), f"AB changed: {ab_delta.min()}..{ab_delta.max()}"
+
+    # Sea reaches within ~60 m west of AB beside the arch; deep surf (<= -6 m) within ~75 m.
+    sx, sy, sz = sa["xyz"]
+    assert float(terrain.sample(carved, np.array([[sx - 60.0, sy]]))[0]) < 0.0
+    assert float(terrain.sample(carved, np.array([[sx - 75.0, sy]]))[0]) <= -6.0
+
+    # Both SeaArch legs sit solidly in rock (0 floating samples).
+    ayaw = np.radians(sa["yaw_deg"] - 90.0)
+    c, s = np.cos(ayaw), np.sin(ayaw)
+    ox, oy, oz = sx + c * (-1.95), sy + s * (-1.95), sz - 7.5
+    scale = sa["scale"]
+    for label, x0, x1 in (("landward neg leg", -31.0, -8.0), ("seaward pos leg", 10.0, 29.0)):
+        for lx in np.linspace(x0, x1, 6):
+            for ly in np.linspace(-10.0, 10.0, 5):
+                wx = ox + c * lx * scale - s * ly * scale
+                wy = oy + s * lx * scale + c * ly * scale
+                gz = float(terrain.sample(carved, np.array([[wx, wy]]))[0])
+                assert oz <= gz, f"SeaArch {label} floats at ({lx:.1f},{ly:.1f}): {oz} > {gz}"
+
+    # Cove keeps exactly 3 land components (no stray detached islets).
+    assert ndimage.label(carved > 0)[1] == 3
 
 
 def test_inner_sound_landmark_copies_closed_and_within_budget():
     import json
+    import os
 
     import import_inner_landmarks
 
-    root = Path(
-        "/home/jamison/.cache/veloverse/scratch/"
-        "is4-the-sea-arch-stands-in-surf-and-the-bridge-and-tors-sit-properly-in-the-grou/"
-        "inner_landmarks"
-    )
-    if not (root / "sea_arch_is" / "stats.json").exists():
-        pytest.skip("Inner Sound landmark copies not generated in this environment")
+    env = os.environ.get("OC_INNER_LANDMARKS")
+    if not env:
+        pytest.skip("Set OC_INNER_LANDMARKS to validate generated Inner Sound landmark copies")
+    root = Path(env)
     import_inner_landmarks.preflight(root)
-    sa = json.loads((root / "sea_arch_is" / "stats.json").read_text())
-    assert sa["SeaArch_IS"]["triangles"] <= int(59800 * 1.35)
-    v_ref = sa["vault_refinement"]
-    assert v_ref["vault_faces_after"] >= 3 * v_ref["vault_faces_before"]
-    for subdir, stem in (("sea_arch_is", "SeaArch_IS"), ("moor_tors_is", "MoorTors_IS")):
+    budgets = (("sea_arch_is", "SeaArch_IS", 59800), ("moor_tors_is", "MoorTors_IS", 94300))
+    for subdir, stem, exact_tris in budgets:
         data = json.loads((root / subdir / "stats.json").read_text())
+        assert data[stem]["triangles"] == exact_tris
+        if stem == "SeaArch_IS":
+            assert "UVDetail" in data[stem]["uv_layers"]
         for suffix in ("", "_LOD1", "_LOD2"):
             info = data[f"{stem}{suffix}"]
             assert info["boundary_edges"] == 0

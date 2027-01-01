@@ -33,7 +33,8 @@ def main():
         ),
     )
     h = terrain.grade(h, coast, rough, dr, lines, placements["bridges"])
-    h = terrain.carve(h, river, placements["bridges"])
+    sa = next(m for m in placements["landmarks"] if m["asset"] == "SeaArch")
+    h = terrain.carve(h, river, placements["bridges"], arch_xyz=sa["xyz"])
     falls.headland(h, river, list(lines.values()), terrain.STEP)
     baths.cut(h, lines["NS"])
     q = np.rint(h / 0.04) + 32768

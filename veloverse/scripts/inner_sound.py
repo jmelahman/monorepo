@@ -105,7 +105,7 @@ def place(lib, src, water):
         elif name == "Glacier":
             yaw -= 90
             pos = offset(pos, yaw, 12, 24, -10)
-        lib.mesh_actor(
+        actor = lib.mesh_actor(
             meshes[name],
             tuple(v * 100 for v in pos),
             yaw,
@@ -113,6 +113,11 @@ def place(lib, src, water):
             label=name,
             folder="Features/Landmarks",
         )
+        if name in ("SeaArch", "MoorTors"):
+            # Keep huge landmarks out of Medium's distance field (39e98cfa6) and
+            # force close-grain texture mips in (e97b3c1a3).
+            import_jade_falls.out_of_field(actor)
+            actor.static_mesh_component.set_editor_property("force_mip_streaming", True)
         yield 5
     yield from inner_baths.place(lib, src)
     yield from inner_city.place(lib, src)

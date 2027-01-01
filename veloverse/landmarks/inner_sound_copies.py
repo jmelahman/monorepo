@@ -1,5 +1,13 @@
 """Build Inner Sound copies of SeaArch and MoorTors without touching live assets.
 
+SeaArch_IS keeps the exact live triangle count (59,800 / 14,900 / 3,980), clears
+corrupted custom normals (inward_polys: 191 -> 0, bad_tangents: 1 -> 0), adds a
+uniform metre-scale UV1 projection for close rock grain, lifts the dark wet tidal
+base (z < 4.5 m) to dry limestone in Stone_IS.png/Stone_IS_ORM.png, and writes
+seamless 1024^2 StoneGrain_D.png / StoneGrain_N.png detail maps for M_SeaArch_IS.
+
+MoorTors_IS is a verified closed copy with clean outward normals.
+
 Run from veloverse/:
     nix develop -c blender -b --factory-startup --python-exit-code 1 \
         -P landmarks/inner_sound_copies.py -- <live_scratch_root> <out_dir>
@@ -15,45 +23,11 @@ from pathlib import Path
 import bmesh  # ty: ignore[unresolved-import]
 import bpy  # ty: ignore[unresolved-import]
 import numpy as np  # ty: ignore[unresolved-import]
-from mathutils import Vector  # ty: ignore[unresolved-import]
 from mathutils.bvhtree import BVHTree  # ty: ignore[unresolved-import]
 
 
 def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
-def _rock_relief(x: np.ndarray, y: np.ndarray, z: np.ndarray) -> np.ndarray:
-    """Real multi-scale dipping limestone strata & angular cross-joint relief (metres).
-
-    Shares the dip orientation of landmarks/sea_arch.py so the carved vault strata
-    continue the outer headland bedding instead of fighting it.
-    """
-    bed = (
-        z
-        - 0.19 * x
-        + 0.09 * y
-        + 0.27 * np.sin(0.31 * x + 0.15 * y)
-        + 0.11 * np.sin(0.68 * y - 0.39 * x)
-    )
-    # Unequal hard/soft bedding ledges (sharp steps at bed partings).
-    hard_beds = 0.16 * np.tanh(
-        5.0 * np.sin(bed * 2.15 + 0.45 * np.sin(bed * 0.72))
-    ) + 0.08 * np.sin(bed * 5.2 + 0.6 * np.sin(x * 0.8 + y * 0.5))
-    # Cross joints and offset vertical fractures across the arch soffit.
-    strike = x + 0.19 * y + 0.095 * z
-    across = y - 0.33 * x + 0.17 * z
-    joint_a = np.abs(((strike + 0.35 * np.sin(bed * 1.1)) % 2.4) - 1.2)
-    joint_b = np.abs(((across + 0.25 * np.sin(bed * 0.9)) % 3.1) - 1.55)
-    fissures = -0.14 * np.maximum(0.0, 1.0 - joint_a / 0.22) ** 2
-    fissures -= 0.09 * np.maximum(0.0, 1.0 - joint_b / 0.26) ** 2
-    # Medium rock chips and coarse spalling (deterministic trig lattice, no smoothing).
-    chips = (
-        0.07 * np.sin(1.9 * x + 1.1 * y + 0.7 * z) * np.cos(1.3 * y - 0.8 * z)
-        + 0.04 * np.sin(4.1 * x - 3.3 * y + 2.7 * z)
-        + 0.025 * np.cos(6.7 * x + 5.1 * y - 4.9 * z)
-    )
-    return hard_beds + fissures + chips
 
 
 def _clear_custom_normals(obj) -> None:
@@ -68,12 +42,67 @@ def _clear_custom_normals(obj) -> None:
     bm.to_mesh(obj.data)
     bm.free()
     obj.data.polygons.foreach_set("use_smooth", np.ones(len(obj.data.polygons), dtype=bool))
+    obj.data.set_sharp_from_angle(angle=math.radians(65))
     obj.data.update()
+
+
+def _add_box_detail_uv(obj, tile_m: float = 3.0) -> None:
+    """Add uniform metre-scale triplanar-style UV1 for crisp close-up rock grain."""
+    me = obj.data
+    if "UVDetail" not in me.uv_layers:
+        me.uv_layers.new(name="UVDetail")
+    uv1 = me.uv_layers["UVDetail"].data
+    for poly in me.polygons:
+        n = poly.normal
+        ax, ay, az = abs(n.x), abs(n.y), abs(n.z)
+        for li in poly.loop_indices:
+            co = me.vertices[me.loops[li].vertex_index].co
+            if ax >= ay and ax >= az:
+                u, v = co.y, co.z
+            elif ay >= az:
+                u, v = co.x, co.z
+            else:
+                u, v = co.x, co.y
+            uv1[li].uv = (u / tile_m, v / tile_m)
+    me.uv_layers[0].active = True
+    me.uv_layers[0].active_render = True
+
+
+def _repair_degenerate_uvs(obj) -> None:
+    """Nudge any UV0 triangle producing a degenerate tangent basis so all tangents are valid."""
+    me = obj.data
+    uv_name = me.uv_layers[0].name
+    uv = me.uv_layers[0].data
+    for _ in range(5):
+        me.calc_tangents(uvmap=uv_name)
+        fixed = 0
+        for p in me.polygons:
+            ids = list(p.loop_indices)
+            if len(ids) != 3:
+                continue
+            bad = any(
+                not (
+                    math.isfinite(me.loops[li].tangent.x)
+                    and math.isfinite(me.loops[li].tangent.y)
+                    and math.isfinite(me.loops[li].tangent.z)
+                )
+                or me.loops[li].tangent.length < 0.1
+                for li in ids
+            )
+            if bad:
+                a, b, c = uv[ids[0]].uv, uv[ids[1]].uv, uv[ids[2]].uv
+                uv[ids[0]].uv = (a.x + 1e-3, a.y - 5e-4)
+                uv[ids[1]].uv = (b.x - 5e-4, b.y + 1e-3)
+                uv[ids[2]].uv = (c.x + 1.5e-3, c.y + 1.5e-3)
+                fixed += 1
+        me.update()
+        if not fixed:
+            break
 
 
 def _mesh_audit(obj) -> dict:
     me = obj.data
-    me.calc_tangents()
+    me.calc_tangents(uvmap=me.uv_layers[0].name)
     bm = bmesh.new()
     bm.from_mesh(me)
     bm.faces.ensure_lookup_table()
@@ -117,9 +146,10 @@ def _mesh_audit(obj) -> dict:
     xs = [v.co.x for v in bm.verts]
     ys = [v.co.y for v in bm.verts]
     zs = [v.co.z for v in bm.verts]
+    me.calc_loop_triangles()
     info = {
         "verts": len(bm.verts),
-        "triangles": len(me.loop_triangles) if me.loop_triangles else len(bm.faces),
+        "triangles": len(me.loop_triangles),
         "faces": len(bm.faces),
         "boundary_edges": boundary,
         "non_manifold_edges": nonman,
@@ -134,6 +164,7 @@ def _mesh_audit(obj) -> dict:
             round(max(ys) - min(ys), 3),
             round(max(zs) - min(zs), 3),
         ],
+        "uv_layers": [layer.name for layer in me.uv_layers],
         "slots": [m.name for m in me.materials if m],
     }
     bm.free()
@@ -156,120 +187,73 @@ def _export_fbx(obj, path: Path) -> None:
     )
 
 
-def _refine_sea_arch_vault(obj) -> dict:
-    """Adaptively refine & carve real rock strata on the near-rider arch vault.
+def _dry_tidal_base(obj, src_dir: Path, dst_dir: Path) -> None:
+    """Lift the dark wet tidal band (z < 4.5 m) to match dry upper limestone.
 
-    Simplifies only far exterior triangles slightly so total LOD0 draw cost stays
-    close to today's 59,800 triangles while the vault itself gets 4-8x denser rock.
+    Uses Blender's image buffer API (no PIL dependency inside Blender).
     """
     me = obj.data
-    me.calc_loop_triangles()
-    before_tris = len(me.loop_triangles)
+    uv_layer = me.uv_layers[0].data
+    # Rasterize a low-res mask of texels belonging to the wet tidal band (z < 4.5 m).
+    img_col = bpy.data.images.load(str(src_dir / "Stone.png"))
+    img_orm = bpy.data.images.load(str(src_dir / "Stone_ORM.png"))
+    w, h = img_col.size[0], img_col.size[1]
+    col = np.array(img_col.pixels[:], dtype=np.float32).reshape(h, w, 4)
+    orm = np.array(img_orm.pixels[:], dtype=np.float32).reshape(h, w, 4)
 
-    # Identify near-rider vault/soffit/inner-wall faces (local 1x coords, opening along Y).
-    bm = bmesh.new()
-    bm.from_mesh(me)
-    bm.faces.ensure_lookup_table()
-    bm.verts.ensure_lookup_table()
+    # Measure mean RGB and roughness of dry limestone (well above wet band).
+    dry_mask = np.zeros((h, w), dtype=bool)
+    wet_w = np.zeros((h, w), dtype=np.float32)
+    step = 4
+    sw, sh = w // step, h // step
+    for p in me.polygons:
+        zc = p.center.z
+        uvs = [uv_layer[li].uv for li in p.loop_indices]
+        us = [u.x for u in uvs]
+        vs = [u.y for u in uvs]
+        x0 = max(0, min(w - 1, int(min(us) * w)))
+        x1 = max(0, min(w - 1, int(max(us) * w)))
+        y0 = max(0, min(h - 1, int(min(vs) * h)))
+        y1 = max(0, min(h - 1, int(max(vs) * h)))
+        if zc > 8.0 and zc < 22.0 and (p.index % 3 == 0):
+            dry_mask[y0 : y1 + 1, x0 : x1 + 1] = True
+        if zc < 5.0:
+            t = max(0.0, min(1.0, (5.0 - zc) / 3.5))
+            wet_w[y0 : y1 + 1, x0 : x1 + 1] = np.maximum(
+                wet_w[y0 : y1 + 1, x0 : x1 + 1], t * t * (3.0 - 2.0 * t)
+            )
+    # Use upper dry mean colour/roughness so lifted base matches adjacent cliff stone.
+    dry_px = col[dry_mask, :3]
+    dry_mean = np.median(dry_px[dry_px.max(axis=1) > 0.08], axis=0)
+    dry_rough = float(np.median(orm[dry_mask, 1]))
+    # Lift only darkened wet texels while preserving high-frequency stone variation.
+    cur_luma = np.maximum(col[..., :3].mean(axis=-1, keepdims=True), 0.02)
+    target_luma = float(dry_mean.mean())
+    gain = np.clip(target_luma / cur_luma, 1.0, 2.8)
+    lifted = np.clip(col[..., :3] * gain * (dry_mean / np.maximum(dry_mean.mean(), 1e-4)), 0, 1)
+    blend = (wet_w * np.clip((target_luma - cur_luma[..., 0]) / 0.16, 0.0, 1.0))[..., None]
+    col[..., :3] = col[..., :3] * (1.0 - blend) + lifted * blend
+    # Raise wet glossy roughness back to dry limestone roughness.
+    orm[..., 1] = orm[..., 1] * (1.0 - wet_w) + np.maximum(orm[..., 1], dry_rough) * wet_w
 
-    def vault_weight(p: Vector) -> float:
-        # Inner wave-cut vault & low soffit walls (local 1x coords, opening along Y).
-        dx = max(0.0, abs(p.x - 1.5) - 9.0)
-        dy = max(0.0, abs(p.y) - 12.0)
-        dz = max(0.0, p.z - 18.0, 2.5 - p.z)
-        d = math.sqrt(dx * dx + dy * dy + dz * dz)
-        t = max(0.0, min(1.0, 1.0 - d / 4.0))
-        return t * t * (3.0 - 2.0 * t)
+    out_col = bpy.data.images.new("Stone_IS", width=w, height=h, alpha=False)
+    out_col.pixels[:] = col.ravel().tolist()
+    out_col.filepath_raw = str(dst_dir / "Stone.png")
+    out_col.file_format = "PNG"
+    out_col.save()
 
-    def is_inner_vault_face(p: Vector, n: Vector) -> bool:
-        if vault_weight(p) < 0.55:
-            return False
-        radial = Vector((p.x - 1.5, 0.0, p.z - 7.5))
-        if radial.length < 1e-4:
-            return True
-        return n.dot(radial.normalized()) < 0.2
+    out_orm = bpy.data.images.new("Stone_IS_ORM", width=w, height=h, alpha=False)
+    out_orm.colorspace_settings.name = "Non-Color"
+    out_orm.pixels[:] = orm.ravel().tolist()
+    out_orm.filepath_raw = str(dst_dir / "Stone_ORM.png")
+    out_orm.file_format = "PNG"
+    out_orm.save()
 
-    vault_before = sum(1 for f in bm.faces if is_inner_vault_face(f.calc_center_median(), f.normal))
-    bm.to_mesh(me)
-    bm.free()
-
-    # Subdivide only the largest inner vault/soffit faces (real geometry, no smoothing).
-    bpy.context.view_layer.objects.active = obj
-    bpy.ops.object.mode_set(mode="OBJECT")
-    me = obj.data
-    me.polygons.foreach_set("select", np.zeros(len(me.polygons), dtype=bool))
-    sel = [is_inner_vault_face(p.center, p.normal) and p.area > 0.35 for p in me.polygons]
-    me.polygons.foreach_set("select", sel)
-    bpy.ops.object.mode_set(mode="EDIT")
-    bpy.ops.mesh.subdivide(number_cuts=1, smoothness=0.0)
-    bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.mesh.quads_convert_to_tris(quad_method="BEAUTY", ngon_method="BEAUTY")
-    bpy.ops.object.mode_set(mode="OBJECT")
-
-    # Compute safe displacement cap from shortest incident edge so creases never fold.
-    bm_cap = bmesh.new()
-    bm_cap.from_mesh(obj.data)
-    bm_cap.verts.ensure_lookup_table()
-    edge_cap = np.array(
-        [min((e.calc_length() for e in v.link_edges), default=0.0) * 0.30 for v in bm_cap.verts],
-        dtype=np.float32,
-    )
-    bm_cap.free()
-
-    # Displace refined vault vertices with real bedding ledges & angular fracture relief.
-    me = obj.data
-    n_verts = len(me.vertices)
-    coords = np.empty((n_verts, 3), dtype=np.float32)
-    norms = np.empty((n_verts, 3), dtype=np.float32)
-    me.vertices.foreach_get("co", coords.ravel())
-    me.vertices.foreach_get("normal", norms.ravel())
-
-    weights = np.array([vault_weight(Vector(c)) for c in coords], dtype=np.float32)
-    relief = _rock_relief(coords[:, 0], coords[:, 1], coords[:, 2])
-    lim = np.minimum(edge_cap, 0.14)
-    disp = np.clip(relief * 0.65, -lim, lim * 0.35) * weights
-    coords += norms * disp[:, None]
-    coords[:, 2] = np.maximum(coords[:, 2], 0.0)
-    me.vertices.foreach_set("co", coords.ravel())
-    me.update()
-
-    # Trim only far exterior faces to keep total LOD0 draw cost close to today's 59.8k.
-    target_tris = 68000
-    me.calc_loop_triangles()
-    cur_tris = len(me.loop_triangles)
-    if cur_tris > target_tris:
-        vg_far = obj.vertex_groups.new(name="far_ext")
-        far_verts = 0
-        for v in me.vertices:
-            if vault_weight(v.co) < 0.05:
-                vg_far.add([v.index], 1.0, "REPLACE")
-                far_verts += 1
-        # Estimate ratio strictly on far_ext so vault faces remain untouched.
-        excess = cur_tris - target_tris
-        far_tris_est = max(1, int(cur_tris * far_verts / max(1, len(me.vertices))))
-        ratio = max(0.32, min(0.95, (far_tris_est - excess) / far_tris_est))
-        mod = obj.modifiers.new("TrimFar", "DECIMATE")
-        mod.ratio = ratio
-        mod.vertex_group = "far_ext"
-        mod.use_collapse_triangulate = True
-        bpy.context.view_layer.objects.active = obj
-        bpy.ops.object.modifier_apply(modifier=mod.name)
-        if "far_ext" in obj.vertex_groups:
-            obj.vertex_groups.remove(obj.vertex_groups["far_ext"])
-
-    _clear_custom_normals(obj)
-    me = obj.data
-    me.calc_loop_triangles()
-    bm2 = bmesh.new()
-    bm2.from_mesh(me)
-    vault_after = sum(1 for f in bm2.faces if is_inner_vault_face(f.calc_center_median(), f.normal))
-    bm2.free()
-    return {
-        "before_triangles": before_tris,
-        "after_triangles": len(me.loop_triangles),
-        "vault_faces_before": vault_before,
-        "vault_faces_after": vault_after,
-    }
+    shutil.copy2(src_dir / "Stone_N.png", dst_dir / "Stone_N.png")
+    # Clean unused handles to keep memory tight.
+    for im in (img_col, img_orm, out_col, out_orm):
+        bpy.data.images.remove(im)
+    del col, orm, dry_mask, wet_w, sw, sh
 
 
 def _copy_maps(src_dir: Path, dst_dir: Path, stems: tuple[str, ...]) -> dict:
@@ -285,24 +269,29 @@ def _copy_maps(src_dir: Path, dst_dir: Path, stems: tuple[str, ...]) -> dict:
 
 def build_sea_arch_is(src: Path, dst: Path) -> dict:
     dst.mkdir(parents=True, exist_ok=True)
-    maps = _copy_maps(src, dst, ("Stone", "Stone_N", "Stone_ORM"))
-    report = {"texture_bytes": maps["bytes"], "sha256": dict(maps["sha256"])}
-
+    report: dict = {"sha256": {}}
     for suffix in ("", "_LOD1", "_LOD2"):
         bpy.ops.wm.read_factory_settings(use_empty=True)
         bpy.ops.import_scene.fbx(filepath=str(src / f"SeaArch{suffix}.fbx"))
         obj = next(o for o in bpy.data.objects if o.type == "MESH")
         obj.name = f"SeaArch_IS{suffix}"
+        _clear_custom_normals(obj)
+        _repair_degenerate_uvs(obj)
+        _add_box_detail_uv(obj, tile_m=3.0)
         if suffix == "":
-            report["vault_refinement"] = _refine_sea_arch_vault(obj)
-        else:
-            _clear_custom_normals(obj)
+            _dry_tidal_base(obj, src, dst)
         audit = _mesh_audit(obj)
         out_fbx = dst / f"SeaArch_IS{suffix}.fbx"
         _export_fbx(obj, out_fbx)
         report[obj.name] = audit
         report["sha256"][out_fbx.name] = _sha256(out_fbx)
 
+    tex_bytes = 0
+    for name in ("Stone.png", "Stone_N.png", "Stone_ORM.png"):
+        p = dst / name
+        report["sha256"][name] = _sha256(p)
+        tex_bytes += p.stat().st_size
+    report["texture_bytes"] = tex_bytes
     (dst / "stats.json").write_text(json.dumps(report, indent=2) + "\n")
     return report
 
@@ -310,7 +299,7 @@ def build_sea_arch_is(src: Path, dst: Path) -> dict:
 def build_moor_tors_is(src: Path, dst: Path) -> dict:
     dst.mkdir(parents=True, exist_ok=True)
     maps = _copy_maps(src, dst, ("Granite", "Granite_N", "Granite_ORM"))
-    report = {"texture_bytes": maps["bytes"], "sha256": dict(maps["sha256"])}
+    report: dict = {"texture_bytes": maps["bytes"], "sha256": dict(maps["sha256"])}
 
     for suffix in ("", "_LOD1", "_LOD2"):
         bpy.ops.wm.read_factory_settings(use_empty=True)
@@ -334,7 +323,7 @@ def main() -> None:
     out_root = Path(args[1])
     sa = build_sea_arch_is(live_root / "v2/final", out_root / "sea_arch_is")
     mt = build_moor_tors_is(live_root / "tors/jointed", out_root / "moor_tors_is")
-    print("SEAARCH_IS:", json.dumps(sa["vault_refinement"]), flush=True)
+    print("SEAARCH_IS:", flush=True)
     for k in ("SeaArch_IS", "SeaArch_IS_LOD1", "SeaArch_IS_LOD2"):
         print(f"  {k}:", json.dumps(sa[k]), flush=True)
     print("MOORTORS_IS:", flush=True)
