@@ -16,6 +16,7 @@ def place(lib, src):
     schedule = json.loads((src / "cay.json").read_text())
     root = "/Game/World/Features/"
     paints = {
+        "spring": load("/Game/World_v2/Baths/M_Spring"),
         "bark": load("/Game/ModernCityEnvironment01/Materials/MI_Palm_Bark"),
         "warm_glass": load(root + "M_FeatureWarmGlass"),
         "promenade": load(root + "M_FeaturePromenade"),

@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 from make_features import _lay_slabs
-from v2_1 import city
+from v2_1 import city, shore
 from v2_1.city import axes, footprint, foundation
 from v2_1.terrain import SIZE
 
@@ -21,9 +21,144 @@ PALM = "/Game/Megascans/coast/tropical_palm/SM_tropical_palm_Var"
 FAN = "/Game/Megascans/coast/alexandra_palm/SM_alexandra_palm_Var"
 REED = "/Game/Megascans/shared/giant_reed/SM_giant_reed_Var"
 MARRAM = "/Game/Megascans/coast/marram_grass/SM_marram_grass_Var"
+RUSH = "/Game/Megascans/shared/toad_rush/SM_toad_rush_Var"
 
 
 class Plan(city.Plan):
+    def kilns(self):
+        # First the wind-shaped pine belt, then low stone terrace returns
+        # and pollarded orchard rows. No olive mesh in the local inventory:
+        # use the small broad crown of the licensed oak, not more conifers.
+        for key, start, sign in [
+            ("CK", len(self.lines["CK"]) - 1, -1),
+            ("KD", 0, 1),
+            ("DK", len(self.lines["DK"]) - 1, -1),
+        ]:
+            for side in (-1, 1):
+                for group in (44, 103, 168, 219):
+                    for offset in (0, 10, 23):
+                        i = start + sign * (group + offset)
+                        p, _, yaw = self.station(key, i, side * self.rng.uniform(17, 37))
+                        kind = self.rng.choice([1, 3, 5])
+                        scale = self.rng.uniform(0.48, 0.78)
+                        self.add(
+                            f"/Game/DZ_Assets/DZ_Trees/Meshes/Torrey_Pine/SM_Torrey_Pine_{kind}",
+                            p,
+                            self.ground(p) - 0.44,
+                            yaw + side * 36,
+                            (scale, scale, scale * 0.76),
+                            (20, 20),
+                        )
+        for key, start, sign in (("KD", 0, 1), ("DK", len(self.lines["DK"]) - 1, -1)):
+            for side in (-1, 1):
+                for i in range(255, 329, 3):
+                    if 282 <= i <= 288:
+                        continue
+                    p, _, yaw = self.station(key, start + sign * i, side * 11.5)
+                    self.add(
+                        "/Game/Megascans/coast/mossy_stone_wall/SM_mossy_stone_wall",
+                        p,
+                        self.ground(p) - 0.21,
+                        yaw,
+                        (1.04, 1.18, 1.34),
+                        (3.2, 0.6),
+                    )
+                for depth in (18, 27, 36):
+                    for i in range(258, 325, 9):
+                        p, _, yaw = self.station(key, start + sign * i, side * depth)
+                        self.add(
+                            "/Game/DZ_Assets/DZ_Trees/Meshes/Oak/SM_Oak_4",
+                            p,
+                            self.ground(p) - 0.13,
+                            yaw + i * 137,
+                            (0.28, 0.28, 0.21),
+                            (24, 24),
+                        )
+
+    def well(self):
+        # The same rippled spring material as the baths. Sink the perimeter
+        # into the rising bank, not an opaque disc laid across dry land.
+        centre = shore.WELL - self.origin
+        pool = self.paving.part("spring")
+        count = 96
+        pool.vertex(
+            np.r_[shore.WELL, shore.LEVEL] * 100, uv=shore.WELL / 5, color=(0.024, 0.19, 0.22, 1)
+        )
+        for j in range(1, 9):
+            r = 1.23 * j / 8
+            for k in range(count):
+                u, v = axes(k * 360 / count)[0] * r
+                xy = shore.WELL + np.array([13 * (u - 0.24 * math.sin(3 * v)), 19 * v])
+                if j == 8 and self.ground(xy - self.origin) <= shore.LEVEL:
+                    raise ValueError("Exposed Dune Well water edge")
+                colour = np.array([0.024, 0.19, 0.22]) + min(r, 1) ** 3 * np.array(
+                    [0.19, 0.23, 0.1]
+                )
+                idx = pool.vertex(np.r_[xy, shore.LEVEL] * 100, uv=xy / 5, color=(*colour, 1))
+                nxt = 1 + (j - 1) * count + (k + 1) % count
+                if j == 1:
+                    pool.triangle(0, idx, nxt)
+                else:
+                    pool.quad(idx - count, idx, nxt, nxt - count)
+        # Keep the eastern lip low and open to the three incoming roads.
+        for x, y, height in [
+            (-22, -15, 8),
+            (-15, -24, 9),
+            (-11, -21, 6),
+            (-21, 7, 10),
+            (-18, 14, 6),
+            (-16, 23, 8),
+            (3, 25, 8),
+            (10, -24, 7),
+        ]:
+            self.palm(centre + np.array([x, y]), height, self.rng.uniform(0, 360))
+        for _ in range(360):
+            delta = self.rng.uniform([-17, -23], [17, 23])
+            p = centre + delta
+            z = self.ground(p)
+            if -0.10 < z - shore.LEVEL < 0.36:
+                mesh = (
+                    RUSH + self.rng.choice(["G", "H"])
+                    if delta[0] > 0
+                    else REED + self.rng.choice(["B", "C"])
+                )
+                self.add(
+                    mesh,
+                    p,
+                    z - 0.08,
+                    self.rng.uniform(0, 360),
+                    self.rng.uniform(0.78, 1.15),
+                    (1.7, 1.7),
+                )
+        for _ in range(630):
+            dist = self.rng.uniform(35, 95)
+            if self.rng.random() > (95 - dist) / 60:
+                continue
+            p = centre + dist * axes(self.rng.uniform(0, 360))[0]
+            if not any(
+                tree.query(
+                    footprint(p + self.origin, 0, 3, 3), predicate="dwithin", distance=6
+                ).size
+                for tree in self.clear
+            ):
+                self.tuft(p)
+
+    def dunes(self):
+        # Discontinuous marram hummocks, not an even field of grass.
+        for key in ("KD", "DK"):
+            for i in range(
+                410 if key == "KD" else 130,
+                len(self.lines[key]) - (140 if key == "KD" else 420),
+                37,
+            ):
+                side = self.rng.choice([-1, 1])
+                depth = self.rng.uniform(9, 38)
+                for _ in range(self.rng.integers(3, 10)):
+                    p, _, _ = self.station(
+                        key, i + self.rng.integers(-4, 5), side * (depth + self.rng.uniform(-2, 2))
+                    )
+                    self.tuft(p)
+
     def station(self, key, i, offset):
         line = self.lines[key]
         tangent = line[i + 1, :2] - line[i - 1, :2]
@@ -192,6 +327,9 @@ def write(out, spec):
     plan = Plan(h, spec)
     plan.market()
     plan.boardwalk()
+    plan.kilns()
+    plan.well()
+    plan.dunes()
     plan.paving.write(out / "Cay.gltf")
     paths = {
         k: f"/Game/World/Features/v{v}/feat_{k}/StaticMeshes/SM_feat_{k}"

@@ -48,7 +48,7 @@ shot coast under_seaarch 9464 coast -3974.65,864.53,38.3 -3963.16,836.82,41
 shot coast stone_river 41957 coast 225,2808,11 205,2819,6
 shot coast lakefront 1100 coast -1416,3838,10 -1455,3860,6
 shot coast cay_beach 39600 coast 1670,4009,11 1643,4033,4
-shot coast oasis 35700 coast 4311,3065,44 4327,3091,42
+shot coast oasis 33547 coast 3741,1833,45.4 3710,1832,43
 # NS: fixed eyes 1.375 m above the centreline, then the whole shelf from the north.
 shot baths hot_springs_forward 7532 Steam -2576.874,-3173.293,30.120 -2608.87,-3167,28.9
 shot baths hot_springs_reverse 7596 Steam -2640.786,-3175.616,29.827 -2608.87,-3168,28.8

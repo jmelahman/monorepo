@@ -46,8 +46,12 @@ def cut(h, lines, step, half):
     road = distance(np.vstack(list(lines.values())), 15)
     # Leave every interpolating vertex of the road and junction fans untouched.
     safe = fade((road - 7) / 5)
-    for key in ("CK", "DK", "KD"):
+    for key in ("CK", "KD"):
         safe *= fade((np.linalg.norm(xy - lines[key][0, :2], axis=1) - 25) / 6)
+    # D opens east. West of the western curb (x=3735) keep the last
+    # 7 m intact, not the entire 25 m circle around the node.
+    fan = np.linalg.norm(xy - lines["DK"][0, :2], axis=1)
+    safe *= np.maximum(fade((fan - 25) / 6), fade((3728 - x) / 5))
 
     def survey(key):
         line = lines[key]
