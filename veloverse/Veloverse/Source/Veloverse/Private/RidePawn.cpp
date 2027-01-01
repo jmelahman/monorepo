@@ -96,6 +96,19 @@
 
 namespace
 {
+// Inner Sound's settings for Lumen's light probes, which only Medium draws with. The sea takes its
+// rough reflections from them, and past their last grid from the bare sky: a straight line across
+// open water 220 m out. With none (0), both sides use the same diffuse light. At the engine's 100
+// probes a frame, those out on the water were still unlit 8 s into a ride, as dark bands.
+struct FProbeSetting
+{
+	const TCHAR* Name;
+	float Value;
+};
+constexpr FProbeSetting ProbeSettings[] = {
+    {TEXT("r.Lumen.IrradianceFieldGather.MaxRoughnessToEvaluateRoughSpecular"), 0.f},
+    {TEXT("r.Lumen.IrradianceFieldGather.NumProbesToTraceBudget"), 300.f},
+};
 constexpr float LookAhead = 600.f; // cm: the camera looks this far up the road
 constexpr float GradeSpan = 800.f; // cm over which the camera's pitch follows the grade
 // Behind the bike: the camera this far back along the look from a point ChaseAim over the road,
@@ -667,6 +680,26 @@ void ARidePawn::BeginPlay()
 			CaveGrassBoxes.Emplace(this);
 			ALandscapeProxy::AddExclusionBox(CaveGrassBoxes.Last(),
 			    FBox(FVector(-264100, -317300, 2500), FVector(-257700, -314200, 3200)));
+			for (const FProbeSetting& Setting : ProbeSettings) // L_World keeps its own look
+			{
+				IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(Setting.Name);
+				ProbeSettingsBefore.Add(Variable ? Variable->GetFloat() : 0.f);
+				if (Variable)
+				{
+					Variable->Set(Setting.Value, ECVF_SetByGameSetting); // -dpcvars still win, for tests
+				}
+			}
+			// All of the map's ground (11.7 km), or the far islands are bare rings of surf from the
+			// summits. About 1.3 ms of 29 in town at Medium. -RideGroundRadius=METRES for benches.
+			float GroundRadius = 12000.f;
+			FParse::Value(FCommandLine::Get(), TEXT("RideGroundRadius="), GroundRadius);
+			if (UWorldPartitionStreamingSourceComponent* Ground =
+			        FindComponentByClass<UWorldPartitionStreamingSourceComponent>();
+			    Ground && Ground->Shapes.Num() == 1 && GroundRadius > 0.f)
+			{
+				Ground->Shapes[0].Radius = GroundRadius * 100.f;
+				UE_LOG(LogTemp, Display, TEXT("RIDE ground loads to %.0f m"), GroundRadius);
+			}
 		}
 		for (const TSoftObjectPtr<URideTrack>& Other : Track->Routes)
 		{
@@ -1446,6 +1479,14 @@ void ARidePawn::EndPlay(const EEndPlayReason::Type Reason)
 	for (UObject* Key : InnerRoadGrassBoxes)
 		ALandscapeProxy::RemoveExclusionBox(Key);
 	InnerRoadGrassBoxes.Reset();
+	for (int32 i = 0; i < ProbeSettingsBefore.Num(); ++i)
+	{
+		if (IConsoleVariable* Variable = IConsoleManager::Get().FindConsoleVariable(ProbeSettings[i].Name))
+		{
+			Variable->Set(ProbeSettingsBefore[i], ECVF_SetByGameSetting);
+		}
+	}
+	ProbeSettingsBefore.Reset();
 	if (GActiveRidePawn.Get() == this)
 	{
 		GActiveRidePawn.Reset();
