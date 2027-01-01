@@ -340,9 +340,10 @@ class Rock:
         bed = s.surface(xy) - 0.9 + np.maximum(s.river.query(xy)[0] - 4.4, 0) * 1.1
         z = np.where(z > LIP - 4, np.minimum(z, bed), z)  # the river keeps its channel
         points = np.column_stack([xy, z])
-        faces = scan.f if mirror > 0 else scan.f[:, ::-1]
-        tri = scan.tri if mirror > 0 else scan.tri[:, ::-1]
-        # The scan faces -Y and plan y runs south, so the winding is outward as it stands.
+        # The scan faces -Y and the wall faces +d: that alone mirrors the sheet, so an unmirrored
+        # panel is the one to turn. The game culls back faces; Blender hides the mistake.
+        faces = scan.f[:, ::-1] if mirror > 0 else scan.f
+        tri = scan.tri[:, ::-1] if mirror > 0 else scan.tri
         ok = (u[faces] > -1).all(1) & (u[faces] < self.length + 1).all(1)
         ok &= (over[faces] < 11).all(1)
         ok &= (z[faces] > s.ground(xy)[faces] - 1.5).any(1) | ~np.isfinite(xy[faces]).all((1, 2))
@@ -460,6 +461,11 @@ class Rock:
             ok = p["ok"] & ~buried
             normal = normals(p["points"], tri)
             src = scan.src
+            low = p["over"] < 0
+            if low.mean() > 0.5:
+                out = self.site.at(p["u"][low], p["d"][low] + 1) - p["points"][low, :2]
+                if (normal[low, :2] * out).sum(1).mean() < 0:
+                    raise RuntimeError("A cliff panel is inside out; the game would cull it")
             colour = self.colour(p["points"], normal, p["u"], p["d"], p["z"])
             mesh = [p["points"][src], normal[src], scan.uv, colour[src], p["tri"]]
             mesh = keep(mesh, ok)

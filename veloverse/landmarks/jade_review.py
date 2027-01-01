@@ -118,6 +118,9 @@ def stone(name, scan, tint):
     rough = net.math("SUBTRACT", 0.86, net.math("MULTIPLY", wet, 0.55))
     net.link(rough, net.p.inputs["Roughness"])
     net.bump(folder / "N.png")
+    # The game culls back faces, so a sheet laid inside out must show as a hole here too.
+    side = net.nodes.new("ShaderNodeNewGeometry").outputs["Backfacing"]
+    net.link(net.math("SUBTRACT", 1.0, side), net.p.inputs["Alpha"])
     return net.m
 
 
