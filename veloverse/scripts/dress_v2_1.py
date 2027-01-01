@@ -8,9 +8,12 @@ import numpy as np
 import road_mesh
 import shapely
 from make_v2_1 import OUT
+from PIL import Image
+from scipy import ndimage
 from v2_1 import atlas, city, plants
 from v2_1.roads import HALF, SUMMITS, metres, ride_info
-from v2_1.terrain import smooth
+from v2_1.terrain import HALF as ORIGIN
+from v2_1.terrain import SIZE, STEP, smooth
 
 
 def bridges(out, spec, sites):
@@ -84,6 +87,24 @@ def water(out, jade):
     mesh.write(out / "Crater.gltf")
 
 
+def shore_map(out, jade):
+    """shore_dist.png, the sea material's surf and shallows, laid out as make_features'
+    shore_distance: R metres offshore (0..45), G depth (0..6 m). Inland water (the river, the
+    crater lake) reads as open and deep, or it would be all surf."""
+    h = (np.fromfile(out / "height.r16", "<u2").reshape(SIZE, SIZE).astype(float) - 32768) * 0.04
+    offshore = ndimage.distance_transform_edt(h <= 0.3) * STEP
+    inland = ndimage.distance_transform_edt(h > 0.3) * STEP
+    line = shapely.LineString(jade[:, :2])
+    near = np.argwhere(inland < 60)
+    banks = shapely.dwithin(line, shapely.points((near[:, ::-1] - ORIGIN) * STEP), 30)
+    calm = inland >= 60
+    calm[tuple(near[banks].T)] = True
+    shore = np.full((4096, 4096, 3), 255, np.uint8)
+    shore[:SIZE, :SIZE, 0] = np.where(calm, 255, np.clip(offshore / 45 * 255, 0, 255).round())
+    shore[:SIZE, :SIZE, 1] = np.where(calm, 255, np.clip(-h / 6 * 255, 0, 255).round())
+    Image.fromarray(shore).save(out / "shore_dist.png")
+
+
 # Horizontal crown budgets at the fitted heights (reused from live world tree table).
 # Apply after drawing the scale so culling never rerolls the rest of the forest.
 CROWN = plants.CROWN
@@ -151,6 +172,7 @@ def main(out: Path):
     city.write(out, spec)
     jade = np.array(read("jade")["samples"])
     water(out, jade)
+    shore_map(out, jade)
     scatter(out, spec, sites, jade)
     update_rides(info, spec)
     for name, data in [("ride_routes", spec), ("ride_info", info), ("sites", sites)]:

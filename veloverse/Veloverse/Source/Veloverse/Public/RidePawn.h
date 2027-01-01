@@ -695,6 +695,7 @@ private:
 	bool bHeadlightLevelLogged = false;
 	TWeakObjectPtr<USkyLightComponent> SkyLight;
 	TWeakObjectPtr<UExponentialHeightFogComponent> Fog;
+	bool bInnerSound = false; // riding L_World_v2
 	TWeakObjectPtr<class USkyAtmosphereComponent> Atmosphere;
 	float Rayleigh = 0.f, Mie = 0.f, Absorption = 0.f;
 	TWeakObjectPtr<APostProcessVolume> Post;

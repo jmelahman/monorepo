@@ -739,9 +739,10 @@ def sea_material():
     # An OWN source's water is its own copy: the shared one foams along L_World's shore map.
     folder = f"{OWN or FOLDER}/Sea"
     saved = _saved(f"{folder}/M_ClimbSea")
-    if saved is not None:
+    if saved is not None and not INNER_SOUND:
         return saved
-    g = lib.Graph("M_ClimbSea", folder)
+    # Inner Sound's own copy is rebuilt each time, in place: its shore map follows the terrain.
+    g = lib.Graph("M_ClimbSea", folder, in_place=INNER_SOUND)
     tex = lib.texture(
         "T_SeaWaves_N", "normal", source=f"{lib.TEXTURES}/T_SeaWaves_N.png", folder=folder
     )
@@ -955,10 +956,18 @@ def sea(material):
     ox, oy, extent = _landscape_origin(info)
     # The engine plane is 1 m: 4 km of water, or the map and a margin round it.
     metres = max(4000.0, info["size"] * info["spacing"] / 100 * 1.3)
+    thick = 1
+    if INNER_SOUND:
+        # The Crown's summit sees past that edge (5.6 degrees down) into the empty atmosphere. At
+        # 65 km the edge lies above the planet's own horizon from every height on the map.
+        metres = 130000.0
+        # The GPU packs the three scales on one exponent: beside 130000 a 1 rounds to 0, and the
+        # sea's normals break into grain and dark blocks.
+        thick = metres
     actor = lib.mesh_actor(
         unreal.load_asset("/Engine/BasicShapes/Plane"),
         (ox + extent, oy + extent, level),
-        scale=(metres, metres, 1),
+        scale=(metres, metres, thick),
         label="Sea",
         folder="Sea",
     )

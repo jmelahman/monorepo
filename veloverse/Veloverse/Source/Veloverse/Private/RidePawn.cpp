@@ -659,7 +659,8 @@ void ARidePawn::BeginPlay()
 		Routes.Add(Track);
 		if (LevelPackage == TEXT("/Game/World/L_World") || LevelPackage == TEXT("/Game/World_v2/L_World_v2"))
 			BuildVaelCave();
-		if (LevelPackage == TEXT("/Game/World_v2/L_World_v2"))
+		bInnerSound = LevelPackage == TEXT("/Game/World_v2/L_World_v2");
+		if (bInnerSound)
 		{
 			// NS sinter shelf and sightlines. The shared landscape grass map knows nothing
 			// about this fault. Key the one local exclusion to this pawn until EndPlay.
@@ -7600,6 +7601,30 @@ void ARidePawn::ApplyWeather()
 		Fog->SetStartDistance(0.f);
 		Fog->SetFogHeightFalloff(0.02f);
 		Fog->SetVolumetricFogAlbedo(EffD.FogTint);
+		if (bInnerSound)
+		{
+			// The fog takes the sky's average colour, a deep blue, and is opaque at the horizon: a navy
+			// band between the sea and a pale sky. Tint it to the clear sky's own horizon. Under cloud
+			// and at night the average already is the horizon's colour.
+			static const FLinearColor ClearHorizon = []
+			{
+				FVector Tint(7.5f, 5.6f, 3.5f);
+				FString Arg;
+				TArray<FString> Parts;
+				// For captures: -RideFogTint=R,G,B
+				if (FParse::Value(FCommandLine::Get(), TEXT("RideFogTint="), Arg, false)
+					&& Arg.ParseIntoArray(Parts, TEXT(",")) == 3)
+				{
+					Tint = FVector(FCString::Atof(*Parts[0]), FCString::Atof(*Parts[1]), FCString::Atof(*Parts[2]));
+				}
+				return FLinearColor(Tint);
+			}();
+			const FLinearColor Ambient = FMath::Lerp(ClearHorizon, FLinearColor::White, bNight ? 1.f : Thick);
+			if (!Fog->SkyAtmosphereAmbientContributionColorScale.Equals(Ambient, 1e-3f))
+			{
+				Fog->SetSkyAtmosphereAmbientContributionColorScale(Ambient);
+			}
+		}
 		const Veloverse::FHeightFogLayer MistLayer = Veloverse::MistLayerFor(
 		    RiderPos.X, RiderPos.Y, CurrentMap().Id, MistAmount, Cloud, ValleyMistOpt != 0, bFrost);
 		// The second fog's height is from the fog actor's.
