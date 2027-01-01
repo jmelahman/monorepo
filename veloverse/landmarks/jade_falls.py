@@ -12,13 +12,13 @@ import sys
 from itertools import pairwise
 from pathlib import Path
 
-import numpy as np
-from scipy import ndimage as nd
-from scipy.interpolate import RegularGridInterpolator
-from scipy.spatial import cKDTree
+import numpy as np  # ty: ignore[unresolved-import]
+from scipy import ndimage as nd  # ty: ignore[unresolved-import]
+from scipy.interpolate import RegularGridInterpolator  # ty: ignore[unresolved-import]
+from scipy.spatial import cKDTree  # ty: ignore[unresolved-import]
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from v2_1 import falls
+from v2_1 import falls  # ty: ignore[unresolved-import]
 
 LIP = falls.LIP
 ROAD_CLEAR = 6.0  # metres from a road's centre line to the nearest rock

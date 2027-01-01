@@ -3,9 +3,9 @@
 import sys
 from pathlib import Path
 
-import numpy as np
-from PIL import Image
-from scipy import ndimage as nd
+import numpy as np  # ty: ignore[unresolved-import]
+from PIL import Image  # ty: ignore[unresolved-import]
+from scipy import ndimage as nd  # ty: ignore[unresolved-import]
 
 RNG = np.random.default_rng(92)
 
