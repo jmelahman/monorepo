@@ -45,7 +45,10 @@ for step in "$@"; do
 		shoot chase_near:1385 -RideView=2
 		shoot chase_approach:1290 -RideView=2
 		shoot rider_near:1385
-		shoot wide:1385 -RideDrone=-24.66,-305.31,60.6,0,-356,88,-24.66,-305.31,60.6,0,-356,88
+		# Standing on the road: from the junction 30 m off, and 150 m down the southern road.
+		shoot junction:1385 -RideDrone=-28,-313,61,0,-362,86,-28,-313,61,0,-362,86
+		shoot approach:1385 -RideDrone=-36,-208,62,-6,-366,92,-36,-208,62,-6,-366,92
+		shoot wide:1385 -RideDrone=150,-60,110,20,-370,92,150,-60,110,20,-370,92
 		shoot far:1385 -RideDrone="${JADE_FAR:-0,644,75,0,-356,92,0,644,75,0,-356,92}"
 		;;
 	clip) OC_FRAMES=300 OC_SETTLE=6 shoot clip:1330 -RideView=2 ;;

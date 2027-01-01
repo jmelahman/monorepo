@@ -39,6 +39,10 @@ LEDGES = (
 )
 
 
+DIP = 0.11  # slope of the bedding along the wall
+BEDS = (24.0, 52.0, 74.0)  # the beds' ledges, metres up at the fall
+
+
 def smooth(t):
     t = np.clip(t, 0, 1)
     return t * t * (3 - 2 * t)
@@ -70,8 +74,9 @@ class Site:
         jade = json.loads((source / "jade.json").read_text())["samples"]
         river = np.array(jade)
         self.pool = river[np.argmin(np.diff(river[:, 2])) + 1, :3]
-        above = river[river[:, 2] > self.pool[2] + 80, :2] - self.pool[:2]
-        self.river = cKDTree(np.vstack([above, -FLOW * (falls.SETBACK - 3)]))
+        above = river[river[:, 2] > self.pool[2] + 80, :3] - self.pool
+        above = np.vstack([above, [*(-FLOW * (falls.SETBACK - 3)), LIP]])
+        self.river, self.level = cKDTree(above[:, :2]), above[:, 2]
         axis = (np.arange(n) - (n - 1) / 2) * step
         i, j = (np.flatnonzero(abs(axis - c) < 420) for c in self.pool[:2])
         land = (height[np.ix_(j, i)].astype(float) - 32768) * 0.04 - self.pool[2]
@@ -93,6 +98,10 @@ class Site:
         bank = abs(u - self.lip_u)
         notch = LIP - 0.7 + np.maximum(bank - 4.2, 0) * 0.9
         rim = np.where(bank < 16, np.maximum(rim, np.minimum(notch, LIP + 2.2)), rim)
+        # A rib of rock holds the river in where it runs close behind the western rim.
+        close = self.river.query(behind)[0] < 14
+        rim = np.where(close & (bank > 7), np.maximum(rim, self.surface(behind) + 2.2), rim)
+        rim = nd.gaussian_filter1d(rim, 1.5)
         self.rim = np.minimum(rim, notch + np.maximum(bank - 9, 0) * 2)
         self.reach = cKDTree(self.roads[:, :2]).query(foot)[0] - ROAD_CLEAR
         self.toe = self.ground(foot + out * 2)
@@ -120,6 +129,12 @@ class Site:
         nearest = self.river.data[self.river.query(mid)[1]]
         bend = ((nearest - mid) @ ACROSS) * smooth((np.asarray(back) - 15) / 7)
         return mid + ACROSS * bend[..., None]
+
+    def surface(self, xy):
+        """The river's own level at the nearest point of its course."""
+        gap, k = self.river.query(xy, k=2)
+        share = gap[..., ::-1] / np.maximum(gap.sum(-1, keepdims=True), 1e-6)
+        return (self.level[k] * share).sum(-1)
 
     def along(self, values, u):
         return np.interp(u, np.arange(len(values)), values)
@@ -240,21 +255,38 @@ class Rock:
         self.site, self.rng, self.noise = site, np.random.default_rng(seed), Noise(seed)
         self.granite, self.boulder = (Scan(scans / f"{n}.npz") for n in (GRANITE, BOULDER))
         self.length = len(site.wall) - 1
+        self.slabs = []  # for each bed: where a face starts, its offset, its turn, its cleft
+        for _ in range(len(BEDS) + 1):
+            at = np.cumsum(np.r_[self.rng.uniform(-12, 0), self.rng.uniform(13, 34, 30)])
+            at = at[at < self.length + 40]
+            n = len(at)
+            deep = self.rng.choice([0.8, 2.4, 3.9], n)
+            turn = self.rng.uniform(-0.16, 0.16, n)
+            self.slabs.append(np.column_stack([at, self.rng.uniform(-2, 1.8, n), turn, deep]))
 
     def face(self, u, z):
         """How far out the cliff's own mass stands, before the scans' relief."""
         s = self.site
         batter = np.maximum(s.along(s.wall[:, 2], u), 0)
         rim = np.maximum(s.along(s.rim, u), 12)
-        wander = self.noise(u, 0, 3.0, size=60) * 7
-        t = np.clip(z / rim, 0, 1)
-        # Three benches step back toward the rim; the risers between them stand near vertical.
-        steps = np.array([0.17, 0.42, 0.68])
-        stair = sum(smooth((t * rim - wander - c * rim) / 3.5) for c in steps) / 3
-        d = -batter * (0.25 * t + 0.75 * stair) - 1.2
-        d = d + self.noise(u, z * 0.3, 11.0, size=34) * 2.3 + self.noise(u, z, 5.0, size=15) * 0.9
-        # Behind the fall: a hollow under the lip, and the two ledges that break the water.
+        # One bedding runs through the whole cliff, dipping to the east; the ledges follow it.
         v = u - s.lip_u
+        bed = z + DIP * v + self.noise(u, 0, 3.0, size=90) * 2.5
+        t = np.clip(z / rim, 0, 1)
+        level = np.array([bed - q for q in BEDS])
+        stair = sum(smooth(q / 1.6) * w for q, w in zip(level, (0.3, 0.42, 0.28), strict=True))
+        d = -batter * (0.3 * t + 0.7 * stair) - 1.2
+        # Joints cut each bed into a few broad faces, every one at its own depth and angle.
+        step = sum(
+            self.joints(u + du, z, bed + dz)
+            for du, dz in ((-1.1, -0.8), (-0.4, 0.3), (0.4, 0.8), (1.1, -0.3))
+        )
+        clear = smooth((abs(v) - 7) / 5)  # the water keeps the rock it breaks on
+        d = d + step / 4 * clear
+        # A shaded undercut beneath each ledge.
+        d -= sum(1.7 * np.exp(-(((q + 2.2) / 1.5) ** 2)) for q in level) * clear
+        d = d + self.noise(u, z * 0.3, 11.0, size=34) * 1.3 + self.noise(u, z, 5.0, size=15) * 0.5
+        # Behind the fall: a hollow under the lip, and the two ledges that break the water.
         d -= 2.2 * smooth((15 - abs(v)) / 8) * smooth((z - 40) / 10) * smooth((LIP - 8 - z) / 9)
         d += 1.2 * smooth((7 - abs(v)) / 4) * smooth((z - LIP + 9) / 6)
         for at, width, top, out, deep in LEDGES:
@@ -269,7 +301,19 @@ class Rock:
             d -= 9 * smooth((14 - end) / 14) ** 1.5
         return d
 
-    def place(self, u0, z0, size, mirror, roll, depth=0.0):
+    def joints(self, u, z, bed):
+        """How far the broad faces between joints stand out, less the clefts at their edges."""
+        tier, out = sum((bed > q).astype(int) for q in BEDS), np.zeros(np.broadcast(u, z).shape)
+        for k, slabs in enumerate(self.slabs):
+            i = np.clip(np.searchsorted(slabs[:, 0], u, side="right") - 1, 0, len(slabs) - 2)
+            left, right = slabs[i, 0], slabs[i + 1, 0]
+            lean = self.noise(z * 0.5, k * 9.0, 2.0, size=20) * 1.2
+            gap = np.minimum(abs(u - left + lean), abs(right - u - lean))
+            face = slabs[i, 1] + (u - (left + right) / 2) * slabs[i, 2]
+            out = np.where(tier == k, face - slabs[i, 3] * np.exp(-((gap / 1.9) ** 2)), out)
+        return out
+
+    def place(self, u0, z0, size, mirror, roll, depth=0.0, rough=0.85):
         """One scan panel, bent round the wall and rolled back over the rim."""
         s, scan = self.site, self.granite
         v = scan.v - [1.85, 1.0, 6.2]
@@ -280,7 +324,7 @@ class Rock:
         z = (v[:, 0] * sn + v[:, 2] * c) * size + z0
         relief = -v[:, 1] * size
         u = u0 + x
-        d = self.face(u, z) + relief * 0.85 + depth
+        d = self.face(u, z) + relief * rough + depth
         d -= 4.5 * (1 - smooth(edge / 1.9)) ** 1.5  # the sheet's border sinks into the mass
         # Never closer to a road than its verge.
         room = s.along(s.reach, np.clip(u, 0, self.length)) - 0.5
@@ -293,7 +337,7 @@ class Rock:
         z = np.where(over > 0, rim * (1 - t) + lid * t + np.minimum(over, 1.0) * (1 - t), z)
         d = np.where(over > 0, d - over * (0.35 + 0.65 * t), d)
         xy = s.at(u, d)
-        bed = LIP - 0.9 + np.maximum(s.river.query(xy)[0] - 4.4, 0) * 1.1
+        bed = s.surface(xy) - 0.9 + np.maximum(s.river.query(xy)[0] - 4.4, 0) * 1.1
         z = np.where(z > LIP - 4, np.minimum(z, bed), z)  # the river keeps its channel
         points = np.column_stack([xy, z])
         faces = scan.f if mirror > 0 else scan.f[:, ::-1]
@@ -305,26 +349,29 @@ class Rock:
         return dict(points=points, faces=faces, tri=tri, ok=ok, u=u, d=d, z=z, over=over, scan=scan)
 
     def panels(self):
-        """Rows of overlapping panels from the toe to the rim."""
+        """Broad sheets carry the big faces; smaller broken rock fills in between them."""
         rng, s, out = self.rng, self.site, []
-        row, z = 0, -2.0
-        while z < LIP + 12:
-            u = rng.uniform(-4, 12) + (row % 2) * 9
-            while u < self.length + 6:
-                size = rng.uniform(1.0, 1.5)
-                k = np.clip(u, 0, self.length)
-                toe, rim = s.along(s.toe, k), s.along(s.rim, k)
-                if z > toe - 10 and z < rim + 9:
-                    jitter = rng.uniform(-3, 3)
-                    roll = np.radians(rng.uniform(-5, 5))
-                    out.append(
-                        self.place(
-                            u, z + jitter, size, rng.choice([-1, 1]), roll, rng.uniform(-1.2, 0.8)
-                        )
-                    )
-                u += rng.uniform(11, 15) * size
-            z += 12.5
-            row += 1
+        tilt = np.arctan(DIP)
+        for low, size, step, rough, depth in (
+            (4.0, 2.3, 17.0, 0.42, 0.5),
+            (-2.0, 1.15, 12.5, 0.8, -1.5),
+        ):
+            row, z = 0, low
+            while z < LIP + 12:
+                u = rng.uniform(-4, 12) + (row % 2) * 9
+                while u < self.length + 6:
+                    big = size * np.exp(rng.normal(0, 0.24))
+                    k = np.clip(u, 0, self.length)
+                    toe, rim = s.along(s.toe, k), s.along(s.rim, k)
+                    if z > toe - 10 and z < rim + 9:
+                        roll = -tilt + np.radians(rng.normal(0, 4 if size > 2 else 9))
+                        mirror = rng.choice([-1, 1])
+                        shift = z + rng.uniform(-4, 4)
+                        sink = depth + rng.uniform(-0.9, 0.7)
+                        out.append(self.place(u, shift, big, mirror, roll, sink, rough))
+                    u += rng.uniform(8, 11) * big
+                z += step
+                row += 1
         return out
 
     def exposed(self):
@@ -367,7 +414,7 @@ class Rock:
         light = np.zeros(len(u))
         for radius, share in ((3, 0.45), (9, 0.55)):
             level = nd.map_coordinates(self.blur[radius], [i, j], order=1)
-            light += share * smooth(1 - (level - d - 0.3) / (radius * 0.55))
+            light += share * smooth(1 - (level - d - 0.3) / (radius * 0.42))
         streak = noise(u * 5, z * 0.22, 2.0, size=10) + 0.6 * noise(u * 13, z * 0.4, 4.0, size=10)
         # Wet where the traced water runs, and wider below each place where it breaks.
         near = cKDTree(self.water[:, :3]).query(points)[0]
@@ -425,14 +472,17 @@ class Rock:
     def bed(self):
         """The river's rock channel behind the lip, under the kit's own stretch of water."""
         back, side = np.meshgrid(
-            np.arange(falls.SETBACK + 0.3, 34, 0.7), np.arange(-11, 11.1, 0.7), indexing="ij"
+            np.arange(falls.SETBACK + 0.3, falls.FEEDER + 10, 0.7),
+            np.arange(-11, 11.1, 0.7),
+            indexing="ij",
         )
         xy = self.site.course(back) + ACROSS * side[..., None]
-        z = LIP - 1.0 + np.maximum(abs(side) - 3.9, 0) * 0.62
+        level = self.site.surface(self.site.course(back))
+        z = level - 1.0 + np.maximum(abs(side) - 3.9, 0) * 0.62
         z += 0.35 * self.noise(*np.moveaxis(xy, -1, 0), size=4) - 0.5 * smooth((16 - back) / 3)
         # It dives into the cliff before it could stand out past the rim.
         out = self.site.local(xy.reshape(-1, 2))[1].reshape(z.shape)
-        z = np.minimum(z, LIP + 1.9) - 5 * smooth((out + 6.5) / 3) * smooth((abs(side) - 4) / 2)
+        z = np.minimum(z, level + 1.9) - 5 * smooth((out + 6.5) / 3) * smooth((abs(side) - 4) / 2)
         points = np.column_stack([xy.reshape(-1, 2), z.ravel()])
         n, m = back.shape
         ids = np.arange(n * m).reshape(n, m)
@@ -462,7 +512,7 @@ class Rock:
         flat = scan.v[:, [0, 2]]
         rim = cKDTree(flat[scan.border]).query(flat)[0]
         taken = []
-        for x, y in rng.uniform(-150, 150, (6000, 2)) * [1, 1.1]:
+        for x, y in rng.uniform((-170, -250), (290, 55), (9000, 2)):
             here = np.array([x, y])
             (u,), (d,) = s.local(here[None])
             if 8 < u < self.length - 8 and -16 < d < 3:
@@ -471,12 +521,24 @@ class Rock:
                 continue
             if y > 0 and abs(here @ ACROSS) < 11:
                 continue  # the outflow
+            far = max((x - 85) / 190, (-x - 90) / 90, 0)
+            if self.noise(np.array([x]), y, 40.0, size=55)[0] * 0.7 < far - 0.35:
+                continue  # ribs of rock with turf between them, fewer farther out
             step = np.array([[2, 0], [-2, 0], [0, 2], [0, -2]])
             e, w, so, n = s.ground(here + step)
             fall = -np.array([e - w, so - n]) / 4
             slope = np.hypot(*fall)
-            size = rng.uniform(0.8, 1.35) * min(slope, 1.2)
-            if not slope > 0.72 or any(np.hypot(*(here - q)) < 5.5 * (size + z) for *q, z in taken):
+            size = rng.choice([0.7, 1.1, 1.9], p=[0.2, 0.35, 0.45]) * rng.uniform(0.8, 1.25)
+            size *= min(slope, 1.15)
+            clear = roads.query(here)[0] > 7 + 6 * size
+            # Only where the ground is near enough a plane for the sheet to lie down on it.
+            ring = np.arange(8) * np.pi / 4
+            ring = np.column_stack([np.cos(ring), np.sin(ring)]) * 5 * size
+            bend = abs(s.ground(here + ring) - s.ground(here[None]) + ring @ fall).max()
+            clear &= bend < 3.5 + 1.5 * size
+            if not (clear and 0.72 < slope < 1.9) or any(
+                np.hypot(*(here - q)) < 4.6 * (size + z) for *q, z in taken
+            ):
                 continue
             taken.append((x, y, size))
             down = fall / slope
@@ -492,13 +554,18 @@ class Rock:
             out = -v[:, 1] * size * 0.9 - 3 * (1 - smooth(rim * size / 1.8)) ** 1.5 + 0.3
             out -= 6 * smooth((9 - roads.query(xy)[0]) / 2)
             points = np.column_stack([xy, s.ground(xy)]) + normal * out[:, None]
+            # The ground may bend away under the sheet: hold its border below the real surface.
+            above = points[:, 2] - s.ground(points[:, :2])
+            border = 1 - smooth(rim * size / 2.6)
+            points[:, 2] -= border * np.maximum(above + 1.5, 0)
+            above = points[:, 2] - s.ground(points[:, :2])
             flip = mirror < 0
             faces = scan.f[:, ::-1] if flip else scan.f
             tri = scan.tri[:, ::-1] if flip else scan.tri
             n = normals(points, faces)
             if (n @ normal).mean() < 0:
                 n, faces, tri = -n, faces[:, ::-1], tri[:, ::-1]
-            seen = (out > -0.6)[faces].any(1)
+            seen = (above > -1.2)[faces].any(1)
             moss = smooth((n[:, 2] * 1.1 + 0.6 * self.noise(*points.T, size=5) - 0.55) / 0.5) * 0.6
             seep = 0.5 * smooth((self.noise(a * 3, b * 0.3, x, size=10) - 0.5) / 0.3)
             light = 0.4 + 0.6 * smooth((out + 0.5) / 1.6)
@@ -541,6 +608,12 @@ class Rock:
             if not np.isfinite(ground) or ground > 34 or np.ptp(ring) > 2.4 * size:
                 continue  # too steep for a stone to rest
             soup.add(*self.stone(scan, (x, y, ground), size, sink))
+        for back in rng.uniform(17, falls.FEEDER - 2, 46):  # the upper cascade breaks over blocks
+            lane = rng.choice([-1, 1]) * rng.uniform(1.2, 5.6)
+            x, y = s.course(np.array([back]))[0] + ACROSS * lane
+            size = rng.uniform(0.4, 0.75) * (1 + 0.5 * (abs(lane) > 3.6))
+            base = float(s.surface(np.array([[x, y]]))[0]) - 0.9
+            soup.add(*self.stone(scan, (x, y, base), size, 0.2, wet=0.9))
         for at, width, top, _, _ in LEDGES:
             for _ in range(7):
                 u = s.stream(top)[0] + at + rng.uniform(-1, 1) * width * 0.9
@@ -697,21 +770,34 @@ class Water:
         ]:
             u = s.lip_u + at
             us = np.linspace(u - width, u + width, 7)
-            top = float(s.along(s.rim, u)) - 0.3
+            top = min(float(s.along(s.rim, u)) - 0.3, LIP + 3)
             threads = [self.trickle(k, top, float(s.along(s.toe, u)) - 1) for k in us]
             soup.add(*self.sheet(threads, density, flow=0.8, u0=rng.uniform(0, 1)))
         return soup.merged()
 
+    @staticmethod
+    def half(back):
+        """Half the river's width: squeezed through the upper cascade, full at the ribbon."""
+        squeeze = smooth((back - 15) / 5) * smooth((falls.FEEDER - back) / 7)
+        return 5.0 + 1.5 * smooth((back - falls.FEEDER) / 5) - 1.5 * squeeze
+
     def feeder(self):
         """The river's last metres, over the lip's own channel to the edge."""
-        n = 26
+        n = 64
         back = np.linspace(falls.FEEDER + 6, falls.SETBACK - 0.5, n)
-        side = np.linspace(-1, 1, 13) * (5.3 + 1.2 * smooth((back - 17) / 6))[:, None]
+        side = np.linspace(-1, 1, 13) * self.half(back)[:, None]
         points = self.site.course(back)[:, None] + ACROSS * side[..., None]
         # Down from the ribbon's own level and slope, in a short rapid to the lip.
-        z = LIP + 0.03 + 0.036 * (back - falls.SETBACK) + 0.48 * smooth((back - 13.5) / 6)
+        level = self.site.surface(self.site.course(back))
+        # The upper cascade drops in short steps.
+        drop = (level - LIP) / 2.6
+        stepped = np.floor(drop) + smooth((drop % 1 - 0.45) / 0.5)
+        steep = smooth(abs(np.gradient(level, back)) / 0.3 - 0.3)
+        z = level + (stepped - drop) * 2.6 * 0.55 * steep + 0.03
         z = z - 0.25 * smooth((falls.SETBACK + 2.5 - back) / 3)
-        z = z[:, None] + 0.05 * self.noise(points[..., 0], points[..., 1], 0, size=2.0)
+        z = z[:, None] + (0.05 + 0.3 * steep[:, None]) * self.noise(
+            points[..., 0], points[..., 1], 0, size=2.0
+        )
         points = np.concatenate([points, z[..., None]], -1).reshape(-1, 3)
         ids = np.arange(n * 13).reshape(n, 13)
         a, b, c, d = ids[:-1, :-1], ids[1:, :-1], ids[1:, 1:], ids[:-1, 1:]
@@ -720,7 +806,10 @@ class Water:
         if normal[:, 2].mean() < 0:
             normal, faces = -normal, faces[:, ::-1]
         run = (falls.FEEDER + 6 - back)[:, None]
-        foam = smooth((run - 5) / 8) * 0.62 + 0.15
+        foam = np.maximum(
+            smooth((run - 30) / 6) * 0.62 + 0.15,
+            (0.72 + 0.2 * (drop % 1))[:, None] * steep[:, None],
+        )
         uv = np.stack(np.broadcast_arrays(points.reshape(n, 13, 3)[..., 0] / 6, run / 4), -1)
         colour = np.stack(np.broadcast_arrays(foam, 1.0, 1.0, 1.0 + run * 0), -1)
         colour = np.broadcast_to(colour, (n, 13, 4)).reshape(-1, 4)

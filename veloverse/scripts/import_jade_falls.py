@@ -293,6 +293,11 @@ def place(lib, site):
         actor = lib.mesh_actor(mesh, tuple(pool), label=name, folder="Features/Landmarks")
         actor.set_editor_property("is_spatially_loaded", False)
         part = actor.static_mesh_component
+        if name in ROCK:
+            # Open scan sheets make a false distance field: with it, Lumen's probes count as
+            # buried and the shaded face renders black. COLOR_0's light channel is its occlusion.
+            part.set_editor_property("affect_distance_field_lighting", False)
+            part.set_editor_property("affect_dynamic_indirect_lighting", False)
         if name in WATER:
             actor.set_actor_enable_collision(False)
             part.set_cast_shadow(False)

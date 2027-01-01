@@ -27,7 +27,10 @@ def test_channel_keeps_the_anchor_and_only_narrows_upstream():
     assert np.array_equal(out[1901:], river[1901:])  # pool and everything below it
     assert np.allclose(out[1900, :3], river[1900, :3])
     assert out[:1901, 3].max() <= 9
-    assert np.array_equal(out[:, 1:3], river[:, 1:3])
+    assert np.array_equal(out[:, 1], river[:, 1])
+    lift = out[:1901, 2] - river[:1901, 2]
+    assert lift.min() >= 0 and falls.RISE - 2 < lift.max() <= falls.RISE
+    assert (np.diff(out[:1901, 2]) <= 1e-9).all()  # the river still only runs downhill
 
 
 def test_headland_backs_the_lip_without_touching_roads_or_pool():
