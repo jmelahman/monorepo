@@ -1,5 +1,6 @@
 """Small checks of the Phase 1 inputs; no build or live world required."""
 
+import json
 import shlex
 from pathlib import Path
 
@@ -55,7 +56,7 @@ def test_v2_bridge_fits_deck_in_both_directions(tmp_path):
     dress = pytest.importorskip("dress_v2_1")
     x = np.arange(-30, 31, dtype=float)
     line = np.column_stack((x, x**2 / 300, x * 0.005))
-    road = dict(key="CR", xyz=line.tolist())
+    road = dict(key="CR", xyz=line.tolist(), cross_slope=[0.0] * len(line))
     spec = dict(network=dict(roads=[road]), routes={"All coast": line[::-1].tolist()})
     site = dict(asset="StoneRiver", link="CR", xyz=line[30], span_m=20)
     dress.bridges(tmp_path, spec, dict(bridges=[site]))
@@ -69,6 +70,34 @@ def test_v2_bridge_fits_deck_in_both_directions(tmp_path):
     distance = roads.along(np.vstack((fitted, fitted[0])))[-1]
     assert info["rides"][0]["km"] == pytest.approx(distance / 1000)
     assert len(list(tmp_path.glob("approach_CR_*.gltf"))) == 2
+
+
+def test_road_ends_meet_their_junction_pads(monkeypatch, tmp_path):
+    h, _, _, lake, *_ = atlas.field()
+    net, lines = roads.fit(h, lake)
+    drawn = {}
+    monkeypatch.setattr(
+        roads.road_mesh.gltf_writer.Mesh,
+        "write",
+        lambda mesh, path: drawn.__setitem__(path.stem, np.array(mesh.part("Road").positions)),
+    )
+    roads.write(net, lines, tmp_path, {})
+    assert {f"road_pad_{n}" for n in net.pads} == set(
+        json.loads((tmp_path / "pads.json").read_text())
+    )
+    checked = 0
+    for key, e in zip(lines, net.edges.values(), strict=True):
+        pieces = [drawn[f"road_{key}_{i}"] for i in range(len(drawn)) if f"road_{key}_{i}" in drawn]
+        for node, row in ((e.a, pieces[0][:4]), (e.b, pieces[-1][-4:])):
+            if node not in net.pads:
+                continue
+            pad = drawn[f"road_pad_{node}"]
+            for corner in row[1:3]:  # the tarmac's two edges; the outer two are the skirt
+                near = pad[np.linalg.norm(pad[:, :2] - corner[:2], axis=1) < 5]
+                assert len(near), (key, node)  # no gap in plan
+                assert abs(near[:, 2] - corner[2]).min() < 0.5, (key, node)  # cm: no lip
+                checked += 1
+    assert checked > 60
 
 
 def test_ride_measurements_use_plan_distance_and_wrap_only_laps():

@@ -1,5 +1,7 @@
 """Fit the Road Book to relief, then use the hub's metre sampling, junction planes and pads."""
 
+import json
+
 import numpy as np
 import road_mesh
 import road_network
@@ -30,6 +32,7 @@ RIDES = {
 }
 SUMMITS = {"MU": "Crown Summit", "NQ": "Caldera Rim"}
 HALF = 2.25
+EASE = 12.0  # m of road over which it tilts into a junction's plane
 
 
 def metres(p):
@@ -271,23 +274,59 @@ def runs(mask):
     return np.flatnonzero(np.diff(np.r_[False, mask, False])).reshape(-1, 2)
 
 
+def mouth_slopes(net, e):
+    """The cross-slope at each point of edge `e` (rise per metre towards road_mesh's `side`): the
+    junction's own plane at a mouth, easing out over EASE, so the road's edges meet the pad's."""
+    lo, hi = e.span()
+    s = np.arange(len(e.xyz), dtype=float)
+    ahead = np.gradient(e.xyz[:, :2], axis=0)
+    # One-sided at the mouths, as road_mesh has it where a road ends.
+    ahead[lo] = e.xyz[lo + 1, :2] - e.xyz[lo, :2]
+    ahead[hi] = e.xyz[hi, :2] - e.xyz[hi - 1, :2]
+    ahead /= np.linalg.norm(ahead, axis=1)[:, None]
+    slope = np.zeros(len(s))
+    for node, at in ((e.a, lo), (e.b, hi)):
+        if node in net.planes:
+            _, gx, gy = net.planes[node]
+            near = road_network.smoothstep(EASE, 0.0, abs(s - at))
+            slope += near * (gx * ahead[:, 1] - gy * ahead[:, 0])
+    return slope
+
+
 def write(net, lines, out, decks):
     for key, e in zip(lines, net.edges.values(), strict=True):
         lo, hi = e.span()
+        # road_mesh lays the tarmac 2 cm under the line it is given.
+        centre = e.xyz[lo : hi + 1] * 100 + (0, 0, 2)
+        slope = mouth_slopes(net, e)[lo : hi + 1]
         for i, piece in enumerate(
-            road_mesh.road_pieces(e.xyz[lo : hi + 1] * 100, HALF * 100, piece=1000)
+            road_mesh.road_pieces(centre, HALF * 100, piece=1000, cross_slope=slope)
         ):
             piece.write(out / f"road_{key}_{i}.gltf")
+    painted = []
     for node in net.pads:
-        net.pad_mesh(node, HALF, [0.3] * len(net.mouths[node]), bank=0).write(
-            out / f"road_pad_{node}.gltf"
+        stem = f"road_pad_{node}"
+        # Worn and lined as the roads are (road_pieces' default wear is 1).
+        net.pad_mesh(node, HALF, [1.0] * len(net.mouths[node]), bank=0, lines=True).write(
+            out / f"{stem}.gltf"
         )
+        painted.append(stem)
+    # climb_world.roads builds these without Nanite, which breaks their painted lines.
+    (out / "pads.json").write_text(json.dumps(painted))
     roads = []
     turns = []
     for i, (key, e) in enumerate(zip(lines, net.edges.values(), strict=True)):
         lo, hi = e.span()
         roads.append(
-            dict(id=i, key=key, islands=[], a=e.a, b=e.b, xyz=e.xyz[lo : hi + 1].round(5).tolist())
+            dict(
+                id=i,
+                key=key,
+                islands=[],
+                a=e.a,
+                b=e.b,
+                xyz=e.xyz[lo : hi + 1].round(5).tolist(),
+                cross_slope=mouth_slopes(net, e)[lo : hi + 1].round(5).tolist(),
+            )
         )
     for node in net.nodes:
         for i, ei in net.incident(node):

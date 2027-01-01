@@ -11,7 +11,7 @@ from make_v2_1 import OUT
 from PIL import Image
 from scipy import ndimage
 from v2_1 import atlas, city, plants
-from v2_1.roads import HALF, SUMMITS, metres, ride_info
+from v2_1.roads import EASE, HALF, SUMMITS, metres, ride_info
 from v2_1.terrain import HALF as ORIGIN
 from v2_1.terrain import SIZE, STEP, smooth
 
@@ -45,8 +45,16 @@ def bridges(out, spec, sites):
             route[:] = p.round(5).tolist()
         line[i - n : i + n + 1] = pivot + np.arange(-n, n + 1)[:, None] * axis
         road["xyz"] = line.tolist()
-        for j, part in enumerate([line[: i - n + 1], line[i + n :]]):
-            for k, mesh in enumerate(road_mesh.road_pieces(part * 100, HALF * 100, piece=1000)):
+        # road_mesh lays the tarmac 2 cm under its line: the deck's height (inner_sound.place seats
+        # the bridge 2 cm down). Up to its line away from the deck, to meet the junction's pad.
+        off_deck = np.maximum(abs(np.arange(len(line)) - i) - n, 0)
+        ribbon = line * 100 + np.outer(2 * smooth(off_deck / EASE), (0, 0, 1))
+        tilt = np.array(road["cross_slope"])
+        for j, part in enumerate([slice(0, i - n + 1), slice(i + n, None)]):
+            pieces = road_mesh.road_pieces(
+                ribbon[part], HALF * 100, piece=1000, cross_slope=tilt[part]
+            )
+            for k, mesh in enumerate(pieces):
                 mesh.write(out / f"approach_{key}_{j}_{k}.gltf")
     spec["island"] = spec["routes"]["All coast"]
 
