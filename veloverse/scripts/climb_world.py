@@ -652,6 +652,9 @@ def roads(material, path=None, trail=None):
             editor.set_nanite_settings(mesh, nanite, True)
             assets.save_loaded_asset(mesh, False)
         actor = lib.mesh_actor(mesh, label=stem, folder="Road", materials={0: surface})
+        # Hundreds of metres long, a piece's distance field has steps of 4-7 m, which bury Medium's
+        # light probes beside it: the rock by the Inner Sound falls went dark blue.
+        actor.static_mesh_component.set_editor_property("affect_distance_field_lighting", False)
         if path is not None:
             # The world's road stands on an earth bank (road_mesh.section): cast, the low sun
             # laid the tarmac's shadow down the bank's far side as a dark stripe.

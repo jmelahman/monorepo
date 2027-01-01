@@ -54,7 +54,8 @@ for step in "$@"; do
 		shoot wide:1385 -RideDrone=150,-60,110,20,-370,92,150,-60,110,20,-370,92
 		shoot far:1385 -RideDrone="${JADE_FAR:-0,644,75,0,-356,92,0,644,75,0,-356,92}"
 		;;
-	clip) OC_FRAMES=300 OC_SETTLE=6 shoot clip:1330 -RideView=2 ;;
+	# At true speed: local.env holds rides to 5 frames a second.
+	clip) OC_FRAMES=300 OC_SETTLE=6 shoot clip:1330 -RideView=2 -Benchmark -FPS=30 ;;
 	*)
 		echo "jade_job: unknown step $step" >&2
 		exit 2

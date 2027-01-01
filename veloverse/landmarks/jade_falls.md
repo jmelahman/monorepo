@@ -12,7 +12,15 @@ The Vael/Jade fall of `L_World_v2`, modelled 1:1 in metres. It replaces the stre
   valley wall. No ground under a road moves. Change it and both the land and the kit are stale.
 - **Rock** (`JadeRock1`–`5`): an amphitheatre of Granite Cliff scans with Tundra Boulder talus,
   Nanite. Level beds and a few broad slabs carry the scans, with dark clefts between them;
-  outcrops run out into both hillsides. The nearest rock is 6.1 m from a road's centre line.
+  outcrops run out into both hillsides. The nearest rock is 6.5 m from a road's centre line.
+  Close up, the scans' 8K texture is stretched too far to hold detail, so the material adds a
+  fine grain walked over the granite atlas. `place()` forces the rock's texture mips, because the
+  streamer judges them by UV0 alone and would load too few.
+- **Light at Medium:** its probes trace Lumen's distance field, where a mesh gets at most 128
+  steps a side. A mesh hundreds of metres long fills the air beside it, the probes there count as
+  hidden, and the rock turns dark blue. So the rock, the river ribbons and the road pieces stay
+  out of the field (`out_of_field()`, `climb_world.roads()`). Keep any other very long mesh near
+  the cliff out too. High and up use screen probes and never showed it.
 - **Winding:** the game culls back faces and Blender does not, so an inside-out panel looks right
   in Blender and is a hole (and black shade) in the game. `jade_falls.py` refuses one, and
   `jade_review.py` culls as the game does.
