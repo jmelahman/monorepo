@@ -3,7 +3,7 @@
 import pytest
 
 np = pytest.importorskip("numpy")
-pytest.importorskip("scipy")
+ndimage = pytest.importorskip("scipy.ndimage")
 pytest.importorskip("shapely")
 
 from v2_1 import falls, terrain  # noqa: E402
@@ -53,6 +53,8 @@ def test_headland_backs_the_lip_without_touching_roads_or_pool():
     assert (h <= before)[np.hypot(xx, yy) < 8].all()
     near = river[(river[:, 1] < -30) & (river[:, 1] > -200)][:-9]
     assert (near[:, 2] - h[at(near)]).max() < 8  # the river no longer hangs in the air
+    yy, xx = near[:, 1] / STEP + 300, near[:, 0] / STEP + 300
+    assert (ndimage.map_coordinates(h, [yy, xx], order=1) < near[:, 2]).all()  # nor is buried
 
 
 def test_cliff_is_even_and_faces_the_rider():

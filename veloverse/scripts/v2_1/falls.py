@@ -170,7 +170,10 @@ def headland(h, river, roads, step):
     # In front of the cliff only a spur, which buries its eastern end and falls away from there.
     buried = np.where(behind > BACK, 0, (len(wall) - 1 - k) * 2.0)
     hills = np.where((lower > 20) & ((behind > BACK) | (k > len(wall) * 0.6)), hills - buried, -999)
-    h[window] = np.maximum(out, hills + pool[2]).reshape(x.shape)
+    # Their low banks start above the water: dip them under it from a metre inside its edge.
+    dip = up[i, 2] + (d - up[i, 3] / 2 + 1) * 0.6
+    hills = np.where(d < up[i, 3] / 2, np.minimum(hills + pool[2], dip), hills + pool[2])
+    h[window] = np.maximum(out, hills).reshape(x.shape)
     raise_upstream_bed(h, river, roads, step)
     return h
 
