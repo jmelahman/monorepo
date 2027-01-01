@@ -1,5 +1,6 @@
 """Lakefront, in metres east/south of H. All levels are absolute metres above sea."""
 
+import itertools
 import json
 import math
 
@@ -330,7 +331,7 @@ class Plan:
             ]
             strips.append((((2.56, -0.32), (2.56, 0.025)), (0, 0.345), (0, 1)))
             _lay_slabs(self.paving.part("promenade"), path, sign, strips, self.rng)
-        for station in [84, 102, 138, 156, 174, *range(228, 505, 18)]:
+        for station in [84, 102, 138, 156, 174, *range(228, 490, 18)]:
             yaw = math.degrees(math.atan2(*(line[station - 1] - line[station + 1])[1::-1]))
             xy = line[station, :2] + axes(yaw)[1] * 33
             self.slab(xy, 4.94, 18.5, 25, 1.6, yaw)
@@ -400,6 +401,7 @@ class Plan:
                             line[i, 2] - 4,
                             yaw + (180 if sign > 0 else 0),
                         )
+        self.plaza()
         # Arrival court in the inside wedge of the fork; the open side faces the inlet.
         self.slab((-48, 7), 5.06, 39, 19)
         self.add("lakefront_pavilion", (-59, 2), 5.06, 90)
@@ -411,6 +413,64 @@ class Plan:
             self.lamp((-31, y), 5.06)
         for i in (0, 1, 2, 5, 6):
             self.add(PROPS + "Bollard_1", (-29.5, 1 + i * 2), 5.06, span=(0.5, 0.5))
+
+    def plaza(self):
+        # Clip one plaza against the actual three mouths, turn arcs and curb.
+        # Leave only the required 25 cm shoulder; no rectangular lawn islands.
+        border = sh.Polygon(
+            [
+                (-84, -41),
+                (41, -26),
+                (61, 8),
+                quay(-9, 46),
+                quay(-9, 21),
+                quay(27, 21),
+                quay(27, 8),
+                quay(66, 8),
+                quay(66, -33),
+                (-84, 16),
+            ]
+        )
+        border = sh.transform(border, lambda pts: pts + self.origin)
+        cuts = []
+        for tree, radius in zip(self.clear, (HALF + 0.27, 0.27), strict=True):
+            cuts.extend(sh.buffer(tree.geometries[tree.query(border)], radius, quad_segs=16))
+        court = sh.difference(border, sh.union_all(cuts))
+        check_clear(self.clear, court)
+        part = self.paving.part("concrete")
+        for tri in sh.get_parts(sh.constrained_delaunay_triangles(court)):
+            pts = np.array(sh.orient_polygons(tri).exterior.coords)[:3]
+            part.triangle(*(part.vertex([x * 100, y * 100, 502], uv=(x, y)) for x, y in pts))
+        for poly in sh.get_parts(court):
+            for ring in [poly.exterior, *poly.interiors]:
+                pts = np.array(ring.coords)
+                for a, b in itertools.pairwise(pts):
+                    normal = (b - a)[::-1] * [1, -1] / np.linalg.norm(b - a)
+                    part.quad(
+                        *(
+                            part.vertex([*pt, z], [*normal, 0], (u, z / 100))
+                            for pt, z, u in [
+                                (a * 100, 502, 0),
+                                (a * 100, 425, 0),
+                                (b * 100, 425, 1),
+                                (b * 100, 502, 1),
+                            ]
+                        )
+                    )
+        clock = quay(4, 16)
+        self.slab(clock, 5.18, 3, 3, 0.45, basin.YAW)
+        self.add(
+            "/Game/Deko_MatrixDemo/City/Meshes/SM_BLDG_Prop_Clock_Standing_A01_N1",
+            clock,
+            5.18,
+            basin.YAW,
+            1.16,
+            span=(1.8, 0.8),
+        )
+        for s in (10, 16, 22):
+            self.add("606_planter_box", quay(s, 17), 5.05, basin.YAW)
+        for x, y in [(-35, -24), (-50, -29), (-65, -34), (22, -17)]:
+            self.street_tree((x, y), 5.02, x)
 
     def park(self):
         # A double allée on the seaward bank, open at the harbour entrance.

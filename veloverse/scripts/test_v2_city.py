@@ -58,9 +58,9 @@ def test_lakefront_repeatable_and_clear(tmp_path):
     assert not sh.STRtree(plan.lots).query(lamps, predicate="dwithin", distance=0.8).size
     # Also catch any future generated paving that bypasses Plan.slab.
     for part in plan.paving.parts.values():
-        points = np.array(part.positions).reshape(-1, 4, 3)[:, :, :2] / 100
-        for quad in sh.convex_hull(sh.multipoints(points)):
-            city.check_clear(plan.clear, quad)
+        points = np.array(part.positions)[part.indices, :2].reshape(-1, 3, 2) / 100
+        for triangle in sh.convex_hull(sh.multipoints(points)):
+            city.check_clear(plan.clear, triangle)
     boats = [r["xyz"][:2] for r in plan.items if r["mesh"].startswith("boat_")]
     assert len(boats) >= 20 and terrain.sample(plan.h, np.array(boats)).max() < 0
 
