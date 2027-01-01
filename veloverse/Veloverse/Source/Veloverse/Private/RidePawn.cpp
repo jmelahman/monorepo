@@ -614,10 +614,11 @@ void ARidePawn::BeginPlay()
 	Super::BeginPlay();
 	SetupRideVR();
 	GActiveRidePawn = this;
-	// Look up the active map definition by level package; small test levels not in the registry fall
-	// back to <Folder>/Ride/DA_RideTrack.DA_RideTrack and the default map's region/UI metadata.
+	// Look up the active map definition by level package (including dev maps already loaded directly
+	// so Inner Sound / Central Park always keep their own identity, menu map, audio and save id);
+	// small unregistered test levels fall back to <Folder>/Ride/DA_RideTrack.DA_RideTrack.
 	const FString LevelPackage = UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName());
-	const Veloverse::FMapDef* FoundMap = Veloverse::Maps::FindByLevel(TCHAR_TO_UTF8(*LevelPackage), DevMapsEnabled());
+	const Veloverse::FMapDef* FoundMap = Veloverse::Maps::FindByLevel(TCHAR_TO_UTF8(*LevelPackage), true);
 	MapDef = FoundMap ? FoundMap : &Veloverse::Maps::DefaultMap();
 	const FString Folder = FPackageName::GetLongPackagePath(LevelPackage);
 	const FString TrackPath = (FoundMap && FoundMap->TrackAsset && FoundMap->TrackAsset[0])

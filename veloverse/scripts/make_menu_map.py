@@ -124,16 +124,23 @@ def relief(height, spacing_m, biome_rgb=None, biome_w=None):
     return np.where((height > 0.5)[..., None], land, sea)
 
 
+def _load_source_json(hub, preferred, fallback):
+    path = os.path.join(hub, preferred)
+    if not os.path.exists(path):
+        path = os.path.join(hub, fallback)
+    with open(path) as f:
+        return json.load(f)
+
+
 def main():
-    with open(os.path.join(HUB, "info.json")) as f:
-        info = json.load(f)
-    with open(os.path.join(HUB, "routes.json")) as f:
-        routes = json.load(f)["routes"]
+    info = _load_source_json(HUB, "ride_info.json", "info.json")
+    routes = _load_source_json(HUB, "ride_routes.json", "routes.json")["routes"]
     n, spacing_m = info["size"], info["spacing"] / 100
     raw = np.fromfile(os.path.join(HUB, "height.r16"), "<u2").reshape(n, n).astype(np.float32)
     height = (raw - 32768) * info["z_scale"] / 128 / 100
     rides = {r["key"]: r for r in info["rides"]}
-    town = "tour" not in rides
+    is_inner_sound = info.get("asset_root") == "/Game/World_v2"
+    town = "tour" not in rides and not is_inner_sound
     if town:  # the land runs to the edge: crop to the rides
         ridden = np.concatenate([np.array(routes[k])[:, :2] for k in rides])
         cells = ridden / spacing_m + (n - 1) / 2
@@ -150,6 +157,11 @@ def main():
         water = np.fromfile(os.path.join(HUB, "Sand.r8"), np.uint8).reshape(n, n)[r0:r1, c0:c1]
         wet = lakes(water > 127)
         picture = np.where(wet[..., None], WATER, picture)
+    else:
+        crater_path = os.path.join(HUB, "crater_lake.r8")
+        if os.path.exists(crater_path):
+            crater = np.fromfile(crater_path, np.uint8).reshape(n, n)[r0:r1, c0:c1]
+            picture = np.where((crater > 127)[..., None], WATER, picture)
     tall = round(WIDTH * (r1 - r0) / (c1 - c0))
     image = Image.fromarray(np.clip(picture, 0, 255).astype(np.uint8))
     image = image.resize((WIDTH, tall), Image.LANCZOS)
@@ -160,20 +172,43 @@ def main():
     x0 = ((n - 1) / 2 - c0) * px
     y0 = ((n - 1) / 2 - r0) * px
 
-    # Each island's label goes at the middle of the grand tour's stretch on it.
     labels = {}
-    tour = np.array(routes[next(iter(rides)) if town else "tour"])[:, :2] * 100
-    along = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(tour, axis=0).T))])
-    stretches = [] if town else rides["tour"]["stretches"]
-    stretch_scale = along[-1] / max(sum(length for _, length in stretches), 1)
-    done = 0.0
-    for name, length in stretches:
-        a = np.searchsorted(along, done * stretch_scale)
-        b = max(np.searchsorted(along, (done + length) * stretch_scale), a + 1)
-        done += length
-        if name != COAST and name not in labels:
-            x, y = tour[a:b].mean(0)
-            labels[name] = [round(x * scale + x0, 1), round(y * scale + y0, 1)]
+    if not town and "tour" in rides:
+        # Each island's label goes at the middle of the grand tour's stretch on it.
+        tour = np.array(routes["tour"])[:, :2] * 100
+        along = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(tour, axis=0).T))])
+        stretches = rides["tour"]["stretches"]
+        stretch_scale = along[-1] / max(sum(length for _, length in stretches), 1)
+        done = 0.0
+        for name, length in stretches:
+            a = np.searchsorted(along, done * stretch_scale)
+            b = max(np.searchsorted(along, (done + length) * stretch_scale), a + 1)
+            done += length
+            if name != COAST and name not in labels:
+                x, y = tour[a:b].mean(0)
+                labels[name] = [round(x * scale + x0, 1), round(y * scale + y0, 1)]
+    elif not town:
+        # Place each region's label at the centroid of all route segments passing through it.
+        samples: dict[str, list[np.ndarray]] = {}
+        for key, ride in rides.items():
+            pts = np.array(routes.get(key, ()), np.float64)
+            if len(pts) < 2:
+                continue
+            pts_cm = pts[:, :2] * 100
+            along = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(pts_cm, axis=0).T))])
+            stretches = ride.get("stretches") or []
+            if not stretches:
+                continue
+            stretch_scale = along[-1] / max(sum(length for _, length in stretches), 1)
+            done = 0.0
+            for name, length in stretches:
+                a = np.searchsorted(along, done * stretch_scale)
+                b = max(np.searchsorted(along, (done + length) * stretch_scale), a + 1)
+                done += length
+                samples.setdefault(name, []).append(pts_cm[a:b])
+        for name, chunks in samples.items():
+            x, y = np.concatenate(chunks).mean(0)
+            labels[name] = [round(float(x * scale + x0), 1), round(float(y * scale + y0), 1)]
 
     os.makedirs(OUT, exist_ok=True)
     image.save(os.path.join(OUT, f"{STEM}.jpg"), quality=88)
@@ -189,7 +224,9 @@ def main():
         "Lucide.ttf",
         "Lucide-LICENSE.txt",
     ]:
-        shutil.copyfile(os.path.join(FONTS, name), os.path.join(OUT, name))
+        dst = os.path.join(OUT, name)
+        if STEM == "map" or not os.path.exists(dst):
+            shutil.copyfile(os.path.join(FONTS, name), dst)
     print(f"wrote {OUT}/{STEM}.jpg ({WIDTH}x{tall}) and {STEM}.json, labels {sorted(labels)}")
 
 

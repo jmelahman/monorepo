@@ -60,7 +60,14 @@ def main():
             biome="world",
             asset_root="/Game/World_v2",
             keep_left=0,
-            rides=[roads.ride_info(k, r.line.round(5)) for k, r in net.routes.items()],
+            rides=[
+                roads.ride_info(
+                    k,
+                    r.line.round(5),
+                    roads_by_key={key: dict(xyz=p) for key, p in lines.items()},
+                )
+                for k, r in net.routes.items()
+            ],
             routes=list(net.routes),
         ),
     )

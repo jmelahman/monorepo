@@ -237,7 +237,6 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UTexture2D> MapTexture;
 	mutable FSlateBrush MapBrush;
 	FString LoadedMapId;
-	bool bInnerSoundDiagram = false;
 	float MapScale = 0.f, MapX0 = 0.f, MapY0 = 0.f, MapWidth = 1232.f, MapHeight = 1130.f;
 	TMap<FString, FVector2f> MapLabels;
 	void ReadMap();

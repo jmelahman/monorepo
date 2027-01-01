@@ -156,10 +156,13 @@ def scatter(out, spec, sites, jade):
 def update_rides(info, spec):
     # Recalculate after deck projection. Keep the moor probe in the geometry only.
     paths = spec["routes"]
+    roads_by_key = {road["key"]: road for road in spec["network"]["roads"]}
     for road in spec["network"]["roads"]:
         if road["key"] in SUMMITS or road["key"] == "ME":
             paths[road["key"]] = road["xyz"]
-    info["rides"] = [ride_info(k, p) for k, p in paths.items() if k != "ME"]
+    info["rides"] = [
+        ride_info(k, p, roads_by_key=roads_by_key) for k, p in paths.items() if k != "ME"
+    ]
 
 
 def main(out: Path):

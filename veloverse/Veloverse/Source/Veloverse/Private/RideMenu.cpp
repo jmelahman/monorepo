@@ -1456,17 +1456,6 @@ void URideMenu::ReadMap()
 	MapLabels.Reset();
 	MapTexture = nullptr;
 	MapScale = 0.f;
-	// This isolated level has no registered menu artwork. Project the routes onto its
-	// own 12 km square instead of showing the production islands under them.
-	bInnerSoundDiagram = GetWorld() && UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName()) ==
-	                                       TEXT("/Game/World_v2/L_World_v2");
-	if (bInnerSoundDiagram)
-	{
-		MapWidth = MapHeight = 1200.f;
-		MapX0 = MapY0 = 600.f;
-		MapScale = 0.001f; // pixels per cm
-		return;
-	}
 	const FString ContentDir = FPaths::ProjectContentDir();
 	if (!Map.MenuMapJson || !Map.MenuMapJson[0] || !Map.MenuMapImage || !Map.MenuMapImage[0])
 	{
@@ -1550,7 +1539,7 @@ void URideMenu::SurveyRoutes()
 		{
 			const Veloverse::FMapDef& Map = CurrentMap();
 			const FString Island =
-			    !bInnerSoundDiagram && IslandColour(Stretch.Name, Map) == Muted ? FString(UTF8_TO_TCHAR(Map.FallbackRegion)) : Stretch.Name;
+			    IslandColour(Stretch.Name, Map) == Muted ? FString(UTF8_TO_TCHAR(Map.FallbackRegion)) : Stretch.Name;
 			if (S.Islands.Num() == 0 || S.Islands.Last().Value != Island)
 			{
 				S.Islands.Add({FMath::Clamp(Stretch.Metres * 100.f / Length, 0.f, 1.f), Island});

@@ -1,4 +1,5 @@
 #include "RideAudio.h"
+#include "MapDef.h"
 #include "RideBirds.h"
 #include "RideSurf.h"
 
@@ -50,6 +51,10 @@ void URideAudio::Start(AActor* Owner)
 	}
 	FVector Pool;
 	const FString Level = UWorld::RemovePIEPrefix(Owner->GetWorld()->GetOutermost()->GetName());
+	const Veloverse::FMapDef* MapDef = Veloverse::Maps::FindByLevel(TCHAR_TO_UTF8(*Level), true);
+	SoundFieldRelPath = (MapDef && MapDef->SoundField && MapDef->SoundField[0])
+	                        ? FString(UTF8_TO_TCHAR(MapDef->SoundField))
+	                        : FString();
 	const TCHAR* Section = Level == TEXT("/Game/World_v2/L_World_v2") ? TEXT("Veloverse.InnerSound")
 	                     : Level == TEXT("/Game/World/L_World") ? TEXT("Veloverse.VaelFalls") : nullptr;
 	if (Section && GConfig && GConfig->GetVector(Section, TEXT("PlungePoolM"), Pool, GGameIni) &&
@@ -364,7 +369,9 @@ void URideAudio::LoadLoops()
 	TrySound(TEXT("ui_countdown_tick.wav"), ShotTick);
 	TrySound(TEXT("ui_lap_start.wav"), ShotLap);
 
-	const bool bHasField = LoadSoundField(Dir / TEXT("sound_field.bin"), SoundField);
+	SoundField = {};
+	const bool bHasField =
+	    !SoundFieldRelPath.IsEmpty() && LoadSoundField(FPaths::ProjectContentDir() / SoundFieldRelPath, SoundField);
 	UE_LOG(LogTemp, Display,
 	       TEXT("RIDE audio: loaded %d/8 beds, %d/8 spatial bird one-shots, menu_music=%s, cues=%d/3, "
 	            "sound_field=%s (%dx%d) from %s"),

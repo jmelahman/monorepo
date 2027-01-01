@@ -139,13 +139,24 @@ int main()
 	      "already-prefixed key not double-prefixed");
 	Check(NormalizeSegmentKey("Odd@Title::200", "harbour_isle") == "harbour_isle::Odd@Title::200",
 	      "title containing :: after @ is treated as legacy unprefixed key");
+	Check(MakeSegmentKey("inner_sound", "All coast", 1200.0) == "inner_sound::All coast@1200",
+	      "MakeSegmentKey prefixes inner_sound");
+	Check(MakeSegmentKey("inner_sound", "All coast", 1200.0) != MakeSegmentKey("harbour_isle", "All coast", 1200.0),
+	      "inner_sound and harbour_isle segment keys never collide");
+	Check(NormalizeSegmentKey("inner_sound::Crown Summit@500", "harbour_isle") == "inner_sound::Crown Summit@500",
+	      "inner_sound segment key stays on inner_sound");
 
 	// A rebuild that shifts a climb a few metres keeps its history.
 	const std::string Now = "harbour_isle::Tour@27816", Far = "harbour_isle::Tour@31000";
 	const std::vector<std::string> Stored = {"harbour_isle::Tour@27790", "harbour_isle::Tour@27900",
-	                                         "harbour_isle::Other@27815", "coast_test::Tour@27816"};
+	                                         "harbour_isle::Other@27815", "coast_test::Tour@27816",
+	                                         "inner_sound::Tour@27816"};
 	Check(MovedSegmentKey(Stored, Now, {Now, Far}) == "harbour_isle::Tour@27790",
 	      "moved climb takes its nearest old key on the same map and route");
+	Check(MovedSegmentKey(Stored, "inner_sound::Tour@27820", {"inner_sound::Tour@27820"}) == "inner_sound::Tour@27816",
+	      "moved inner_sound climb matches its own map history");
+	Check(!MovedSegmentKey(Stored, "inner_sound::Other@27820", {"inner_sound::Other@27820"}),
+	      "inner_sound climb does not adopt a harbour_isle key across maps");
 	Check(!MovedSegmentKey(Stored, Far, {Now, Far}), "nothing within reach stays new");
 	Check(!MovedSegmentKey({Now, "harbour_isle::Tour@27790"}, Now, {Now}), "a key with history keeps its own");
 	Check(!MovedSegmentKey({"harbour_isle::Tour@27790"}, Now, {Now, "harbour_isle::Tour@27790"}),

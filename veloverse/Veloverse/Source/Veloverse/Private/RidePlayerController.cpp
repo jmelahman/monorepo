@@ -1823,8 +1823,7 @@ bool ARidePlayerController::SwitchMap(const FString& MapId)
 	if (UWorld* World = GetWorld())
 	{
 		const FString HerePkg = UWorld::RemovePIEPrefix(World->GetOutermost()->GetName());
-		if (const Veloverse::FMapDef* HereMap =
-		        Veloverse::Maps::FindByLevel(TCHAR_TO_UTF8(*HerePkg), ARidePawn::DevMapsEnabled()))
+		if (const Veloverse::FMapDef* HereMap = Veloverse::Maps::FindByLevel(TCHAR_TO_UTF8(*HerePkg), true))
 		{
 			HereId = UTF8_TO_TCHAR(HereMap->Id);
 		}

@@ -210,6 +210,7 @@ private:
 		            float& OutForestProx, FVector2D& OutForestDir) const;
 	};
 
+	FString SoundFieldRelPath;
 	FSoundField SoundField;
 	FWavLoop BedHarbour, BedCoast, BedForest, BedMoor, BedDesert, BedRain;
 	FWavLoop BedBridge;

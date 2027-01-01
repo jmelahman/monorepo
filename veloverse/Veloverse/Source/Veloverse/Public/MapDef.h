@@ -80,6 +80,7 @@ struct FMapDef
 	std::span<const FMapRegion> Regions;
 	bool bDevOnly = false;           // shown only with -RideDevMaps; never listed to players
 	const char* Credits = "";        // data attribution shown on screen while riding this map
+	const char* SoundField = "";     // relative to Content/ (e.g. "Audio/sound_field.bin"); empty if none
 };
 
 namespace Maps
@@ -190,6 +191,8 @@ inline constexpr std::array<FMapDef, 1> PlayerRegistry = {{
         -123.393333,
         HarbourRegions,
         false,
+        "",
+        "Audio/sound_field.bin",
     },
 }};
 
@@ -198,9 +201,32 @@ inline constexpr std::array<FMapRegion, 1> CentralParkRegions = {{
      false, 0.8f},
 }};
 
+inline constexpr std::array<const char*, 3> InnerSoundTourStops = {"H", "C", "M"};
+
+// Listed regions match LINK_REGIONS in scripts/v2_1/atlas.py and drive map labels, route region
+// shares, Stats > Regions ridden, audio beds, bird levels and weather flags.
+inline constexpr std::array<FMapRegion, 8> InnerSoundRegions = {{
+    {"Lakefront", "Lakefront", nullptr, 0xE08B5A, false, true, false, true, true, true, false, false, false, false,
+     1.f},
+    {"Turquoise Cay", "Turquoise Cay", "Cay", 0x45C4B0, false, true, false, true, true, false, false, false, false,
+     false, 1.f},
+    {"Dune Well", "Dune Well", nullptr, 0xD4B574, false, true, false, false, false, false, false, false, true, false,
+     0.6f},
+    {"Olive Steps", "Olive Steps", nullptr, 0xA3AD62, false, true, false, false, false, false, false, true, false,
+     false, 0.6f},
+    {"Jade Gorge", "Jade Gorge", "Jade", 0x4E9A5B, false, true, false, false, false, false, true, false, false, false,
+     1.f},
+    {"West Shelf", "West Shelf", nullptr, 0x5BB5C9, false, true, false, true, true, false, false, false, false, false,
+     0.9f},
+    {"Basalt & Steam", "Basalt & Steam", nullptr, 0x8C7B75, false, true, false, true, true, false, false, true, false,
+     false, 0.35f},
+    {"The Crown", "The Crown", "Crown", 0xDCEEFF, false, true, false, false, false, false, false, true, false, true,
+     0.15f},
+}};
+
 // Includes developer-only maps, never listed to players. The test maps are never cooked into
 // packages; Central Park is (DefaultGame.ini).
-inline constexpr std::array<FMapDef, 3> AllRegistry = {{
+inline constexpr std::array<FMapDef, 4> AllRegistry = {{
     PlayerRegistry[0],
     {
         "coast_test",
@@ -238,6 +264,24 @@ inline constexpr std::array<FMapDef, 3> AllRegistry = {{
         CentralParkRegions,
         true,
         "Map data: © OpenStreetMap contributors (ODbL) · NYC Open Data · USGS",
+    },
+    {
+        "inner_sound",
+        "Inner Sound (Dev)",
+        "/Game/World_v2/L_World_v2",
+        "/Game/World_v2/Ride/DA_RideTrack.DA_RideTrack",
+        "/Game/World_v2/Ride/DA_RideTrack.DA_RideTrack",
+        {},
+        "Menu/inner_sound.json",
+        "Menu/inner_sound.jpg",
+        {},
+        InnerSoundTourStops,
+        "Lakefront",
+        "Lakefront",
+        -48.876667, // Point Nemo
+        -123.393333,
+        InnerSoundRegions,
+        true,
     },
 }};
 } // namespace Detail

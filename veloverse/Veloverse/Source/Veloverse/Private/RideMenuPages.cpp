@@ -890,7 +890,8 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			const auto& CardGrades = bOn && bPendingReverse ? S->Reverse : S->Forward;
 			const FString Dist = U::Distance(S->Km * 1000.0);
 			const FString Gain = Thousands(U::Height(CardGrades.Climb));
-			const FString Sub = bInnerSoundDiagram && !S->bClosed
+			const bool bInnerSound = std::string_view(CurrentMap().Id) == "inner_sound";
+			const FString Sub = bInnerSound && !S->bClosed
 			    ? FString::Printf(TEXT("%s · +%s %s · one way"), *Dist, *Gain, U::HeightUnit())
 			    : FString::Printf(TEXT("%s · %s %s climbing%s"), *Dist, *Gain, U::HeightUnit(),
 			                      S->bClosed ? TEXT("") : TEXT(" · one way"));
@@ -1023,8 +1024,8 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	const float MapX = DetailX, MapY = 264.f;
 	const float MapMaxW = FMath::Clamp((DetailW - ColGapDetail) * 0.49f, 220.f, 567.f);
 	const float K = FMath::Min(MapMaxW / FMath::Max(MapWidth, 1.f), 484.f / FMath::Max(MapHeight, 1.f));
-	const float Mw = (MapTexture || bInnerSoundDiagram) ? MapWidth * K : MapMaxW;
-	const float Mh = (MapTexture || bInnerSoundDiagram) ? MapHeight * K : 484.f;
+	const float Mw = MapTexture ? MapWidth * K : MapMaxW;
+	const float Mh = MapTexture ? MapHeight * K : 484.f;
 	if (MapTexture)
 	{
 		MapBrush.OutlineSettings = FSlateBrushOutlineSettings(16.f * P.S);
@@ -1035,10 +1036,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 	else
 	{
 		C.Panel(MapX, MapY, Mw, Mh);
-		if (!bInnerSoundDiagram)
-		{
-			P.Text(MapX + Mw * 0.5f, MapY + Mh * 0.5f + 6.f, TEXT("No map yet"), P.Font("Medium", 16.f), Muted, EAlign::Centre);
-		}
+		P.Text(MapX + Mw * 0.5f, MapY + Mh * 0.5f + 6.f, TEXT("No map yet"), P.Font("Medium", 16.f), Muted, EAlign::Centre);
 	}
 	auto ToMap = [&](const TArray<FVector2f>& Points)
 	{
@@ -1049,7 +1047,7 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 		}
 		return Out;
 	};
-	if ((MapTexture || bInnerSoundDiagram) && MapScale > 0.f)
+	if (MapTexture && MapScale > 0.f)
 	{
 		for (const FRouteSurvey& Other : Surveys)
 		{

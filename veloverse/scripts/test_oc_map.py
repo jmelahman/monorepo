@@ -15,6 +15,7 @@ def test_resolves_env_and_explicit_ids(monkeypatch):
     monkeypatch.setenv("OC_MAP", "coast_test")
     assert oc_map.resolve_level() == "/Game/Coast/L_Coast"
     assert oc_map.resolve_level("HARBOUR_ISLE") == "/Game/World/L_World"
+    assert oc_map.resolve_level("inner_sound") == "/Game/World_v2/L_World_v2"
 
 
 def test_passes_level_paths_and_strips_suffix():

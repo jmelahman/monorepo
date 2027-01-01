@@ -33,6 +33,7 @@ int main()
 	      "default road graph asset path matches");
 	Check(std::string_view(Def.MenuMapJson) == "Menu/map.json", "menu map json matches");
 	Check(std::string_view(Def.MenuMapImage) == "Menu/map.jpg", "menu map image matches");
+	Check(std::string_view(Def.SoundField) == "Audio/sound_field.bin", "default sound field path matches");
 	Check(Def.RetiredRoutes.size() == 1, "default map lists 1 retired route");
 	Check(Maps::IsRetiredRoute(Def, "Twin Peaks: Vael & Frostholm"), "retired route recognized");
 	Check(!Maps::IsRetiredRoute(Def, "The Grand Tour"), "active route is not retired");
@@ -118,7 +119,7 @@ int main()
 
 	// Dev-only test map is hidden from players and only exposed with bIncludeDev=true.
 	Check(Maps::AvailableMaps(false).size() == 1, "AvailableMaps(false) hides dev maps");
-	Check(Maps::AvailableMaps(true).size() == 3, "AvailableMaps(true) includes the dev maps");
+	Check(Maps::AvailableMaps(true).size() == 4, "AvailableMaps(true) includes the dev maps");
 	Check(Maps::FindById("coast_test") == nullptr, "FindById hides dev map by default");
 	Check(Maps::FindByLevel("/Game/Coast/L_Coast") == nullptr, "FindByLevel hides dev map by default");
 	const FMapDef* DevMap = Maps::FindById("coast_test", true);
@@ -129,6 +130,64 @@ int main()
 	const FMapDef* Park = Maps::FindByLevel("/Game/CentralPark/L_CentralPark", true);
 	Check(Park != nullptr && Park->bDevOnly && std::string_view(Park->Id) == "central_park" && Park->Credits[0],
 	      "Central Park is a dev map with credits");
+
+	// Inner Sound: registered dev map with its own menu map, regions, audio flags and no Harbour sound field.
+	Check(Maps::FindById("inner_sound") == nullptr, "FindById hides inner_sound by default");
+	const FMapDef* Inner = Maps::FindByLevel("/Game/World_v2/L_World_v2", true);
+	Check(Inner != nullptr && Inner->bDevOnly && std::string_view(Inner->Id) == "inner_sound",
+	      "FindByLevel(true) matches inner_sound");
+	Check(Inner != nullptr && Maps::FindByLevel("/Game/World_v2/UEDPIE_0_L_World_v2.L_World_v2", true) == Inner,
+	      "FindByLevel(true) strips PIE and suffix for inner_sound");
+	Check(Inner != nullptr && std::string_view(Inner->MenuMapJson) == "Menu/inner_sound.json" &&
+	          std::string_view(Inner->MenuMapImage) == "Menu/inner_sound.jpg",
+	      "inner_sound has its own menu map files");
+	Check(Inner != nullptr && std::string_view(Inner->SoundField).empty(),
+	      "inner_sound does not reuse Harbour Isle's sound_field.bin");
+	Check(Inner != nullptr && std::string_view(Inner->DefaultRegion) == "Lakefront",
+	      "inner_sound default region is Lakefront");
+	Check(Inner != nullptr && Inner->TourStops.size() == 3 && std::string_view(Inner->TourStops[0]) == "H",
+	      "inner_sound tour stops match");
+	if (Inner)
+	{
+		int InnerListed = 0;
+		for (const FMapRegion& R : Inner->Regions)
+		{
+			if (R.bListed)
+			{
+				++InnerListed;
+			}
+		}
+		Check(InnerListed == 8, "inner_sound has 8 listed regions");
+		Check(Maps::RegionColourHex(*Inner, "Lakefront") == 0xE08B5A, "Lakefront colour matches");
+		Check(Maps::RegionColourHex(*Inner, "Turquoise Cay") == 0x45C4B0, "Turquoise Cay colour matches");
+		Check(Maps::RegionColourHex(*Inner, "Dune Well") == 0xD4B574, "Dune Well colour matches");
+		Check(Maps::RegionColourHex(*Inner, "Olive Steps") == 0xA3AD62, "Olive Steps colour matches");
+		Check(Maps::RegionColourHex(*Inner, "Jade Gorge") == 0x4E9A5B, "Jade Gorge colour matches");
+		Check(Maps::RegionColourHex(*Inner, "West Shelf") == 0x5BB5C9, "West Shelf colour matches");
+		Check(Maps::RegionColourHex(*Inner, "Basalt & Steam") == 0x8C7B75, "Basalt & Steam colour matches");
+		Check(Maps::RegionColourHex(*Inner, "The Crown") == 0xDCEEFF, "The Crown colour matches");
+
+		const FRegionFlags Lake = Maps::RegionFlagsFor(*Inner, "Lakefront");
+		Check(Lake.bSea && Lake.bCoastal && Lake.bHarbour && !Lake.bForest && !Lake.bDesert && !Lake.bSnow,
+		      "Lakefront flags match");
+		const FRegionFlags Cay = Maps::RegionFlagsFor(*Inner, "Turquoise Cay");
+		Check(Cay.bSea && Cay.bCoastal && !Cay.bHarbour && !Cay.bDesert, "Turquoise Cay flags match");
+		const FRegionFlags Dunes = Maps::RegionFlagsFor(*Inner, "Dune Well");
+		Check(Dunes.bDesert && !Dunes.bSea && !Dunes.bCoastal && !Dunes.bSnow, "Dune Well flags match");
+		const FRegionFlags Olives = Maps::RegionFlagsFor(*Inner, "Olive Steps");
+		Check(Olives.bMoor && !Olives.bDesert && !Olives.bSnow && !Olives.bForest, "Olive Steps flags match");
+		const FRegionFlags Jade = Maps::RegionFlagsFor(*Inner, "Jade Gorge");
+		Check(Jade.bForest && !Jade.bSea && !Jade.bMoor && Near(Jade.BirdLevel, 1.f), "Jade Gorge flags match");
+		const FRegionFlags Shelf = Maps::RegionFlagsFor(*Inner, "West Shelf");
+		Check(Shelf.bSea && Shelf.bCoastal && !Shelf.bHarbour && !Shelf.bMoor, "West Shelf flags match");
+		const FRegionFlags Basalt = Maps::RegionFlagsFor(*Inner, "Basalt & Steam");
+		Check(Basalt.bSea && Basalt.bCoastal && Basalt.bMoor && !Basalt.bDesert && Near(Basalt.BirdLevel, 0.35f),
+		      "Basalt & Steam flags match");
+		const FRegionFlags Crown = Maps::RegionFlagsFor(*Inner, "The Crown");
+		Check(Crown.bMoor && Crown.bSnow && !Crown.bOffRoadFallback && Near(Crown.BirdLevel, 0.15f),
+		      "The Crown flags match");
+		Check(Maps::ResolveRideMapId("inner_sound") == "inner_sound", "inner_sound ride map id preserved");
+	}
 
 	// LastMap fallback against available maps.
 	const auto PlayerMaps = Maps::AvailableMaps(false);

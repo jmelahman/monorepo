@@ -238,3 +238,50 @@ def test_cover_excludes_ocean_and_crater_and_counts_mixed_cells(tmp_path):
     cover = review.land_cover(tmp_path, np.array([0, 80, 15, 25]))
     assert cover["Desert"]["dominant_pct"] == 50
     assert cover["Desert"]["weight_pct"] == pytest.approx(40)
+
+
+def test_place_names_and_regions_cover_every_node_and_link(monkeypatch, tmp_path):
+    assert set(atlas.NODE_NAMES) == set(atlas.nodes)
+    assert all(len(name) > 2 for name in atlas.NODE_NAMES.values())
+    assert atlas.NODE_NAMES["H"] == "Lakefront"
+    assert atlas.NODE_NAMES["U"] == "Crown Summit"
+    assert atlas.NODE_NAMES["Q"] == "Caldera Rim"
+    assert set(atlas.LINK_REGIONS) == set(atlas.edges)
+    expected_regions = {
+        "Lakefront",
+        "Turquoise Cay",
+        "Dune Well",
+        "Olive Steps",
+        "Jade Gorge",
+        "West Shelf",
+        "Basalt & Steam",
+        "The Crown",
+    }
+    assert set(atlas.LINK_REGIONS.values()) == expected_regions
+
+    # All coast crosses six distinct coastal regions, with no generic Inner Sound catch-all.
+    coast = roads.ride_info("All coast", [[0, 0, 0], [100, 0, 0], [100, 100, 0], [0, 100, 0]])
+    names = [name for name, _ in coast["stretches"]]
+    assert "Inner Sound" not in names
+    assert names == [
+        "Lakefront",
+        "West Shelf",
+        "Basalt & Steam",
+        "Olive Steps",
+        "Dune Well",
+        "Turquoise Cay",
+        "Lakefront",
+    ]
+    assert sum(dist for _, dist in coast["stretches"]) == pytest.approx(400.0, abs=0.1)
+
+    # Single-link summit climbs belong to their real region.
+    assert [n for n, _ in roads.region_stretches("MU", 11700)] == ["The Crown"]
+    assert [n for n, _ in roads.region_stretches("NQ", 3200)] == ["Basalt & Steam"]
+
+    # Exported road-graph nodes carry real place names, not bare letter IDs.
+    h, _, _, lake, *_ = atlas.field()
+    net, lines = roads.fit(h, lake)
+    monkeypatch.setattr(roads.road_mesh.gltf_writer.Mesh, "write", lambda self, path: None)
+    spec = roads.write(net, lines, tmp_path, [])
+    node_names = {n["id"]: n["name"] for n in spec["network"]["nodes"]}
+    assert node_names == atlas.NODE_NAMES

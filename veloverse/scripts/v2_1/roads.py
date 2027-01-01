@@ -40,7 +40,37 @@ def along(p):
     return np.r_[0, np.cumsum(np.linalg.norm(np.diff(p[:, :2], axis=0), axis=1))]
 
 
-def ride_info(key, path):
+def region_stretches(key, total_m, roads_by_key=None):
+    """Return [[region_name, length_m], ...] for a route, merging consecutive same-region links.
+
+    Length sums match `total_m` so route_regions.snap_stretches_to_nodes and menu map labels
+    scale cleanly onto the exported centreline.
+    """
+    links = RIDES.get(key, key).split()
+    raw_lengths = []
+    if roads_by_key:
+        for link in links:
+            road = roads_by_key.get(link)
+            if road and len(road["xyz"]) >= 2:
+                raw_lengths.append(float(along(np.asarray(road["xyz"]))[-1]))
+            else:
+                raw_lengths.append(1.0)
+    else:
+        raw_lengths = [1.0] * len(links)
+    span_sum = sum(raw_lengths) or 1.0
+    scale = float(total_m) / span_sum
+    merged = []
+    for link, raw in zip(links, raw_lengths, strict=True):
+        region = a.LINK_REGIONS[link]
+        dist = raw * scale
+        if merged and merged[-1][0] == region:
+            merged[-1][1] += dist
+        else:
+            merged.append([region, dist])
+    return [[name, round(dist, 2)] for name, dist in merged]
+
+
+def ride_info(key, path, roads_by_key=None):
     """Measure the exported centreline in plan metres, including the implicit lap seam."""
     closed = key in RIDES
     p = np.asarray(path)
@@ -72,7 +102,7 @@ def ride_info(key, path):
         key=key,
         title=key if closed else SUMMITS[key],
         closed=closed,
-        stretches=[["Inner Sound", 0]],
+        stretches=region_stretches(key, length, roads_by_key=roads_by_key),
         km=length / 1000,
         ascent_m=gain,
         max_up_50m_pct=up,
@@ -286,7 +316,10 @@ def write(net, lines, out, decks):
             for n, p in net.pads.items()
         },
         network=dict(
-            nodes=[dict(id=k, name=k, named=True, xyz=p.tolist()) for k, p in net.nodes.items()],
+            nodes=[
+                dict(id=k, name=a.NODE_NAMES[k], named=True, xyz=p.tolist())
+                for k, p in net.nodes.items()
+            ],
             roads=roads,
             turns=turns,
         ),
