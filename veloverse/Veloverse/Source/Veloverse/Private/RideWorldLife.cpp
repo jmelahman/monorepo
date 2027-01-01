@@ -879,12 +879,23 @@ void URideWorldLife::InitLakefront(UWorld* World, ARidePawn* Owner)
 	{
 		return;
 	}
+	bInnerPromenade = InnerPromenade(Net) != nullptr;
+	if (bInnerPromenade)
+	{
+		// Water is left on HW. Landscape traces would seat people under the paving.
+		Corridor.SetWaterSide(-1.0);
+		for (FSample& Sample : Corridor.MutableSamples())
+		{
+			Sample.bSurfaceConfirmed = true;
+		}
+	}
 	QualityTier = DetectQualityTier(Owner);
 	const FQualityConfig Cfg = QualityConfig(QualityTier);
 	if (!LakefrontSim.Init(Corridor, Cfg))
 	{
 		return;
 	}
+	bWaterSideResolved = bInnerPromenade;
 	ResolveWaterSide(World, Owner);
 	BuildPools(Owner, Cfg);
 
@@ -1030,8 +1041,9 @@ void URideWorldLife::BuildPools(ARidePawn* Owner, const FQualityConfig& Cfg)
 	}
 	if (WalkerRigs.Num() > 0)
 	{
-		WalkerPool.Reserve(Cfg.MaxVisibleWalkers);
-		for (int32 I = 0; I < Cfg.MaxVisibleWalkers; ++I)
+		const int32 Limit = bInnerPromenade ? 3 : Cfg.MaxVisibleWalkers;
+		WalkerPool.Reserve(Limit);
+		for (int32 I = 0; I < Limit; ++I)
 		{
 			const int32 RigIdx = I % WalkerRigs.Num();
 			if (!WalkerRigs.IsValidIndex(RigIdx) || !IsValid(WalkerRigs[RigIdx].Mesh))

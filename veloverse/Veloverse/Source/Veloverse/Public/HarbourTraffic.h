@@ -250,9 +250,18 @@ struct FGridFrame
 	double Vx = 0.0, Vy = 1.0;
 	bool bValid = false;
 
+	bool bLevelAvenue = false;
+
 	bool InitFromNetwork(const FRoadNetwork& Net)
 	{
 		bValid = false;
+		bLevelAvenue = Lakefront::InnerPromenade(Net) != nullptr;
+		if (bLevelAvenue)
+		{
+			// Inner Sound's level avenue runs due east, not along a ridden link.
+			const FPoint3 H = Net.Node("H")->At;
+			return InitFromPoints(H, {H.X + 100.0, H.Y, H.Z});
+		}
 		const FNetNode* J606 = Net.Node("J606_N");
 		const FNetNode* UrbE = Net.Node("URB_E");
 		if (!J606 || !UrbE)
@@ -811,6 +820,8 @@ public:
 				for (FSample& S : Ave.Corridor.MutableSamples())
 				{
 					S.SurfaceZ = S.Pos.Z;
+					// The parked wheels give the exact slab level, not the ground beneath it.
+					S.bSurfaceConfirmed = Frame.bLevelAvenue;
 				}
 				NewAvenues.push_back(std::move(Ave));
 			};

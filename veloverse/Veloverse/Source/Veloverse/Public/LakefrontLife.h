@@ -204,11 +204,32 @@ inline double DistXY(const FPoint3& A, const FPoint3& B)
 	return std::hypot(B.X - A.X, B.Y - A.Y);
 }
 
+// Inner Sound also has a W -> H rail trail. Only the H -> W mouth has
+// slabs, from sample 3 to 603 inclusive (scripts/v2_1/city.py).
+inline const FNetRoad* InnerPromenade(const FRoadNetwork& Net)
+{
+	if (Net.Node("H") && Net.Node("W") && Net.Node("R") && Net.Node("T"))
+	{
+		for (const FNetRoad& Road : Net.Roads)
+		{
+			if (Road.A == "H" && Road.B == "W" && Road.Points.size() >= 604)
+			{
+				return &Road;
+			}
+		}
+	}
+	return nullptr;
+}
+
 // Builds a single stitched polyline across contiguous lakefront roads (URB_E -> QUAY -> URB_W),
 // bridged seamlessly through any NetTurn connector at QUAY (or straight across the short mouth gap).
 // Returns empty if no lakefront road exists in Net (e.g. small test levels).
 inline std::vector<FPoint3> ExtractStitchedPath(const FRoadNetwork& Net)
 {
+	if (const FNetRoad* HW = InnerPromenade(Net))
+	{
+		return std::vector<FPoint3>(HW->Points.begin() + 3, HW->Points.begin() + 604);
+	}
 	std::vector<int> LakeRoads;
 	for (int I = 0; I < static_cast<int>(Net.Roads.size()); ++I)
 	{

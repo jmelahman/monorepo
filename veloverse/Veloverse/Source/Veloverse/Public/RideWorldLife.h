@@ -202,6 +202,7 @@ private:
 	bool bLakefrontEnabled = true;
 	bool bTrafficEnabled = true;
 	bool bWaterSideResolved = false;
+	bool bInnerPromenade = false;
 	bool bLogLife = false;
 	int32 QualityTier = -1;
 	uint64 FrameCounter = 0;

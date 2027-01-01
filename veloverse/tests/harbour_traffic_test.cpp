@@ -54,6 +54,36 @@ void SeedParkedCarsAlongAvenue(FSimulation& Sim, uint64_t SourceKey, double Cent
 	}
 }
 
+void TestInnerSound()
+{
+	FRoadNetwork Net;
+	for (auto Id : {"H", "W", "R", "T"})
+	{
+		Net.Nodes.push_back({Id, Id, true, {0, 0, 5}});
+	}
+	FNetRoad HW;
+	HW.A = "H";
+	HW.B = "W";
+	for (int I = 0; I <= 700; ++I)
+	{
+		HW.Points.push_back({-0.76 * I, 0.65 * I, 5.0});
+	}
+	Net.Roads.push_back(HW);
+	Net.Index();
+	const auto Path = Lakefront::ExtractStitchedPath(Net);
+	assert(Path.size() == 601);
+	assert(Path.front().X == HW.Points[3].X && Path.back().X == HW.Points[603].X);
+	FSimulation Sim;
+	assert(Sim.Init(Net, QualityConfig(1)));
+	SeedParkedCarsAlongAvenue(Sim, 1, 80, -524, -178, 28, 4.96);
+	Sim.RebuildAvenues();
+	assert(Sim.GetAvenues().size() == 1 && !Sim.GetCars().empty());
+	for (const auto& Sample : Sim.GetAvenues()[0].Corridor.GetSamples())
+	{
+		assert(Sample.bSurfaceConfirmed && std::abs(Sample.SurfaceZ - 4.96) < 1e-5);
+	}
+}
+
 void TestAvenueDiscoveryAndAtGradeSplit()
 {
 	const FRoadNetwork Net = MakeHarbourNet();
@@ -652,6 +682,7 @@ void TestPoolAssignmentPreservesVehicleIdentity()
 int main()
 {
 	TestAvenueDiscoveryAndAtGradeSplit();
+	TestInnerSound();
 	TestElevatedOverpassDoesNotSplitAvenue();
 	TestLaneKeepingAndBends();
 	TestCarSpacingNeverOverlaps();
