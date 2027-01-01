@@ -331,6 +331,10 @@ class Plan:
             ]
             strips.append((((2.56, -0.32), (2.56, 0.025)), (0, 0.345), (0, 1)))
             _lay_slabs(self.paving.part("promenade"), path, sign, strips, self.rng)
+            for i in (51, 537):
+                yaw = math.degrees(math.atan2(*(line[i + 1] - line[i - 1])[1::-1]))
+                xy = line[i, :2] + axes(yaw)[1] * sign * 5.33
+                self.slab(xy, line[i, 2] + 0.024, 0.2, 5.54, 0.65, yaw)
         for station in [84, 102, 138, 156, 174, *range(228, 490, 18)]:
             yaw = math.degrees(math.atan2(*(line[station - 1] - line[station + 1])[1::-1]))
             xy = line[station, :2] + axes(yaw)[1] * 33
@@ -487,6 +491,10 @@ class Plan:
         self.slab(quay(116, 190), 4.99, 25, 29, 2, basin.YAW)
         # Pedestrian crossing at the quiet end, clear of both the slips and channel.
         self.slab(quay(494, 94), 5.59, 5, 154, 0.55, basin.YAW, "promenade")
+        # The outer landing is 63 cm below the city end of the footbridge.
+        self.slab(quay(494, 168.5), 5.03, 5, 5, 0.6, basin.YAW)
+        for step in range(3):
+            self.slab(quay(494, 171.25 + step * 0.5), 5.43 - step * 0.16, 5, 0.5, 0.7, basin.YAW)
         for s in (491.7, 496.3):
             for i in range(43):
                 self.add(RAIL, quay(s, 22 + i * RAIL_PANEL_LEN), 5.59, 51, span=(7, 0.6))
