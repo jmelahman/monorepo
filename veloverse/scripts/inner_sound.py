@@ -58,6 +58,10 @@ def deck_joints(lib, src, sites):
 def place(lib, src, water):
     sites = json.loads((Path(src) / "sites.json").read_text())
     meshes = world_landmarks.checked_meshes()
+    for name in ("SeaArch", "MoorTors"):
+        copy = unreal.load_asset(f"/Game/World_v2/Landmarks/{name}_IS/{name}_IS")
+        if copy:
+            meshes[name] = copy
     deck_joints(lib, src, sites)
     box = meshes["Glacier"].get_bounding_box()
     if abs(box.min.y + 24050) < 5:

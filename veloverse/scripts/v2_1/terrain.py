@@ -378,16 +378,27 @@ def carve(h, river, spans):
     px, py, pool, _ = river[np.argmin(np.diff(river[:, 2])) + 1]
     basin = np.hypot(axis[x] - px, axis[y] - py)
     h[y, x] = np.minimum(h[y, x], pool - 3 + np.maximum(basin - 5, 0) * 4)
-    # A wave-cut trench runs out to open water from beneath the 96 m deck.
+    # A wave-cut gorge runs out to open water from beneath the 96 m deck.
+    # Keep the open arch span clear (±39 m) while exposing both end abutment
+    # piers (|d| = 43.2-48.0 m) seated squarely in steep rock walls. Never cut
+    # beneath the approach road ends at |d| >= 47.5 m.
     span = next(s for s in spans if s["asset"] == "CliffArch")
     cx, cy, _ = span["xyz"]
     offset = axis[None, :] - cx
-    channel = cy + np.minimum(offset, 0) * 0.16 + 7 * np.sin(offset / 32)
-    channel += smooth(-offset / 100) * (5 * np.sin(offset / 15) + 1.5 * np.sin(offset / 6))
-    trench = np.maximum(
-        abs(axis[:, None] - channel) - 25 + np.minimum(offset, 0) * 0.09, offset - 50
+    far = smooth((abs(offset) - 18) / 28)
+    wander = 7 * np.sin(offset / 32) + smooth(-offset / 100) * (
+        5 * np.sin(offset / 15) + 1.5 * np.sin(offset / 6)
     )
-    np.minimum(h, np.maximum(-9, trench * (1.4 + 0.31 * np.sin(offset / 11))), out=h)
+    channel = cy + far * (np.minimum(offset, 0) * 0.16 + wander)
+    half_w = a.mix(39.0, 25 - np.minimum(offset, 0) * 0.09, far)
+    # Steep rocky headwalls at the piers, gentler natural sides away from the span.
+    wall_slope = a.mix(5.6, 1.4 + 0.31 * np.sin(offset / 11), far)
+    trench = np.maximum(abs(axis[:, None] - channel) - half_w, offset - 50)
+    cut = np.maximum(-9, trench * wall_slope)
+    # Guard the road abutment ends under the bridge deck (no road cell lowered).
+    approach = smooth((abs(offset) - 6) / 6)
+    cut = np.where((approach < 1) & (abs(axis[:, None] - cy) >= 44.5), h, cut)
+    np.minimum(h, cut, out=h)
     return h
 
 

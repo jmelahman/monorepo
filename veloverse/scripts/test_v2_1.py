@@ -285,3 +285,97 @@ def test_place_names_and_regions_cover_every_node_and_link(monkeypatch, tmp_path
     spec = roads.write(net, lines, tmp_path, [])
     node_names = {n["id"]: n["name"] for n in spec["network"]["nodes"]}
     assert node_names == atlas.NODE_NAMES
+
+
+def test_cliffarch_footings_seated_and_no_road_cell_lowered():
+    h0, coast0, dr0, lake0, rough0, _, _ = atlas.field()
+    _, lines = roads.fit(h0, lake0)
+    river = terrain.jade()
+    coast = terrain.full(coast0)
+    sites, _ = terrain.placements(lines, coast, river)
+    graded = terrain.grade(h0, coast0, rough0, dr0, lines, sites["bridges"])
+    carved = terrain.carve(graded.copy(), river, sites["bridges"])
+
+    # No non-bridge WA road sample lowered by the CliffArch gorge carve (only deck interiors
+    # cross water). Pre-existing Jade river bank incising under JC is owned separately.
+    ca = next(b for b in sites["bridges"] if b["asset"] == "CliffArch")
+    lo, hi = ca["indices"]
+    wa = lines["WA"]
+    keep = np.ones(len(wa), bool)
+    keep[lo + 1 : hi] = False
+    delta = terrain.sample(carved, wa[keep, :2]) - terrain.sample(graded, wa[keep, :2])
+    assert np.all(delta >= -0.001), f"WA lowered by {delta.min():.3f} m"
+
+    # Both CliffArch footings bear on rock with zero floating samples; center span is open water.
+    a_end, b_end = wa[lo], wa[hi]
+    axis = (b_end - a_end) / np.linalg.norm(b_end - a_end)
+    pivot = (a_end + b_end) / 2
+    yaw = np.arctan2(axis[1], axis[0])
+    pitch = np.arcsin(axis[2])
+    c, s = np.cos(yaw), np.sin(yaw)
+    cp, sp = np.cos(pitch), np.sin(pitch)
+
+    def bridge_xy_z(lx, ly, lz):
+        fx = lx * cp - lz * sp
+        fz = lx * sp + lz * cp
+        return (
+            np.array([[pivot[0] + fx * c - ly * s, pivot[1] + fx * s + ly * c]]),
+            pivot[2] - 0.02 + fz,
+        )
+
+    for xs in (np.linspace(-48.0, -43.2, 5), np.linspace(43.2, 48.0, 5)):
+        for lx in xs:
+            for ly in np.linspace(-3.7, 3.7, 5):
+                xy, fz = bridge_xy_z(lx, ly, -28.0)
+                gz = float(terrain.sample(carved, xy)[0])
+                assert fz <= gz, (
+                    f"CliffArch footing floats at ({lx:.1f},{ly:.1f}): {fz:.2f} > {gz:.2f}"
+                )
+    for lx in (-32.0, 0.0, 32.0):
+        xy, _ = bridge_xy_z(lx, 0.0, 0.0)
+        assert float(terrain.sample(carved, xy)[0]) < 0.0
+
+
+def test_seaarch_elevation_versus_surf_ceiling():
+    # Documents why 1.5x SeaArch (opening ceiling 26.2 m above base) cannot stand in
+    # water (z=-3 m => ceiling 23.2 m) while carrying unchanged AB (min z > 35 m).
+    h0, coast0, _, lake0, *_ = atlas.field()
+    _, lines = roads.fit(h0, lake0)
+    river = terrain.jade()
+    coast = terrain.full(coast0)
+    sites, _ = terrain.placements(lines, coast, river)
+    sa = next(m for m in sites["landmarks"] if m["asset"] == "SeaArch")
+    ab = lines["AB"]
+    sea_level_arch_ceiling_m = -3.0 + 26.2
+    assert ab[:, 2].min() > sea_level_arch_ceiling_m + 10.0
+    coast_dist_m = float(terrain.sample(coast, np.array([sa["xyz"][:2]]))[0]) * atlas.UNIT
+    assert coast_dist_m > 500.0
+
+
+def test_inner_sound_landmark_copies_closed_and_within_budget():
+    import json
+
+    import import_inner_landmarks
+
+    root = Path(
+        "/home/jamison/.cache/veloverse/scratch/"
+        "is4-the-sea-arch-stands-in-surf-and-the-bridge-and-tors-sit-properly-in-the-grou/"
+        "inner_landmarks"
+    )
+    if not (root / "sea_arch_is" / "stats.json").exists():
+        pytest.skip("Inner Sound landmark copies not generated in this environment")
+    import_inner_landmarks.preflight(root)
+    sa = json.loads((root / "sea_arch_is" / "stats.json").read_text())
+    assert sa["SeaArch_IS"]["triangles"] <= int(59800 * 1.35)
+    v_ref = sa["vault_refinement"]
+    assert v_ref["vault_faces_after"] >= 3 * v_ref["vault_faces_before"]
+    for subdir, stem in (("sea_arch_is", "SeaArch_IS"), ("moor_tors_is", "MoorTors_IS")):
+        data = json.loads((root / subdir / "stats.json").read_text())
+        for suffix in ("", "_LOD1", "_LOD2"):
+            info = data[f"{stem}{suffix}"]
+            assert info["boundary_edges"] == 0
+            assert info["non_manifold_edges"] == 0
+            assert info["inward_polys"] == 0
+            assert info["bad_tangents"] == 0
+            assert info["bad_normals"] == 0
+            assert info["signed_volume_m3"] > 0
