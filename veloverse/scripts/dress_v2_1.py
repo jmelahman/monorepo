@@ -54,7 +54,7 @@ def water(out, jade):
     # Split at the vertical reach: only the waterfall kit renders the drop.
     cut = np.argmin(np.diff(jade[:, 2])) + 1
     # Its own channel runs the last few metres to the lip.
-    above = np.hypot(*(jade[:cut, :2] - jade[cut, :2]).T) > falls.SETBACK + 5
+    above = np.hypot(*(jade[:cut, :2] - jade[cut, :2]).T) > falls.FEEDER
     for name, p in [("Headwater", jade[:cut][above]), ("Estuary", jade[cut:])]:
         mesh = gltf_writer.Mesh()
         part = mesh.part("Water")

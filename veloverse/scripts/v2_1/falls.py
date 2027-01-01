@@ -14,7 +14,9 @@ from scipy.spatial import cKDTree
 
 LIP = 92.0  # the lip above the pool
 REACH = 640.0  # metres round the pool that headland() may touch
-SETBACK = 13.0  # plan metres of river, upstream of the pool, that the kit draws
+SETBACK = 13.0  # plan metres from the pool back to the lip
+FEEDER = 24.0  # plan metres from the pool where the river's ribbon hands over to the kit
+BACK = 4.0  # metres from the rim back to the full height of the land; the kit caps the gap
 # The foot of the wall, from the western bank (above road FM) round the pool to the eastern hill,
 # and how far the rim stands behind it. Negative at the fall: the lip overhangs its alcove.
 FOOT = np.array(
@@ -109,7 +111,7 @@ def headland(h, river, roads, step):
     top = np.minimum(top, ground + edge * 0.7)
     # Past the kit's western end a craggy hillside climbs from the road instead of a cliff.
     hillside = line[j, 2] - 0.16 + np.maximum(0, off - 8) * (1.9 + np.clip(rough * 4, -0.3, 0.3))
-    sheltered = (behind > 1.5) & (k > 0) & (k < len(wall) - 1)
+    sheltered = (behind > BACK) & (k > 0) & (k < len(wall) - 1)
     raised = np.where(sheltered, top, np.minimum(top, hillside))
     raised = np.where(inside & (sheltered | (rel[:, 1] < -35) | (rel[:, 0] > 30)), raised, ground)
     # Farther up, where the valley floor dips under the river, give it gentle shoulders.
