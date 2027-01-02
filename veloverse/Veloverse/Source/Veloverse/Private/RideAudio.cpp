@@ -1348,8 +1348,8 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 			float L = 0.f, R = 0.f;
 			BedForest.Sample(1.0, L, R);
 			float PanL = 0.f, PanR = 0.f;
-			ApplyDirectionalPan(L * 0.28f * SmoothForest, R * 0.28f * SmoothForest,
-			                    SmoothForestPan, 0.65f, PanL, PanR);
+			const float Gain = 0.28f * SmoothForest * (1.f - Own.DuckForest);
+			ApplyDirectionalPan(L * Gain, R * Gain, SmoothForestPan, 0.65f, PanL, PanR);
 			WavAmbL += PanL;
 			WavAmbR += PanR;
 		}
@@ -1490,7 +1490,8 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		{
 			const float Drive = TireLp * TireGain * SynthTireScale + GravelSample * SynthGravelScale +
 			                    FreehubSample + ChainSample * SynthChainScale + 0.5f * (WavTireL + WavTireR + BikeL + BikeR);
-			Cave.Step(BikeMix * Drive, AmbMix, CaveL, CaveR);
+			Cave.Step(BikeMix * Drive, AmbMix, CaveL, CaveR,
+			          AmbMix * Veloverse::InnerAudio::DripEcho * (Own.Cave.L + Own.Cave.R));
 		}
 		else if (bEchoing)
 		{

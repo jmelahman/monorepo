@@ -63,17 +63,18 @@ struct FLoopInfo
 	float Gain;       // linear, at full level
 };
 
-// Gains start from docs/audio/world-sounds.md. The falls are far above its 0.30 and 0.15: the user
-// wants them massive and clearly heard from the road, about 10 dB over the beds there.
+// Gains start from docs/audio/world-sounds.md and are balanced with the bike, wind and tyres at
+// 25 km/h: places within about 4 dB of each other and under the bike. The falls stand well above
+// them, massive and clearly heard from the road.
 inline constexpr std::array<FLoopInfo, LoopCount> Loops{{
-    {"waterfront_quiet", 0.22f}, {"city_hum", 0.15f},           {"people_square", 0.18f},
-    {"people_quiet_street", 0.18f}, {"cay_surf", 0.22f},        {"cay_palms", 0.18f},
-    {"terraces_insects_a", 0.18f}, {"terraces_insects_b", 0.18f}, {"jade_birds_stream", 0.20f},
-    {"jade_frogs", 0.20f},       {"crown_wind", 0.22f},         {"night_crickets", 0.15f},
-    {"evening_insects", 0.15f},  {"waterfall_near", 1.1f},      {"waterfall_far", 1.3f},
-    {"stream_1", 0.22f},         {"stream_2", 0.22f},           {"river", 0.22f},
-    {"steam_bubbling", 0.20f},   {"steam_hiss", 0.20f},         {"rigging", 0.15f},
-    {"cave_drips", 0.25f},
+    {"waterfront_quiet", 0.45f}, {"city_hum", 0.31f},           {"people_square", 0.37f},
+    {"people_quiet_street", 0.37f}, {"cay_surf", 0.40f},        {"cay_palms", 0.33f},
+    {"terraces_insects_a", 0.26f}, {"terraces_insects_b", 0.26f}, {"jade_birds_stream", 0.15f},
+    {"jade_frogs", 0.15f},       {"crown_wind", 0.41f},         {"night_crickets", 0.20f},
+    {"evening_insects", 0.18f},  {"waterfall_near", 1.20f},      {"waterfall_far", 1.45f},
+    {"stream_1", 0.15f},         {"stream_2", 0.15f},           {"river", 0.47f},
+    {"steam_bubbling", 0.15f},   {"steam_hiss", 0.15f},         {"rigging", 0.15f},
+    {"cave_drips", 0.80f},
 }};
 
 enum ECall { Owl, Crack, Creak, CallCount };
@@ -222,12 +223,14 @@ struct FLayer
 {
 	float Level = 0; // 0..1 of the loop's gain
 	float Pan = 0;   // -1 left, +1 right
+	float Air = 1;   // one-pole coefficient of the air in between: 1 is clear
 };
 
 struct FCallAim
 {
 	float Level = 0; // 0 while the call has no place here
 	float Pan = 0;
+	float Air = 1;
 };
 
 struct FTargets
@@ -235,7 +238,7 @@ struct FTargets
 	std::array<FLayer, LoopCount> Loop{};
 	std::array<FCallAim, CallCount> Call{};
 	// How far each generic bed gives way to the recording made for this place.
-	float DuckHarbour = 0, DuckCoast = 0, DuckMoor = 0;
+	float DuckHarbour = 0, DuckCoast = 0, DuckMoor = 0, DuckForest = 0;
 };
 
 // Distance from the ear to the falls' curtain, which stands from the pool up to the lip.
@@ -253,6 +256,19 @@ inline std::array<float, 2> FallsLevels(double DistanceM)
 	return {std::sqrt(1.f - Away), std::sqrt(Away) * Reach};
 }
 
+// Air takes the highs from a distant sound: clear up to NearM, falling to a low-pass of FarHz
+// at FarM.
+inline float AirAt(double DistanceM, double NearM, double FarM, float FarHz)
+{
+	const float Away = std::clamp(static_cast<float>((DistanceM - NearM) / (FarM - NearM)), 0.f, 1.f);
+	if (Away == 0.f) return 1.f;
+	const float Hz = 16000.f * std::pow(FarHz / 16000.f, Away);
+	return 1.f - std::exp(-6.2831853f * Hz / Rate);
+}
+
+// How much of the cave's own recording is sent into its echo (CaveAudio.h).
+inline constexpr float DripEcho = 0.5f;
+
 inline FTargets Targets(const FScene& Scene, const FClips& Clips)
 {
 	FTargets Out;
@@ -266,18 +282,18 @@ inline FTargets Targets(const FScene& Scene, const FClips& Clips)
 	const float Day = 1.f - Night;
 	const int Region = Scene.Region;
 
-	auto Set = [&](ELoop Loop, float Level, float Pan = 0.f)
+	auto Set = [&](ELoop Loop, float Level, float Pan = 0.f, float Air = 1.f)
 	{
 		if (Clips.Loop[Loop].Loaded())
 		{
-			Out.Loop[Loop] = {std::clamp(Level, 0.f, 1.f), Pan};
+			Out.Loop[Loop] = {std::clamp(Level, 0.f, 1.f), Pan, Air};
 		}
 	};
 	auto Point = [&](ELoop Loop, const FVec3& At, double NearM, double FarM)
 	{
 		const FVec3 Delta = At - Ear;
 		Set(Loop, static_cast<float>(Falloff(Delta.Length(), NearM, FarM)),
-		    static_cast<float>(0.8 * PanAt(Scene.Ear, Delta)));
+		    static_cast<float>(0.8 * PanAt(Scene.Ear, Delta)), AirAt(Delta.Length(), NearM, FarM, 3500));
 	};
 
 	if (Region == Lakefront)
@@ -286,7 +302,8 @@ inline FTargets Targets(const FScene& Scene, const FClips& Clips)
 		const float Awake = 1.f - 0.7f * Night;
 		Set(Waterfront, 0.25f + 0.75f * Scene.Ocean);
 		Set(CityHum, 1.f);
-		Set(PeopleSquare, Square * Awake);
+		Set(PeopleSquare, Square * Awake,
+		    static_cast<float>(0.5 * PanAt(Scene.Ear, Places::Square - Ear)));
 		Set(PeopleStreet, (1.f - 0.6f * Square) * Awake);
 		if (Clips.Loop[Waterfront].Loaded()) Out.DuckHarbour = 1.f;
 	}
@@ -312,6 +329,12 @@ inline FTargets Targets(const FScene& Scene, const FClips& Clips)
 		Set(CrownWind, 1.f);
 		if (Clips.Loop[CrownWind].Loaded()) Out.DuckMoor = 1.f;
 	}
+	// Under thick canopy the general forest bed alone would stand above every other place.
+	if ((Region == JadeGorge && Clips.Loop[JadeBirds].Loaded()) ||
+	    (Region == Basalt && Clips.Loop[Hiss].Loaded()))
+	{
+		Out.DuckForest = 0.35f;
+	}
 
 	// Open ground after dark: how much grass each region has.
 	constexpr std::array<float, 8> Grass{0.35f, 0.8f, 1.f, 1.f, 0.6f, 1.f, 0.5f, 0.f};
@@ -324,11 +347,13 @@ inline FTargets Targets(const FScene& Scene, const FClips& Clips)
 	if (Scene.FallsPool && Clips.HasFalls())
 	{
 		const FVec3 Delta = *Scene.FallsPool - Ear;
-		const auto Level = FallsLevels(FallsDistance(Ear, *Scene.FallsPool));
+		const double Away = FallsDistance(Ear, *Scene.FallsPool);
+		const auto Level = FallsLevels(Away);
+		const float Air = AirAt(Away, 25, 340, 2000);
 		// A wide curtain: never wholly to one side.
 		const float Pan = static_cast<float>(0.6 * PanAt(Scene.Ear, Delta));
-		Set(FallsNear, Level[0], Pan);
-		Set(FallsFar, Level[1], Pan);
+		Set(FallsNear, Level[0], Pan, Air);
+		Set(FallsFar, Level[1], Pan, Air);
 	}
 
 	// The river and its headwater, from the nearest point of each reach.
@@ -355,7 +380,8 @@ inline FTargets Targets(const FScene& Scene, const FClips& Clips)
 		for (int K = 0; K < 3; ++K)
 		{
 			Set(Reach[K], static_cast<float>(Falloff(Nearest[K], 12, FarM[K])),
-			    static_cast<float>(0.7 * PanAt(Scene.Ear, At[K] - Ear)));
+			    static_cast<float>(0.7 * PanAt(Scene.Ear, At[K] - Ear)),
+			    AirAt(Nearest[K], 15, FarM[K], 3000));
 		}
 	}
 
@@ -378,13 +404,13 @@ inline FTargets Targets(const FScene& Scene, const FClips& Clips)
 
 	Set(CaveDrips, 1.f); // reaches the ears only through the cave's share of the mix
 
-	auto Aim = [&](ECall Call, float Level, float Pan)
+	auto Aim = [&](ECall Call, float Level, float Pan, float Air = 1.f)
 	{
 		for (int I = 0; I < ClipsPerCall; ++I)
 		{
 			if (Clips.Call[Call * ClipsPerCall + I].Loaded())
 			{
-				Out.Call[Call] = {Level, Pan};
+				Out.Call[Call] = {Level, Pan, Air};
 			}
 		}
 	};
@@ -396,7 +422,7 @@ inline FTargets Targets(const FScene& Scene, const FClips& Clips)
 	{
 		const FVec3 Delta = Places::Glacier - Ear;
 		Aim(Crack, 0.4f + 0.6f * static_cast<float>(Falloff(Delta.Length(), 200, 1500)),
-		    static_cast<float>(0.8 * PanAt(Scene.Ear, Delta)));
+		    static_cast<float>(0.8 * PanAt(Scene.Ear, Delta)), AirAt(Delta.Length(), 200, 1500, 1500));
 	}
 	const float Creaks = static_cast<float>(Falloff(Mooring, 20, 90));
 	if (Creaks > 0.05f)
@@ -436,7 +462,7 @@ public:
 	struct FOut
 	{
 		FStereo Outside, Cave;
-		float DuckHarbour = 0, DuckCoast = 0, DuckMoor = 0;
+		float DuckHarbour = 0, DuckCoast = 0, DuckMoor = 0, DuckForest = 0;
 	};
 
 	FOut Step()
@@ -469,12 +495,15 @@ public:
 			if (Level == 0.f)
 			{
 				Now[I].Pan = Target.Loop[I].Pan;
+				Now[I].Air = Target.Loop[I].Air;
+				Low[I] = {};
 			}
 			const float Alpha = I >= FirstPlaced ? PlacedAlpha : BedAlpha;
 			Level += Alpha * (Want - Level);
 			if (!bReleasing)
 			{
 				Now[I].Pan += PlacedAlpha * (Target.Loop[I].Pan - Now[I].Pan);
+				Now[I].Air += PlacedAlpha * (Target.Loop[I].Air - Now[I].Air);
 			}
 			const FClip& Clip = Clips.Loop[I];
 			if (!Clip.Loaded())
@@ -483,8 +512,10 @@ public:
 			}
 			bAny = true;
 			// Two read heads half a loop apart make a wide image from one channel. A placed
-			// point source uses one head, so it stays a point.
-			const bool bWide = I < FirstPlaced || I == FallsNear || I == FallsFar || I == CaveDrips;
+			// point source uses one head, so it stays a point; so do the crowds, or each voice
+			// would come round again in the other ear half a loop later.
+			const bool bCrowd = I == PeopleSquare || I == PeopleStreet;
+			const bool bWide = (I < FirstPlaced && !bCrowd) || I == FallsNear || I == FallsFar || I == CaveDrips;
 			const double Half = static_cast<double>(Clip.Samples.size() / 2);
 			const float A = Clip.At(Pos[I]);
 			const float B = bWide ? Clip.At(Pos[I] + Half) : A;
@@ -496,8 +527,10 @@ public:
 			const float Gain = Loops[I].Gain * Level * Master;
 			const float Pan = Now[I].Pan;
 			FStereo& Bus = I == CaveDrips ? Out.Cave : Out.Outside;
-			Bus.L += A * Gain * std::sqrt(1.f - Pan);
-			Bus.R += B * Gain * std::sqrt(1.f + Pan);
+			Low[I].L += Now[I].Air * (A - Low[I].L);
+			Low[I].R += Now[I].Air * (B - Low[I].R);
+			Bus.L += Low[I].L * Gain * std::sqrt(1.f - Pan);
+			Bus.R += Low[I].R * Gain * std::sqrt(1.f + Pan);
 		}
 
 		StepCalls(Out.Outside, Master);
@@ -505,9 +538,11 @@ public:
 		DuckHarbour += BedAlpha * (Target.DuckHarbour - DuckHarbour);
 		DuckCoast += BedAlpha * (Target.DuckCoast - DuckCoast);
 		DuckMoor += BedAlpha * (Target.DuckMoor - DuckMoor);
+		DuckForest += BedAlpha * (Target.DuckForest - DuckForest);
 		Out.DuckHarbour = DuckHarbour;
 		Out.DuckCoast = DuckCoast;
 		Out.DuckMoor = DuckMoor;
+		Out.DuckForest = DuckForest;
 
 		bSounding = bAny || Voice.Clip;
 		if (bReleasing && Fade == 0.f)
@@ -520,6 +555,7 @@ public:
 			DuckHarbour = Target.DuckHarbour;
 			DuckCoast = Target.DuckCoast;
 			DuckMoor = Target.DuckMoor;
+			DuckForest = Target.DuckForest;
 			bSounding = false;
 			Settle = 1.f;
 		}
@@ -547,7 +583,7 @@ private:
 	{
 		const FClip* Clip = nullptr;
 		double Pos = 0;
-		float L = 0, R = 0;
+		float L = 0, R = 0, Air = 1, Low = 0;
 	};
 
 	float Random01()
@@ -583,14 +619,16 @@ private:
 			}
 			const float Pan = C == Owl ? 1.4f * Random01() - 0.7f : Target.Call[C].Pan;
 			const float Gain = Calls[C].Gain * Target.Call[C].Level;
-			Voice = {&Clips.Call[Pick], 0.0, Gain * std::sqrt(1.f - Pan), Gain * std::sqrt(1.f + Pan)};
+			Voice = {&Clips.Call[Pick], 0.0, Gain * std::sqrt(1.f - Pan), Gain * std::sqrt(1.f + Pan),
+			         Target.Call[C].Air};
 			Started = FStarted{Pick, Gain, Pan};
 			NextCallSec[C] = TimeSec + Calls[C].MinGapSec + (Calls[C].MaxGapSec - Calls[C].MinGapSec) * Random01();
 		}
 		if (Voice.Clip)
 		{
 			// The cuts are faded at both ends, so a call needs no envelope of its own.
-			const float V = Voice.Clip->At(Voice.Pos) * Master;
+			Voice.Low += Voice.Air * (Voice.Clip->At(Voice.Pos) - Voice.Low);
+			const float V = Voice.Low * Master;
 			Bus.L += V * Voice.L;
 			Bus.R += V * Voice.R;
 			Voice.Pos += Voice.Clip->Step;
@@ -604,12 +642,13 @@ private:
 	FTargets Target;
 	std::array<FLayer, LoopCount> Now{};
 	std::array<double, LoopCount> Pos{};
+	std::array<FStereo, LoopCount> Low{}; // the air filters' state
 	std::array<double, CallCount> NextCallSec{};
 	FVoice Voice;
 	std::optional<FStarted> Started;
 	std::uint32_t Random = 0x5c1e9a37u;
 	double TimeSec = 0.01;
-	float DuckHarbour = 0, DuckCoast = 0, DuckMoor = 0;
+	float DuckHarbour = 0, DuckCoast = 0, DuckMoor = 0, DuckForest = 0;
 	float Fade = 1.f, Settle = 1.f;
 	bool bReleasing = false, bSounding = false;
 };

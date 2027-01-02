@@ -1,3 +1,4 @@
+#include "CaveAudio.h"
 #include "InnerSoundAudio.h"
 
 #include <cassert>
@@ -127,9 +128,9 @@ static void TestFallsByDistance()
 static void TestPlaced()
 {
 	const auto Clips = All();
-	auto T = Inner::Targets(At("Basalt", Places::Vents), Clips);
+	auto T = Inner::Targets(At("Basalt & Steam", Places::Vents), Clips);
 	assert(Level(T, Inner::Bubbling) == 1 && Level(T, Inner::Hiss) == 1);
-	T = Inner::Targets(At("Basalt", Nowhere), Clips);
+	T = Inner::Targets(At("Basalt & Steam", Nowhere), Clips);
 	assert(Level(T, Inner::Bubbling) == 0 && Level(T, Inner::Rigging) == 0);
 	T = Inner::Targets(At("Lakefront", Places::Moorings[0]), Clips);
 	assert(Level(T, Inner::Rigging) == 1 && T.Call[Inner::Creak].Level == 1);
@@ -154,7 +155,7 @@ static void TestMissingFiles()
 	const auto T = Inner::Targets(Scene, None);
 	for (const auto& L : T.Loop) assert(L.Level == 0);
 	for (const auto& C : T.Call) assert(C.Level == 0);
-	assert(T.DuckHarbour == 0 && T.DuckCoast == 0 && T.DuckMoor == 0);
+	assert(T.DuckHarbour == 0 && T.DuckCoast == 0 && T.DuckMoor == 0 && T.DuckForest == 0);
 }
 
 struct FHeard
@@ -235,6 +236,91 @@ static void TestCalls()
 	assert(Inner::Targets(At("The Crown", Nowhere), Mixer.Clips).Call[Inner::Crack].Level > 0);
 }
 
+static void TestAir()
+{
+	assert(Inner::AirAt(10, 25, 340, 2000) == 1);
+	float Last = 1;
+	for (double D = 30; D <= 400; D += 10)
+	{
+		const float A = Inner::AirAt(D, 25, 340, 2000);
+		assert(A > 0 && A <= Last);
+		Last = A;
+	}
+	assert(Last == Inner::AirAt(340, 25, 340, 2000) && Last < 0.3f);
+
+	// Distant falls lose their highs: a fast square wave comes through duller, not just quieter.
+	auto Swing = [](float Air) {
+		Inner::FMixer Mixer;
+		Mixer.Clips.Loop[Inner::Hiss] = Tone(1000);
+		Inner::FTargets T;
+		T.Loop[Inner::Hiss] = {1, 0, Air};
+		Mixer.Aim(T, true);
+		Run(Mixer, 3);
+		float Step = 0, Before = Mixer.Step().Outside.L;
+		for (int I = 0; I < 1000; ++I)
+		{
+			const float Now = Mixer.Step().Outside.L;
+			Step = std::max(Step, std::abs(Now - Before));
+			Before = Now;
+		}
+		return Step;
+	};
+	assert(Swing(Inner::AirAt(300, 25, 340, 2000)) < 0.4f * Swing(1));
+
+	const auto Clips = All();
+	auto Scene = At("Jade Gorge", {Pool.X + 300, Pool.Y, Pool.Z});
+	Scene.FallsPool = Pool;
+	const auto T = Inner::Targets(Scene, Clips);
+	assert(T.Loop[Inner::FallsFar].Air < 0.4f && T.Loop[Inner::CityHum].Air == 1);
+}
+
+// One head each, so a voice is not heard again in the other ear half a loop later.
+static void TestCrowdsAreNotDoubled()
+{
+	for (const auto Loop : {Inner::PeopleSquare, Inner::PeopleStreet})
+	{
+		Inner::FMixer Mixer;
+		auto& Clip = Mixer.Clips.Loop[Loop];
+		Clip.Samples.assign(1000, 0);
+		Clip.Samples[100] = 20000;
+		Inner::FTargets T;
+		T.Loop[Loop] = {1, 0};
+		Mixer.Aim(T, true);
+		int Heard = 0;
+		for (int I = 0; I < 10 * Inner::Rate; ++I)
+		{
+			const auto F = Mixer.Step();
+			assert(F.Outside.L == F.Outside.R);
+			if (I >= 9 * Inner::Rate && F.Outside.L > 0.01f) ++Heard;
+		}
+		assert(Heard >= 44 && Heard <= 45); // once a loop
+	}
+}
+
+static void TestForestGivesWay()
+{
+	const auto Clips = All();
+	assert(Inner::Targets(At("Jade Gorge", Nowhere), Clips).DuckForest > 0);
+	assert(Inner::Targets(At("Basalt & Steam", Nowhere), Clips).DuckForest > 0);
+	assert(Inner::Targets(At("Olive Steps", Nowhere), Clips).DuckForest == 0);
+}
+
+// The drips are heard again off the rock; with nothing sent, the cave sounds as it did.
+static void TestDripEcho()
+{
+	Veloverse::FCaveAudio Plain, Sent;
+	float Difference = 0;
+	for (int I = 0; I < Inner::Rate; ++I)
+	{
+		float L = 0, R = 0, SL = 0, SR = 0;
+		Plain.Step(0, 0, L, R);
+		Sent.Step(0, 0, SL, SR, I < 100 ? 0.1f : 0.f);
+		if (I < 1000) assert(L == SL && R == SR); // no dry copy
+		Difference = std::max(Difference, std::abs(SL - L));
+	}
+	assert(Difference > 0.005f);
+}
+
 static void TestWav()
 {
 	// Stereo 16-bit at 48 kHz, opposite-ish channels.
@@ -265,6 +351,10 @@ int main()
 	TestFallsByDistance();
 	TestPlaced();
 	TestMissingFiles();
+	TestAir();
+	TestCrowdsAreNotDoubled();
+	TestForestGivesWay();
+	TestDripEcho();
 	TestFades();
 	TestCalls();
 	TestWav();

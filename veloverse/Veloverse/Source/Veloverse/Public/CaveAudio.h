@@ -25,7 +25,8 @@ struct FCaveAudio
 		return (Seed >> 8) / 16777216.f;
 	}
 
-	void Step(float Bike, float Ambience, float& OutL, float& OutR)
+	// Send: something else in the cave to echo; only its reflections come out here.
+	void Step(float Bike, float Ambience, float& OutL, float& OutR, float Send = 0.f)
 	{
 		if (--Next <= 0)
 		{
@@ -45,8 +46,8 @@ struct FCaveAudio
 		}
 		LowL += 0.42f * (Left[L] - LowL);
 		LowR += 0.42f * (Right[R] - LowR);
-		Left[L] = Bike + Drop + 0.52f * (LowL + LowR);
-		Right[R] = Bike + Drop + 0.52f * (LowL - LowR);
+		Left[L] = Bike + Send + Drop + 0.52f * (LowL + LowR);
+		Right[R] = Bike + Send + Drop + 0.52f * (LowL - LowR);
 		L = (L + 1) % Left.size();
 		R = (R + 1) % Right.size();
 		OutL = Drop * Pan + 0.36f * LowL;

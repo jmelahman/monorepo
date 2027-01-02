@@ -192,7 +192,7 @@ def scenarios(roads, places, field):
     add(
         "cave",
         "Lantern Cut",
-        "drips once inside the tunnel (the echo of your bike is not rendered)",
+        "drips and echo once inside the tunnel",
         (
             ride(road, (a + b) / 2, 40, cave=sorted((a, b))),
             f"{road.key} road through the portals",
@@ -213,6 +213,14 @@ def scenarios(roads, places, field):
             (past, "JF road into FJ road"),
             flags=flags,
         )
+
+    add(
+        "storm",
+        "Worst case: falls, rain and music",
+        "the falls ride-past in heavy rain with the menu music on: nothing should crackle",
+        (past, "JF road into FJ road"),
+        flags=["--rain", "--music"],
+    )
 
     # A ride across a region boundary.
     crown = by_key["FM"]
@@ -312,12 +320,19 @@ def main():
         path.unlink()
         notes.update(run.stderr.splitlines())
         rms, peak = level(wav)
+        world, bike, top = (
+            float(v) for v in re.search(r"^levels (\S+) (\S+) (\S+)", run.stdout, re.M).groups()
+        )
         calls = [line.split()[1:3] for line in run.stdout.splitlines() if line.startswith("call")]
         heard = ", ".join(f"{name} at {float(t):.0f} s" for t, name in calls)
-        print(f"{sc['name']:28s} rms {rms:6.1f} dBFS  peak {peak:6.1f}  {sc['where']}  {heard}")
+        print(
+            f"{sc['name']:28s} world {world:6.1f}  bike {bike:6.1f}  mix {rms:6.1f} dBFS  "
+            f"peak {peak:6.1f} (pre-clip {20 * math.log10(top):5.1f})  {sc['where']}  {heard}"
+        )
         table.append(
             f"<h2>{html.escape(sc['title'])}</h2><p>{html.escape(sc['what'])}<br>"
-            f"<small>{html.escape(sc['where'])}; average {rms:.0f} dBFS, peak {peak:.0f}"
+            f"<small>{html.escape(sc['where'])}; world {world:.0f} dBFS, your bike {bike:.0f}, "
+            f"mix peak {peak:.0f}"
             f"{'; calls: ' + heard if heard else ''}</small></p>"
             f'<audio controls preload="none" src="{sc["name"]}.wav"></audio>'
         )
@@ -328,9 +343,8 @@ def main():
         "<style>body{font:15px sans-serif;max-width:800px;margin:2em auto;padding:0 1em}"
         "audio{width:100%}</style><h1>Inner Sound listen-through</h1>"
         "<p>The game's mixing code, rendered offline at the default volumes (Master 85%, "
-        "Ambience 100%), riding at 25 km/h. Left out: your bike, wind, tyres, birds, traffic and "
-        "the cave echo, so judge places against each other, and the falls against today's roar. "
-        "Not yet heard in the game.</p>" + "".join(table)
+        "Bike and Ambience 100%, Music 80%), with your own bike, wind and tyres at 25 km/h. "
+        "Left out: birds and traffic. Not yet heard in the game.</p>" + "".join(table)
     )
     print(out / "listen.html")
 
