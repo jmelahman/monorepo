@@ -509,6 +509,101 @@ func TestProgressSkipsStillsWhoseFileIsGone(t *testing.T) {
 	if atts, _ := ticket["attachments"].([]any); len(atts) != 2 {
 		t.Fatalf("ticket attachments = %v, want both", ticket["attachments"])
 	}
+	statuses, _ := ticket["attachment_status"].([]any)
+	if len(statuses) != 2 {
+		t.Fatalf("attachment_status = %v, want 2 entries", ticket["attachment_status"])
+	}
+	deadStatus, _ := statuses[0].(map[string]any)
+	aliveStatus, _ := statuses[1].(map[string]any)
+	if deadStatus["exists"] != false {
+		t.Fatalf("dead attachment status = %v, want exists=false", deadStatus)
+	}
+	if aliveStatus["exists"] != true || aliveStatus["size"] != float64(len(pngBytes)) {
+		t.Fatalf("alive attachment status = %v, want exists=true size=%d", aliveStatus, len(pngBytes))
+	}
+}
+
+func TestAttachReceiptStatusAndSessionOwnership(t *testing.T) {
+	redirectUserConfig(t)
+	e := newEnv(t)
+	b := e.seedBoard("Receipt")
+	fs := filesBoard(t, e.repoPath, "Receipt")
+	tk1, err := fs.Create(board.Ticket{Title: "Owner ticket", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tk2, err := fs.Create(board.Ticket{Title: "Other ticket", Column: "Doing"}, "director")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbTk1 := e.seedTicket(b, "Owner ticket")
+	dbTk2 := e.seedTicket(b, "Other ticket")
+	sess1 := e.seedSession(dbTk1)
+	_ = dbTk2
+
+	shot := filepath.Join(b.WorktreeRoot, tk1.Slug, "proof.png")
+	writePNG(t, shot)
+	base1 := fmt.Sprintf("/api/boards/%d/files/%s/", b.ID, tk1.Slug)
+	base2 := fmt.Sprintf("/api/boards/%d/files/%s/", b.ID, tk2.Slug)
+
+	// Path attach returns a response-only receipt with the stored size.
+	pathResp := decodeJSON[map[string]any](t, e.post(base1+"attach", map[string]string{"path": shot, "caption": "proof"}))
+	receipt, _ := pathResp["attached"].(map[string]any)
+	if receipt["index"] != float64(0) || receipt["size"] != float64(len(pngBytes)) {
+		t.Fatalf("attached receipt = %v, want index=0 size=%d", receipt, len(pngBytes))
+	}
+	keptPath, _ := receipt["path"].(string)
+	if !strings.HasPrefix(keptPath, storeDir(e, b, tk1.Slug)+string(filepath.Separator)) {
+		t.Fatalf("receipt path = %q, want copy under %s", keptPath, storeDir(e, b, tk1.Slug))
+	}
+
+	uploadAs := func(base, sid, name string, body []byte) *http.Response {
+		req, err := http.NewRequest(http.MethodPost, e.srv.URL+base+"attach/upload?name="+url.QueryEscape(name)+"&as=worker", bytes.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "image/png")
+		if sid != "" {
+			req.Header.Set(api.SessionIDHeader, sid)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	// Worker session cannot upload to another ticket.
+	assertStatus(t, uploadAs(base2, strconv.FormatInt(sess1.ID, 10), "stolen.png", pngBytes), http.StatusForbidden)
+	assertStatus(t, uploadAs(base1, "999999", "bogus.png", pngBytes), http.StatusForbidden)
+
+	// Owning worker session upload succeeds and reports exact stored size.
+	upBody := append(append([]byte(nil), pngBytes...), []byte("extra-bytes")...)
+	upResp := uploadAs(base1, strconv.FormatInt(sess1.ID, 10), "uploaded.png", upBody)
+	assertStatus(t, upResp, http.StatusOK)
+	upGot := decodeJSON[map[string]any](t, upResp)
+	upReceipt, _ := upGot["attached"].(map[string]any)
+	if upReceipt["index"] != float64(1) || upReceipt["size"] != float64(len(upBody)) {
+		t.Fatalf("upload receipt = %v, want index=1 size=%d", upReceipt, len(upBody))
+	}
+	upStatuses, _ := upGot["attachment_status"].([]any)
+	if len(upStatuses) != 2 {
+		t.Fatalf("attachment_status = %v, want 2 entries", upGot["attachment_status"])
+	}
+	if s1, _ := upStatuses[1].(map[string]any); s1["exists"] != true || s1["size"] != float64(len(upBody)) {
+		t.Fatalf("attachment_status[1] = %v, want exists=true size=%d", s1, len(upBody))
+	}
+
+	// Response-only fields must never be persisted to .board/tickets/<slug>.json.
+	rawFile, err := os.ReadFile(filepath.Join(e.repoPath, board.Dir, "tickets", tk1.Slug+".json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{`"attached"`, `"attachment_status"`} {
+		if strings.Contains(string(rawFile), forbidden) {
+			t.Fatalf("ticket file contains response-only key %s: %s", forbidden, rawFile)
+		}
+	}
 }
 
 func TestLandDoneKeepsAttachmentsFromTheWorktree(t *testing.T) {

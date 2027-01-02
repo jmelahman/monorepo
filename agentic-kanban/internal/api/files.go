@@ -419,6 +419,22 @@ func (h *handlers) activeSessionsByTicket(sessions []db.Session) map[int64]*db.S
 	return byTicket
 }
 
+// AttachmentInfo reports server-observed state for one entry of
+// Ticket.Attachments, indexed by position. Response-only: never persisted in
+// .board/tickets/*.json.
+type AttachmentInfo struct {
+	Exists bool  `json:"exists"`
+	Size   int64 `json:"size,omitempty"`
+}
+
+// AttachReceipt confirms what attach or attach/upload stored on the server.
+// Response-only: never persisted in .board/tickets/*.json.
+type AttachReceipt struct {
+	Index int    `json:"index"`
+	Path  string `json:"path"`
+	Size  int64  `json:"size"`
+}
+
 type fileTicketResp struct {
 	Slug            string `json:"slug"`
 	ID              int64  `json:"id,omitempty"`
@@ -426,7 +442,35 @@ type fileTicketResp struct {
 	// DirectorNotified is set by the answer and dismiss routes for the user:
 	// false means it was saved but no director will be told.
 	DirectorNotified *bool `json:"director_notified,omitempty"`
+	// AttachmentStatus reports whether each attachment exists on the server and
+	// its byte size (response-only, never persisted in the ticket file).
+	AttachmentStatus []AttachmentInfo `json:"attachment_status,omitempty"`
+	// Attached is set by attach and attach/upload to confirm what the server
+	// stored (response-only, never persisted in the ticket file).
+	Attached *AttachReceipt `json:"attached,omitempty"`
 	board.Ticket
+}
+
+func attachmentStatuses(atts []board.Attachment) []AttachmentInfo {
+	if len(atts) == 0 {
+		return nil
+	}
+	out := make([]AttachmentInfo, len(atts))
+	for i, a := range atts {
+		if fi, err := os.Stat(a.Path); err == nil && fi.Mode().IsRegular() {
+			out[i] = AttachmentInfo{Exists: true, Size: fi.Size()}
+		}
+	}
+	return out
+}
+
+func decorateAttachReceipt(kept string, size int64) func(*fileTicketResp) {
+	return func(resp *fileTicketResp) {
+		if idx := slices.IndexFunc(resp.Attachments, func(a board.Attachment) bool { return a.Path == kept }); idx >= 0 {
+			resp.Attached = &AttachReceipt{Index: idx, Path: kept, Size: size}
+		}
+		resp.AttachmentStatus = attachmentStatuses(resp.Attachments)
+	}
 }
 
 // getFileTicket returns a ticket's .board/ file data (attachments, notes,
@@ -454,7 +498,13 @@ func (h *handlers) getFileTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id, active := h.fileTicketMeta(r.Context(), pathID(r), t.Slug)
-	writeJSON(w, http.StatusOK, fileTicketResp{Slug: t.Slug, ID: id, ActiveSessionID: active, Ticket: t})
+	writeJSON(w, http.StatusOK, fileTicketResp{
+		Slug:             t.Slug,
+		ID:               id,
+		ActiveSessionID:  active,
+		AttachmentStatus: attachmentStatuses(t.Attachments),
+		Ticket:           t,
+	})
 }
 
 func isAllowedMediaExt(path string) bool { return attachstore.IsMedia(path) }
@@ -565,13 +615,17 @@ func (h *handlers) attachFile(w http.ResponseWriter, r *http.Request) {
 		h.httpError(w, fmt.Errorf("attachment too large (limit %d bytes / %d MiB)", attachstore.MaxBytes, attachstore.MaxBytes>>20), http.StatusRequestEntityTooLarge)
 		return
 	}
+	storedSize := fi.Size()
+	if sfi, serr := os.Stat(kept); serr == nil {
+		storedSize = sfi.Size()
+	}
 	a := board.Attachment{Path: kept, Kind: req.Kind, Caption: req.Caption, Group: req.Group}
 	if kept != path {
 		a.Source = path
 	}
 	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
 		return fs.Attach(slug, a, requestActor(r, req.As))
-	})
+	}, decorateAttachReceipt(kept, storedSize))
 }
 
 const maxAttachSourceLen = 4096
@@ -585,6 +639,10 @@ const maxAttachSourceLen = 4096
 func (h *handlers) attachFileUpload(w http.ResponseWriter, r *http.Request) {
 	slug, ok := h.fileSlug(w, r)
 	if !ok {
+		return
+	}
+	if sid := strings.TrimSpace(r.Header.Get(SessionIDHeader)); sid != "" && !h.sessionOwnsTicket(r.Context(), sid, pathID(r), slug) {
+		h.httpError(w, errors.New("a worker session can only upload attachments to its own ticket"), http.StatusForbidden)
 		return
 	}
 	q := r.URL.Query()
@@ -626,6 +684,10 @@ func (h *handlers) attachFileUpload(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	var storedSize int64
+	if sfi, serr := os.Stat(kept); serr == nil {
+		storedSize = sfi.Size()
+	}
 	a := board.Attachment{
 		Path:    kept,
 		Source:  source,
@@ -635,7 +697,7 @@ func (h *handlers) attachFileUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	h.writeFile(w, r, http.StatusOK, func(fs *board.Store) (board.Ticket, error) {
 		return fs.Attach(slug, a, requestActor(r, q.Get("as")))
-	})
+	}, decorateAttachReceipt(kept, storedSize))
 }
 
 var (

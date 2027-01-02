@@ -61,7 +61,8 @@ func (o *filesOpts) attachCmd() *cobra.Command {
 			return nil, false, nil // an older server: attach locally
 		}
 		if strings.HasPrefix(err.Error(), "403 ") && os.Getenv("KANBAN_SESSION_ID") != "" && attachstore.IsMedia(path) {
-			f, size, uerr := openUploadableScratchMedia(args[0], path)
+			ticketID := serverTicketID(ctx, c, id, args[0])
+			f, size, uerr := openUploadableScratchMedia(args[0], ticketID, path)
 			if uerr != nil {
 				return nil, true, fmt.Errorf("%w (upload skipped: %w)", err, uerr)
 			}
@@ -80,8 +81,9 @@ into the kanban data dir's attachment store (<data dir>/attachments/<board>/<slu
 and the ticket records the copy, so it outlives the worktree it was made in;
 "source" keeps the path it came from. In a session the server makes the copy, and
 images or clips in the worker's own temp folder, agent scratch folder, or the
-ticket's shared scratch folder (~/.cache/<project>/scratch/<slug>/) are uploaded
-to the server directly.`
+ticket's shared scratch folder (~/.cache/<project>/scratch/<slug>/ or
+~/.cache/<project>/scratch/<ticket-id>/) are uploaded to the server directly.
+On success the output prints the stored attachment path and byte size.`
 	c.Flags().StringVar(&kind, "kind", "", "what it is, e.g. still or log")
 	c.Flags().StringVar(&caption, "caption", "", "a caption")
 	c.Flags().StringVar(&group, "group", "", "the version it belongs to, for before/after")
@@ -157,13 +159,29 @@ func localAttachments() attachstore.Store {
 	return attachstore.New(cfg.DataDir)
 }
 
+// serverTicketID fetches the ticket's server-assigned numeric ID so the CLI
+// never trusts a worker-set environment variable to pick a scratch folder.
+func serverTicketID(ctx context.Context, c *client.Client, boardID int64, slug string) int64 {
+	raw, err := c.GetFileTicket(ctx, boardID, slug)
+	if err != nil {
+		return 0
+	}
+	var tk struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(raw, &tk); err != nil || tk.ID <= 0 {
+		return 0
+	}
+	return tk.ID
+}
+
 // openUploadableScratchMedia opens a regular image or video file in the calling
 // worker's own temp/scratch folder for upload to the server. It resolves
 // symlinks first, refuses secret locations and anything under the kanban data
 // dir (so server-side files such as secrets.key or kanban.db cannot be
 // uploaded), and opens the resolved file with O_NOFOLLOW|O_NONBLOCK inside
 // os.OpenRoot.
-func openUploadableScratchMedia(slug, path string) (*os.File, int64, error) {
+func openUploadableScratchMedia(slug string, ticketID int64, path string) (*os.File, int64, error) {
 	if attachstore.IsSecretPath(path) {
 		return nil, 0, fmt.Errorf("%s is in a secret location", path)
 	}
@@ -179,8 +197,8 @@ func openUploadableScratchMedia(slug, path string) (*os.File, int64, error) {
 	if err == nil && cfg.DataDir != "" && attachstore.Within(cfg.DataDir, resolved) {
 		return nil, 0, fmt.Errorf("%s is inside the kanban data directory", path)
 	}
-	if !isClientScratchPath(slug, resolved) {
-		return nil, 0, fmt.Errorf("%s is not in an uploadable folder (allowed: $TMPDIR, /tmp, ~/.gemini/<app>/brain/<id>/scratch/, ~/.cache/<project>/scratch/%s/)", path, slug)
+	if !isClientScratchPath(slug, ticketID, resolved) {
+		return nil, 0, fmt.Errorf("%s is not in an uploadable folder (allowed: %s)", path, allowedScratchFoldersText(slug, ticketID))
 	}
 	if lfi, lerr := os.Lstat(path); lerr == nil && lfi.Mode()&os.ModeSymlink != 0 && !attachstore.Within(filepath.Dir(path), resolved) {
 		return nil, 0, fmt.Errorf("%s is a symlink escaping its directory", path)
@@ -214,16 +232,30 @@ func openUploadableScratchMedia(slug, path string) (*os.File, int64, error) {
 	return f, fi.Size(), nil
 }
 
+func allowedScratchFoldersText(slug string, ticketID int64) string {
+	folders := []string{
+		"$TMPDIR",
+		"/tmp",
+		"~/.gemini/<app>/brain/<id>/scratch/",
+		fmt.Sprintf("~/.cache/<project>/scratch/%s/", slug),
+	}
+	if ticketID > 0 {
+		folders = append(folders, fmt.Sprintf("~/.cache/<project>/scratch/%d/", ticketID))
+	}
+	return strings.Join(folders, ", ")
+}
+
 // isClientScratchPath reports whether resolved (already symlink-resolved) lies
 // under the worker's own temp directory (os.TempDir(), /tmp — private tmpfs
 // inside bwrap), an agent scratch folder (~/.gemini/<app>/brain/<id>/scratch),
-// or the ticket's shared scratch folder (~/.cache/<project>/scratch/<slug>).
+// or the ticket's shared scratch folder (~/.cache/<project>/scratch/<slug> or
+// ~/.cache/<project>/scratch/<ticket-id>).
 // Paths inside $HOME outside those scratch folders are rejected even if $HOME
 // itself lives under /tmp.
-func isClientScratchPath(slug, resolved string) bool {
+func isClientScratchPath(slug string, ticketID int64, resolved string) bool {
 	home, homeErr := os.UserHomeDir()
 	if homeErr == nil && home != "" {
-		if isGeminiScratchPath(home, resolved) || isTicketScratchPath(home, slug, resolved) {
+		if isGeminiScratchPath(home, resolved) || isTicketScratchPath(home, slug, ticketID, resolved) {
 			return true
 		}
 		if attachstore.Within(home, resolved) {
@@ -245,8 +277,9 @@ func evalSymlinksOrClean(p string) string {
 	return filepath.Clean(p)
 }
 
-func isTicketScratchPath(home, slug, resolved string) bool {
-	if !board.ValidSlug(slug) {
+func isTicketScratchPath(home, slug string, ticketID int64, resolved string) bool {
+	validSlug := board.ValidSlug(slug)
+	if !validSlug && ticketID <= 0 {
 		return false
 	}
 	cacheRoot := evalSymlinksOrClean(filepath.Join(home, ".cache"))
@@ -255,8 +288,8 @@ func isTicketScratchPath(home, slug, resolved string) bool {
 		return false
 	}
 	parts := strings.Split(filepath.ToSlash(rel), "/")
-	// Expect <project>/scratch/<slug>/<file...>
-	if len(parts) < 4 || parts[1] != "scratch" || parts[2] != slug {
+	// Expect <project>/scratch/<slug-or-ticket-id>/<file...>
+	if len(parts) < 4 || parts[1] != "scratch" {
 		return false
 	}
 	for _, p := range parts[:3] {
@@ -264,7 +297,13 @@ func isTicketScratchPath(home, slug, resolved string) bool {
 			return false
 		}
 	}
-	return true
+	if validSlug && parts[2] == slug {
+		return true
+	}
+	if ticketID > 0 && parts[2] == strconv.FormatInt(ticketID, 10) {
+		return true
+	}
+	return false
 }
 
 func isGeminiScratchPath(home, resolved string) bool {

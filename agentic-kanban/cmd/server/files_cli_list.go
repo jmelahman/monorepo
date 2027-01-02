@@ -147,6 +147,7 @@ func (o *filesOpts) showCmd() *cobra.Command {
 				if o.asJSON {
 					o.annotateTickets(ctx, ts)
 				}
+				o.fillAttachmentStatusFromServer(ctx, &ts[0])
 				return emitTicketValue(cmd.OutOrStdout(), o.asJSON, ts[0])
 			}
 			if !missing {

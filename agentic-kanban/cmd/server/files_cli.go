@@ -562,15 +562,73 @@ func parsePoint(s string) (float64, float64, error) {
 	return x, y, nil
 }
 
+// attachmentInfo mirrors api.AttachmentInfo (response-only, never persisted).
+type attachmentInfo struct {
+	Exists bool  `json:"exists"`
+	Size   int64 `json:"size,omitempty"`
+}
+
+// attachReceipt mirrors api.AttachReceipt (response-only, never persisted).
+type attachReceipt struct {
+	Index int    `json:"index"`
+	Path  string `json:"path"`
+	Size  int64  `json:"size"`
+}
+
 // ticketJSON is a ticket as the CLI prints it: the file's fields plus its
 // slug, the server ticket id when known from the server, and the id of its
-// active session, if any. ID and ActiveSessionID are response-only fields,
-// never persisted in the ticket file.
+// active session, if any. ID, ActiveSessionID, AttachmentStatus and Attached
+// are response-only fields, never persisted in the ticket file.
 type ticketJSON struct {
-	Slug            string `json:"slug"`
-	ID              int64  `json:"id,omitempty"`
-	ActiveSessionID *int64 `json:"active_session_id,omitempty"`
+	Slug             string           `json:"slug"`
+	ID               int64            `json:"id,omitempty"`
+	ActiveSessionID  *int64           `json:"active_session_id,omitempty"`
+	AttachmentStatus []attachmentInfo `json:"attachment_status,omitempty"`
+	Attached         *attachReceipt   `json:"attached,omitempty"`
 	board.Ticket
+}
+
+// fillAttachmentStatusFromServer queries the server for attachment existence
+// and sizes when a session sandbox cannot see an attachment path locally.
+func (o *filesOpts) fillAttachmentStatusFromServer(ctx context.Context, tj *ticketJSON) {
+	if os.Getenv("KANBAN_SESSION_ID") == "" || len(tj.Attachments) == 0 || len(tj.AttachmentStatus) == len(tj.Attachments) {
+		return
+	}
+	need := false
+	for _, a := range tj.Attachments {
+		if _, err := os.Stat(a.Path); errors.Is(err, os.ErrNotExist) {
+			need = true
+			break
+		}
+	}
+	if !need {
+		return
+	}
+	c, id, ok := o.serverBoard(ctx)
+	if !ok {
+		return
+	}
+	raw, err := c.GetFileTicket(ctx, id, tj.Slug)
+	if err != nil {
+		return
+	}
+	var remote ticketJSON
+	if err := json.Unmarshal(raw, &remote); err != nil || len(remote.AttachmentStatus) != len(remote.Attachments) {
+		return
+	}
+	byPath := make(map[string]attachmentInfo, len(remote.Attachments))
+	for i, a := range remote.Attachments {
+		byPath[a.Path] = remote.AttachmentStatus[i]
+	}
+	status := make([]attachmentInfo, len(tj.Attachments))
+	for i, a := range tj.Attachments {
+		st, ok := byPath[a.Path]
+		if !ok {
+			return
+		}
+		status[i] = st
+	}
+	tj.AttachmentStatus = status
 }
 
 // annotateTickets fills in the server-assigned ticket id and active session
@@ -683,14 +741,41 @@ func emitTicketValue(out io.Writer, asJSON bool, tj ticketJSON) error {
 		}
 	}
 	for i, a := range t.Attachments {
-		missing := ""
-		if _, err := os.Stat(a.Path); errors.Is(err, os.ErrNotExist) {
-			missing = " [file missing]"
+		caption := ""
+		if a.Caption != "" {
+			caption = " " + a.Caption
 		}
-		fmt.Fprintf(out, "attached %d: %s %s%s\n", i, a.Path, a.Caption, missing)
+		fmt.Fprintf(out, "attached %d: %s%s%s\n", i, a.Path, caption, attachmentStateLabel(tj, i, a.Path))
 	}
 	for _, n := range t.Notes {
 		fmt.Fprintf(out, "%s %s: %s\n", n.At.Format("2006-01-02 15:04"), n.Author, n.Text)
 	}
 	return nil
+}
+
+func attachmentStateLabel(tj ticketJSON, i int, path string) string {
+	if i < len(tj.AttachmentStatus) {
+		st := tj.AttachmentStatus[i]
+		if st.Exists {
+			return fmt.Sprintf(" (%d bytes)", st.Size)
+		}
+		return " [file missing]"
+	}
+	if tj.Attached != nil && tj.Attached.Index == i && tj.Attached.Path == path {
+		return fmt.Sprintf(" (%d bytes)", tj.Attached.Size)
+	}
+	fi, err := os.Stat(path)
+	if err == nil {
+		if fi.Mode().IsRegular() {
+			return fmt.Sprintf(" (%d bytes)", fi.Size())
+		}
+		return ""
+	}
+	if os.Getenv("KANBAN_SESSION_ID") != "" {
+		return " [not visible from sandbox]"
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		return " [file missing]"
+	}
+	return ""
 }
