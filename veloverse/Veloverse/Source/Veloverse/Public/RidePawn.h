@@ -696,7 +696,7 @@ private:
 	TWeakObjectPtr<USkyLightComponent> SkyLight;
 	TWeakObjectPtr<UExponentialHeightFogComponent> Fog;
 	bool bInnerSound = false; // riding L_World_v2
-	TArray<float> ProbeSettingsBefore; // Lumen's own values, put back when the ride ends
+	TOptional<float> ProbeRoughnessBefore; // Lumen's own value, put back when the ride ends
 	TWeakObjectPtr<class USkyAtmosphereComponent> Atmosphere;
 	float Rayleigh = 0.f, Mie = 0.f, Absorption = 0.f;
 	TWeakObjectPtr<APostProcessVolume> Post;
