@@ -86,13 +86,14 @@ def road_material_spec(info):
 
 
 def asset_maps(src):
-    """Return paths to v2_1 road_dist.png, canopy.png, and ground_cover.json under src."""
+    """Return paths to v2_1 ground-cover data under src.
+
+    canopy.png is not imported (no material reads it; see oc.py:1506). road_dist.png is not
+    imported because shared M_WorldGround and the foliage masters hardcode v1's texture and
+    world extent (oc_climb.py:1229-1294) rather than exposing material instance parameters.
+    """
     root = Path(src)
-    return {
-        name: root / name
-        for name in ("road_dist.png", "canopy.png", "ground_cover.json")
-        if (root / name).exists()
-    }
+    return {name: root / name for name in ("ground_cover.json",) if (root / name).exists()}
 
 
 def ground_cover_groups(src):
@@ -108,48 +109,40 @@ def ground_cover_groups(src):
     return groups
 
 
-def import_maps(lib, src, dry_run=False):
-    """Import road_dist.png and canopy.png into /Game/World_v2/Road as non-sRGB masks."""
-    maps = asset_maps(src)
-    imported = []
-    for name in ("road_dist.png", "canopy.png"):
-        path = maps.get(name)
-        if path is None:
-            continue
-        if dry_run:
-            imported.append(f"/Game/World_v2/Road/{path.stem}")
-            continue
-        tex = next(
-            a
-            for a in lib.import_file(str(path), "/Game/World_v2/Road")
-            if isinstance(a, unreal.Texture)
-        )
-        tex.set_editor_property("srgb", False)
-        tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_MASKS)
-        tex.set_editor_property("never_stream", True)
-        lib.assets.save_loaded_asset(tex, False)
-        imported.append(tex.get_path_name())
-    return imported
+def _find_meshes(folder):
+    """Return loaded StaticMesh assets under folder (empty list if folder/meshes missing)."""
+    paths = unreal.EditorAssetLibrary.list_assets(folder, recursive=True)
+    return [a for a in (unreal.load_asset(p) for p in paths) if isinstance(a, unreal.StaticMesh)]
 
 
 def place_ground_cover(lib, src, dry_run=False):
-    """Instance ground_cover.json using existing live-world Megascans StaticMeshes."""
+    """Instance ground_cover.json using existing live-world Megascans StaticMeshes.
+
+    Validates every referenced mesh folder before placing any instance and raises with the
+    full list if any species folder is missing or has no StaticMesh assets.
+    """
     groups = ground_cover_groups(src)
     if dry_run:
         return {f"{b}/{s}": len(rows) for (b, s), rows in sorted(groups.items())}
     if not groups:
         return {}
+    resolved = {}
+    missing = []
+    for biome, slug in sorted(groups):
+        folder = f"/Game/Megascans/{biome}/{slug}"
+        meshes = _find_meshes(folder)
+        if not meshes:
+            missing.append(folder)
+        else:
+            resolved[(biome, slug)] = meshes
+    if missing:
+        raise RuntimeError(
+            "Inner Sound ground cover missing mesh folders:\n  " + "\n  ".join(missing)
+        )
     inst = lib.Instances("GroundCover")
     counts = {}
     for (biome, slug), rows in sorted(groups.items()):
-        folder = f"/Game/Megascans/{biome}/{slug}"
-        paths = unreal.EditorAssetLibrary.list_assets(folder, recursive=True)
-        meshes = [
-            a for a in (unreal.load_asset(p) for p in paths) if isinstance(a, unreal.StaticMesh)
-        ]
-        if not meshes:
-            unreal.log_warning(f"Inner Sound ground cover missing meshes: {folder}")
-            continue
+        meshes = resolved[(biome, slug)]
         for i, row in enumerate(rows):
             mesh = meshes[i % len(meshes)]
             x, y, z = row["xyz_cm"]
@@ -226,7 +219,6 @@ def place(lib, src, water):
         yield 5
     yield from inner_baths.place(lib, src)
     yield from inner_city.place(lib, src)
-    import_maps(lib, src)
     place_ground_cover(lib, src)
     yield 5
     for name in ("Headwater", "Estuary", "Crater"):
