@@ -414,6 +414,16 @@ while true; do
 		vulkan_note="ride_test: retry also died with VulkanQuery SyncPoint assert (exit 139) with frames not complete ($frame_info); not retrying again"
 		echo "$vulkan_note" >&2
 		break
+	elif [ "$status" -eq 124 ]; then
+		if frame_info=$(check_expected_frames "$shots_spec"); then
+			vulkan_ok=1
+			vulkan_note="ride_test: stopped at its ${OC_TIMEOUT:-900} s limit (exit 124) after all $frame_info asked-for frame(s) were written and complete; treating capture as passed"
+			echo "$vulkan_note"
+		else
+			msg="ride_test: stopped at its ${OC_TIMEOUT:-900} s limit (exit 124) with frames not complete ($frame_info)"
+			echo "$msg" >&2
+			printf '%s\n' "$msg" >>ride_test.log
+		fi
 	fi
 	break
 done

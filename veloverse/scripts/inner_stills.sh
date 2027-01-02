@@ -6,6 +6,9 @@ here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 ue_require_vv "$0" "$@"
 export OC_MAP=/Game/World_v2/L_World_v2 OC_RES=1920x1080
 export OC_OUT=${OC_OUT:-$(python3 "$here/scratch.py" path inner_stills)} OC_TIMEOUT=180
+# Default settle gives Medium's Lumen probes time to light (friction #636).
+export OC_SETTLE=${OC_SETTLE:-30}
+failed=()
 group=${1:?coast, upland, baths or shot name}
 [[ $group != hot_springs ]] || group=hot_springs_forward
 shot() {
@@ -19,15 +22,20 @@ shot() {
 	if [[ -s "$OC_OUT/$2.png" ]]; then
 		grep -Fq "RIDE route $title of 21:" "$OC_OUT/$2.log" || {
 			echo "Unverified still: $2; use a fresh OC_OUT" >&2
-			exit 1
+			failed+=("$2")
+			return 0
 		}
 		return 0
 	fi
-	bash "$here/capture_spots.sh" "$2:$3" -- -RideQuality=1 -RideTimeOfDay=2 -RideWeather=1 \
-		-RideCaveCheck "${route[@]}" -RideDrone="$5,$6,$5,$6"
+	if ! bash "$here/capture_spots.sh" "$2:$3" -- -RideQuality=1 -RideTimeOfDay=2 -RideWeather=1 \
+		-RideCaveCheck "${route[@]}" -RideDrone="$5,$6,$5,$6"; then
+		failed+=("$2")
+		return 0
+	fi
 	if [[ -z ${OC_DRY_RUN:-} ]] && ! grep -Fq "RIDE route $title of 21:" "$OC_OUT/$2.log"; then
 		echo "Expected $title of 21; check $OC_OUT/$2.log" >&2
-		exit 1
+		failed+=("$2")
+		return 0
 	fi
 }
 shot coast big_sur_cliffarch 6385 coast -4700,3040,39 -4655,2970,21
@@ -50,3 +58,7 @@ shot clearance cliff_forward 6365 coast -4649.30,3059.60,30.02 -4654.84,3025.11,
 shot clearance cliff_reverse 6510 coast -4651.38,2915.68,28.68 -4654.52,2950.27,29.00
 shot clearance steam_forward 2000 Steam -2196.40,-4308.37,28.33 -2162.46,-4316.88,28.74
 shot clearance steam_reverse 2060 Steam -2138.41,-4323.72,29.02 -2172.12,-4314.32,28.62
+if [ ${#failed[@]} -gt 0 ]; then
+	echo "inner_stills: failed: ${failed[*]}" >&2
+	exit 1
+fi

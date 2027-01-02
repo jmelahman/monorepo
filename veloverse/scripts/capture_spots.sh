@@ -49,7 +49,7 @@ for place in "${places[@]}"; do
 		if [ "$got" -lt "$frames" ]; then
 			echo "capture_spots: $name: $got of $frames frame(s)" >&2
 			status=1
-		elif [ "$frames" -eq 1 ]; then
+		elif [ "$frames" -eq 1 ] && [ "$status" -eq 0 ]; then
 			mv -f -- "$out/$name/f_00000.png" "$out/$name.png" || status=1
 			# Stays when something else (a CSV profile) is in it.
 			rmdir --ignore-fail-on-non-empty -- "${out:?}/${name:?}"
