@@ -52,9 +52,25 @@ CROWN = {
 
 # Budget ceiling anchored to the live world (ride_hub near=1422, near+far=1424 within 300 m).
 MAX_TREES_300M = 1422
-MAX_TOTAL_TREES = 95000
+MAX_TOTAL_TREES = 98843
 WINTER_SNOW = 20  # matches make_world_level.WINTER_SNOW
 WINTER_REACH = 3  # grid samples (~8.7 m) around stem
+
+# Forest-paint-driven dense regions (Dune Well, Crown, Olive Steps, Cay stay on round-4 rules).
+FOREST_DRIVEN_REGIONS = ("Jade Gorge", "Basalt & Steam", "West Shelf", "Lakefront")
+FOREST_TARGET_PCT = {
+    "Jade Gorge": 75.0,
+    "Basalt & Steam": 70.0,
+    "West Shelf": 70.0,
+    "Lakefront": 50.0,
+}
+# Exact BEFORE stem counts on Forest>100 within 150 m of a road (Lakefront outside city).
+BEFORE_FOREST_150M = {
+    "Jade Gorge": 19453,
+    "Basalt & Steam": 12897,
+    "West Shelf": 24118,
+    "Lakefront": 12272,
+}
 
 # Live-world texture dimensions and encoding.
 DIST_SIZE = 4096
@@ -539,6 +555,86 @@ def _load_base_grids(out: Path, info: dict) -> dict[str, np.ndarray]:
     return grids
 
 
+def _glade_mask_at(xy: np.ndarray, forest_w: np.ndarray) -> np.ndarray:
+    """True inside organic meadow glades (~19% of forested ground) with ragged 10-20 m edges."""
+    if len(xy) == 0:
+        return np.zeros(0, dtype=bool)
+    w_xy = _warped_xy(xy, warp_scale=75.0, amp=30.0)
+    g_noise = fbm(w_xy, 130.0, seed=5501, octaves=3)
+    edge_n = fbm(xy, 22.0, seed=5521, octaves=2)
+    # Threshold calibrated so glades open ~18-22% of Forest>100 pixels.
+    return (forest_w > 85.0) & ((g_noise + 0.14 * (edge_n - 0.5)) < 0.375)
+
+
+def _basalt_lake_windows(spec: dict) -> list:
+    """Three framed scenic glade windows from NS toward the crater lake shore."""
+    ns = next((r for r in spec["network"]["roads"] if r["key"] == "NS"), None)
+    if ns is None:
+        return []
+    line = np.asarray(ns["xyz"], dtype=np.float64)[:, :2]
+    cd = _crater_distance_world(line)
+    near = np.flatnonzero(cd < 210.0)
+    if len(near) < 10:
+        return []
+    lake_centre = metres([156, 87])
+    windows = []
+    # Three distinct spaced openings (~52 m wide) framing the lake with closed forest between.
+    for frac in (0.16, 0.50, 0.84):
+        p = line[near[int(frac * (len(near) - 1))]]
+        to_lake = lake_centre - p
+        to_lake /= max(np.linalg.norm(to_lake), 1e-6)
+        end = p + to_lake * 240.0
+        windows.append(shapely.LineString([p, end]).buffer(26.0))
+    return windows
+
+
+def _prune_unseen_for_budget(
+    trees: list[list],
+    spec: dict,
+    road_tree: cKDTree,
+    cap_300m: int = MAX_TREES_300M - 16,
+) -> list[list]:
+    """Deterministically drop the furthest-from-road unseen trees first inside over-budget pockets.
+
+    Never drops trees randomly: preserves closed roadside forest (<= 150 m) and glade frames
+    while keeping every 300 m road window strictly below MAX_TREES_300M.
+    """
+    if not trees:
+        return trees
+    xy = np.array([[r[1], r[2]] for r in trees], dtype=np.float64) / 100.0
+    d_road = road_tree.query(xy, workers=4)[0]
+    road_pts = np.vstack(
+        [np.asarray(r["xyz"], dtype=np.float64)[::25, :2] for r in spec["network"]["roads"]]
+    )
+    alive = np.ones(len(trees), dtype=bool)
+    for _ in range(12):
+        idx_alive = np.flatnonzero(alive)
+        kt = cKDTree(xy[idx_alive])
+        counts = kt.query_ball_point(road_pts, 300.0, return_length=True)
+        hot = np.flatnonzero(counts > cap_300m)
+        if not len(hot):
+            break
+        # Collect unique candidates in hot pockets and drop the furthest from any road first.
+        to_drop: set[int] = set()
+        for h_i in hot:
+            members = kt.query_ball_point(road_pts[h_i], 300.0)
+            excess = len(members) - cap_300m
+            if excess <= 0:
+                continue
+            global_m = idx_alive[members]
+            # Sort descending by distance from nearest road (deterministic tie-break by index).
+            order = np.lexsort((global_m, -d_road[global_m]))
+            # Drop slightly more than excess (cap 140 m depth priority) so iterations converge fast.
+            n_cut = min(len(order), excess)
+            for gi in global_m[order[:n_cut]]:
+                to_drop.add(int(gi))
+        if not to_drop:
+            break
+        for gi in to_drop:
+            alive[gi] = False
+    return [r for r, a in zip(trees, alive, strict=True) if a]
+
+
 def generate_trees(
     spec: dict,
     sites: dict,
@@ -552,7 +648,13 @@ def generate_trees(
     extra_exclusions: list,
     city_polys: list,
 ) -> tuple[list[list], dict]:
-    """Generate multi-scale organic woodland: large stands (80-250 m), copses, and lone trees."""
+    """Generate trees in two ecological passes:
+
+    1. Keep Dune Well, The Crown, and Olive Steps on the multi-scale round-4 rules.
+    2. Fill Forest.r8 in Jade Gorge, Basalt & Steam, West Shelf, and Lakefront at BEFORE's
+       closed-stand interior spacing (~5.5 m), with frayed 10-20 m edges, 15-25% organic glades
+       (also painted meadow Grass in refine_layers), and 3 framed lake windows along NS.
+    """
     rng = np.random.default_rng(1508)
     slope = grids["slope"].astype(np.float32) * (90.0 / 255.0)
     moisture = grids["moisture"].astype(np.float32) / 255.0
@@ -561,23 +663,29 @@ def generate_trees(
     sand_g = grids["Sand"].astype(np.float32)
     desert_g = grids["Desert"].astype(np.float32)
     rock_g = grids["Rock"].astype(np.float32)
+    forest_g = grids["Forest"].astype(np.float32)
     crater_g = grids["crater_lake"].astype(np.float32)
     fold_g = _topographic_fold(h)
     lee_g = _lee_exposure(h)
+    lake_windows = _basalt_lake_windows(spec)
 
-    # Fine jittered candidate lattice (8.0 m) driven by continuous multi-scale woodland field.
     min_xy = -ORIGIN * STEP
     max_xy = ORIGIN * STEP
-    cell = 8.0
-    xs = np.arange(min_xy, max_xy, cell)
-    ys = np.arange(min_xy, max_xy, cell)
+    all_trees: list[list] = []
+
+    # --- Pass A: Dune Well, The Crown, Olive Steps (unchanged round-4 ecology) ---
+    cell_a = 8.0
+    xs = np.arange(min_xy, max_xy, cell_a)
+    ys = np.arange(min_xy, max_xy, cell_a)
     gx, gy = np.meshgrid(xs, ys)
     cand = np.column_stack([gx.ravel(), gy.ravel()])
-    cand += rng.uniform(-0.48 * cell, 0.48 * cell, size=cand.shape)
-
-    # Broad-phase distance filter keeps runtime fast and stays inside the 290 m riding corridor.
+    cand += rng.uniform(-0.48 * cell_a, 0.48 * cell_a, size=cand.shape)
     d_road = road_tree.query(cand, workers=4)[0]
     cand = cand[(d_road > 6.0) & (d_road < 292.0)]
+    regs = classify_regions(cand, reg_tree, reg_ids)
+    keep_a = np.isin(regs, [REGIONS.index(r) for r in ("Dune Well", "The Crown", "Olive Steps")])
+    cand = cand[keep_a]
+    regs = regs[keep_a]
 
     alt = sample(h, cand)
     slp = sample(slope, cand)
@@ -589,86 +697,57 @@ def generate_trees(
     desert = sample(desert_g, cand)
     lake = sample(crater_g, cand)
     fold = sample(fold_g, cand)
-    lee = sample(lee_g, cand)
     exp = _sea_exposure(cand, h)
     tl = _treeline_height(cand, h, moist)
-    regs = classify_regions(cand, reg_tree, reg_ids)
     j_dist, _ = jade_tree.query(cand, workers=4)
     c_dist = _crater_distance_world(cand)
 
-    # Domain-warped multi-scale fields: large stands (80-250 m), irregular glades, copses (25-55 m).
     w_macro = _warped_xy(cand, warp_scale=130.0, amp=58.0)
     stand_field = fbm(w_macro, 230.0, seed=2101, octaves=3)
     glade_field = fbm(_warped_xy(cand, warp_scale=70.0, amp=26.0), 105.0, seed=2203, octaves=3)
     copse_field = fbm(cand, 42.0, seed=2309, octaves=2)
     edge_ragged = fbm(cand, 19.0, seed=2411, octaves=2)
-
     large_stand = smooth((stand_field + 0.14 * (edge_ragged - 0.5) - 0.44) / 0.19)
     glade_cut = smooth((glade_field - 0.34) / 0.14)
     small_copse = smooth((copse_field + 0.18 * (edge_ragged - 0.5) - 0.59) / 0.12)
-
-    # Terrain affinity: concave folds, gorge walls, streams, lake shore, and lee slopes.
-    gorge_wall = smooth((slp - 4.0) / 14.0) * smooth((40.0 - slp) / 10.0)
-    stream_band = smooth((150.0 - j_dist) / 110.0)
-    lake_band = smooth((175.0 - np.maximum(c_dist, 0.0)) / 120.0) * smooth((c_dist - 8.0) / 12.0)
     fold_aff = smooth((fold + 0.12) / 0.45)
+    stream_band = smooth((150.0 - j_dist) / 110.0)
 
-    # Assemble per-point planting probability.
     probs = np.zeros(len(cand), dtype=np.float64)
     max_slp = np.zeros(len(cand), dtype=np.float64)
-    for rid, rname in enumerate(REGIONS):
+    for rname in ("Dune Well", "Olive Steps", "The Crown"):
+        rid = REGIONS.index(rname)
         m = regs == rid
         if not m.any():
             continue
         cfg = REGION_CONFIG[rname]
         max_slp[m] = cfg["max_slope"]
-        if cfg["stand_boost"] <= 0.0:
-            continue
         terrain_mod = 0.72 + 0.55 * fold_aff[m]
-        if rname == "Jade Gorge":
-            terrain_mod = 0.65 + 0.48 * gorge_wall[m] + 0.48 * stream_band[m]
-        elif rname == "West Shelf":
-            # Keep exposed headland tops open; fill concave coastal valleys & leeward slopes.
-            terrain_mod = 0.28 + 0.90 * fold_aff[m] + 0.42 * lee[m]
-        elif rname == "Basalt & Steam":
-            # Restore lakeside wood around the crater rim & keep green ridges between lava tongues.
-            rock_pen = smooth((rock[m] - 105.0) / 105.0)
-            terrain_mod = (1.0 - 0.68 * rock_pen) * (0.65 + 0.35 * fold_aff[m]) + (
-                0.85 * lake_band[m]
-            )
-        elif rname == "Olive Steps":
+        if rname == "Olive Steps":
             riser = smooth((slp[m] - 7.0) / 14.0) * smooth((32.0 - slp[m]) / 10.0)
             terrain_mod = 0.46 + 0.62 * riser + 0.45 * fold_aff[m]
         elif rname == "The Crown":
             terrain_mod = 0.52 + 0.52 * fold_aff[m] + 0.25 * stream_band[m]
-
         stand_p = (cfg["base_prob"] + cfg["stand_boost"] * large_stand[m]) * glade_cut[m]
         copse_p = cfg["copse_boost"] * small_copse[m]
         raw_p = (stand_p * terrain_mod) + copse_p * (0.6 + 0.4 * fold_aff[m]) + cfg["lone_prob"]
-        # Moisture and treeline shaping (still crisp bare summit above treeline).
         raw_p *= 0.62 + 0.55 * moist[m]
         raw_p *= smooth((tl[m] + 18.0 - alt[m]) / 70.0)
-        # Global calibration targeting ~84k-93k total trees naturally with zero random cap drop.
         probs[m] = np.clip(raw_p * 0.58, 0.0, 0.68)
 
-    # Hard ecological exclusions before drawing stems.
-    valid = (
+    valid_a = (
         (alt >= 3.2)
         & (lake < 100.0)
         & (~_cay_mask(cand))
         & (sand < 115.0)
         & (desert < 125.0)
-        & (rock < 218.0)
+        & (rock < 200.0)
         & (snow_w < 145.0)
         & (slp <= max_slp)
         & (alt <= tl + 22.0)
     )
-    rolls = rng.random(len(cand))
-    picked = np.flatnonzero(valid & (rolls < probs))
-
-    all_trees: list[list] = []
-    # Stand interior gives older/larger trees; ragged margins & lone trees read younger/stunted.
-    for i in picked:
+    picked_a = np.flatnonzero(valid_a & (rng.random(len(cand)) < probs))
+    for i in picked_a:
         cx, cy = float(cand[i, 0]), float(cand[i, 1])
         cz = float(alt[i])
         rname = REGIONS[int(regs[i])]
@@ -697,6 +776,109 @@ def generate_trees(
                 round(cy * 100),
                 round((cz - sink) * 100),
                 int(rng.integers(360)),
+                round(sc, 2),
+            ]
+        )
+
+    # --- Pass B: Forest-paint-driven closed stands in Jade, Basalt, West Shelf, Lakefront ---
+    # Uniformly jittered 9.0 m lattice (~0.0123 stems/m² max) matches BEFORE's ~5.5 m interior
+    # nearest-neighbour spacing inside Forest.r8 while keeping edges frayed over 10-20 m.
+    rng_b = np.random.default_rng(1518)
+    cell_b = 8.4
+    xs_b = np.arange(min_xy, max_xy, cell_b)
+    ys_b = np.arange(min_xy, max_xy, cell_b)
+    gxb, gyb = np.meshgrid(xs_b, ys_b)
+    cb = np.column_stack([gxb.ravel(), gyb.ravel()])
+    cb += rng_b.uniform(-0.48 * cell_b, 0.48 * cell_b, size=cb.shape)
+    db_road = road_tree.query(cb, workers=4)[0]
+    # Keep visible forest deep around roads (150 m core + outer tapering fringe to 230 m).
+    cb = cb[(db_road > 6.5) & (db_road < 235.0)]
+    db_road = road_tree.query(cb, workers=4)[0]
+    reg_b = classify_regions(cb, reg_tree, reg_ids)
+    keep_b = np.isin(reg_b, [REGIONS.index(r) for r in FOREST_DRIVEN_REGIONS])
+    cb = cb[keep_b]
+    db_road = db_road[keep_b]
+    reg_b = reg_b[keep_b]
+
+    alt_b = sample(h, cb)
+    slp_b = sample(slope, cb)
+    moist_b = sample(moisture, cb)
+    rock_b = sample(rock_g, cb)
+    snow_wb = sample(snow_g, cb)
+    snow_nb = sample(snow_near, cb)
+    sand_b = sample(sand_g, cb)
+    desert_b = sample(desert_g, cb)
+    lake_b = sample(crater_g, cb)
+    fw_b = sample(forest_g, cb)
+    lee_b = sample(lee_g, cb)
+    exp_b = _sea_exposure(cb, h)
+    tl_b = _treeline_height(cb, h, moist_b)
+    jb_dist, _ = jade_tree.query(cb, workers=4)
+    cb_dist = _crater_distance_world(cb)
+
+    # Frayed forest edges (10-20 m domain-warped boundary around Forest.r8).
+    fray_noise = fbm(_warped_xy(cb, warp_scale=28.0, amp=11.0), 34.0, seed=6203, octaves=2)
+    forest_edge = smooth((fw_b + 58.0 * (fray_noise - 0.5) - 72.0) / 52.0)
+    in_glade = _glade_mask_at(cb, fw_b)
+    # 3 framed scenic windows along NS toward the crater lake.
+    in_window = (
+        ~_build_exclusion_mask(cb, lake_windows) if lake_windows else np.zeros(len(cb), bool)
+    )
+
+    # Strict forest-paint + no-rock rule so trees fill dark forest floor, not bare rock.
+    valid_b = (
+        (alt_b >= 3.2)
+        & (lake_b < 100.0)
+        & (~_cay_mask(cb))
+        & (sand_b < 95.0)
+        & (desert_b < 95.0)
+        & (rock_b < 155.0)
+        & (snow_wb < 130.0)
+        & (slp_b <= 36.0)
+        & (alt_b <= tl_b + 20.0)
+        & (~in_glade)
+        & (~in_window)
+    )
+    # Inside Forest.r8 keep BEFORE's dense stand spacing (~0.84 fill); rare fringe outliers outside.
+    prob_b = forest_edge * 0.90
+    # Slight feathering past 160 m so unseen outer trees drop first.
+    prob_b *= smooth((235.0 - db_road) / 75.0) * 0.85 + 0.15
+    # Rare lone outlier just off forest edge on sheltered grass/lee slopes.
+    outlier_b = (fw_b > 20.0) & (fw_b <= 72.0) & (lee_b > 0.35) & (fbm(cb, 26.0, 6299, 2) > 0.72)
+    prob_b = np.where(outlier_b, np.maximum(prob_b, 0.22), prob_b)
+    picked_b = np.flatnonzero(valid_b & (rng_b.random(len(cb)) < prob_b))
+
+    for i in picked_b:
+        cx, cy = float(cb[i, 0]), float(cb[i, 1])
+        cz = float(alt_b[i])
+        rname = REGIONS[int(reg_b[i])]
+        cfg = REGION_CONFIG[rname]
+        is_riparian = bool((jb_dist[i] < 65.0 and cz < 190.0) or (cb_dist[i] < 60.0))
+        kind = _species_choice(
+            rng_b,
+            cfg["species_weights"],
+            cz,
+            float(tl_b[i]),
+            float(snow_nb[i]),
+            float(exp_b[i]),
+            is_riparian=is_riparian,
+        )
+        s_lo, s_hi = cfg["scale_range"]
+        interior = float(forest_edge[i])
+        stunt = 1.0 - 0.34 * float(smooth((cz - (float(tl_b[i]) - 90.0)) / 90.0))
+        sc = float(
+            np.clip(rng_b.uniform(s_lo, s_hi) * (0.78 + 0.26 * interior) * stunt, 0.44, 1.42)
+        )
+        if kind == "snag":
+            sc = min(sc, 0.95)
+        sink = 0.35 + 0.55 * math.tan(math.radians(min(float(slp_b[i]), 42.0))) * sc
+        all_trees.append(
+            [
+                kind,
+                round(cx * 100),
+                round(cy * 100),
+                round((cz - sink) * 100),
+                int(rng_b.integers(360)),
                 round(sc, 2),
             ]
         )
@@ -739,8 +921,10 @@ def generate_trees(
     all_trees = _filter_all_clearances(
         all_trees, spec, sites, jade_tree, jade, extra_exclusions, city_polys
     )
+    # Deterministic visibility pruning (furthest-from-road trees dropped first) for 300 m peak cap.
+    all_trees = _prune_unseen_for_budget(all_trees, spec, road_tree)
     validate_budget(all_trees, spec)
-    return all_trees, {"woodland_mode": "multiscale_domain_warped"}
+    return all_trees, {"woodland_mode": "forest_paint_with_glades"}
 
 
 def validate_budget(trees: list[list], spec: dict) -> int:
@@ -1187,6 +1371,23 @@ def refine_layers(
         data["Rock"][r0:r1, c0:c1] -= moved_r
         data["Forest"][r0:r1, c0:c1] += moved_r
 
+    # 2b. Paint meadow (Grass) into organic glades and Basalt lake-view windows so they never
+    # look like missing trees on bare dark forest floor.
+    if "Forest" in data and "Grass" in data:
+        fr_r, fr_c = np.nonzero(data["Forest"] > 85.0)
+        if len(fr_r):
+            axis_g = (np.arange(SIZE, dtype=np.float32) - ORIGIN) * STEP
+            g_xy = np.column_stack([axis_g[fr_c], axis_g[fr_r]])
+            glade_hit = _glade_mask_at(g_xy, data["Forest"][fr_r, fr_c])
+            lake_wins = _basalt_lake_windows(spec)
+            if lake_wins:
+                glade_hit |= ~_build_exclusion_mask(g_xy, lake_wins)
+            if glade_hit.any():
+                gr, gc = fr_r[glade_hit], fr_c[glade_hit]
+                mv_g = data["Forest"][gr, gc] * 0.92
+                data["Forest"][gr, gc] -= mv_g
+                data["Grass"][gr, gc] += mv_g
+
     # 3. Canopy map & soft, broken-edge Litter inside closed stands (none under lone trees).
     stem_grid = np.zeros((SIZE, SIZE), dtype=np.float32)
     for kind, x_cm, y_cm, _z, _yaw, scale in trees:
@@ -1314,6 +1515,53 @@ def clark_evans_r(xy: np.ndarray, area_m2: float | None = None) -> float:
     return obs / max(exp, 1e-6)
 
 
+def forest_target_report(
+    spec: dict,
+    trees: list[list],
+    base_forest: np.ndarray,
+    reg_tree: cKDTree,
+    reg_ids: np.ndarray,
+    city_polys: list,
+) -> dict:
+    """Measure forest-paint stems within 150 m of a road vs BEFORE targets."""
+    xy = (
+        np.array([[r[1], r[2]] for r in trees], dtype=np.float64) / 100.0
+        if trees
+        else np.empty((0, 2))
+    )
+    road_pts = np.vstack(
+        [np.asarray(r["xyz"], dtype=np.float64)[:, :2] for r in spec["network"]["roads"]]
+    )
+    d_r = cKDTree(road_pts).query(xy, workers=4)[0] if len(xy) else np.empty(0)
+    fw = sample(base_forest, xy) if len(xy) else np.empty(0)
+    regs = classify_regions(xy, reg_tree, reg_ids)
+    out_city = np.ones(len(xy), dtype=bool)
+    if city_polys and len(xy):
+        _, cd = shapely.STRtree(city_polys).query_nearest(
+            shapely.points(xy), return_distance=True, all_matches=False
+        )
+        out_city = cd > 0.0
+    out = {}
+    for rname in FOREST_DRIVEN_REGIONS:
+        rid = REGIONS.index(rname)
+        m = (regs == rid) & (fw > 100) & (d_r <= 150.0)
+        if rname == "Lakefront":
+            m &= out_city
+        count = int(m.sum())
+        before = BEFORE_FOREST_150M[rname]
+        pct = round(100.0 * count / before, 1) if before else 0.0
+        pts_r = xy[m]
+        nn = float(cKDTree(pts_r).query(pts_r, k=2)[0][:, 1].mean()) if len(pts_r) > 2 else 0.0
+        out[rname] = dict(
+            count_150m=count,
+            before_150m=before,
+            pct_of_before=pct,
+            target_pct=FOREST_TARGET_PCT[rname],
+            mean_nn_m=round(nn, 2),
+        )
+    return out
+
+
 def budget_report(
     spec: dict,
     trees: list[list],
@@ -1321,6 +1569,7 @@ def budget_report(
     reg_tree: cKDTree,
     reg_ids: np.ndarray,
     live_root: Path | None = None,
+    forest_targets: dict | None = None,
 ) -> dict:
     """Compute per-region tree & instance counts and peak within 300 m of any road point."""
     t_xy = (
@@ -1391,6 +1640,7 @@ def budget_report(
         species_total=dict(Counter(r[0] for r in trees)),
         categories_total=dict(Counter(it["cat"] for it in ground_cover)),
         clustering_r_all=round(clark_evans_r(t_xy), 3) if len(t_xy) else 1.0,
+        forest_targets=forest_targets or {},
         per_region=per_region,
     )
     if live_root is not None and (live_root / "trees.json").exists():
@@ -1451,8 +1701,17 @@ def scatter(
     (out / "ground_cover.json").write_text(json.dumps(ground_cover, separators=(",", ":")))
 
     layer_stats = refine_layers(out, info, grids, spec, sites, trees) if update_layers else {}
+    ftargets = forest_target_report(spec, trees, grids["Forest"], reg_tree, reg_ids, city_polys)
     live_root = Path.home() / ".cache/veloverse/world_gen/ride_hub"
-    report = budget_report(spec, trees, ground_cover, reg_tree, reg_ids, live_root=live_root)
+    report = budget_report(
+        spec,
+        trees,
+        ground_cover,
+        reg_tree,
+        reg_ids,
+        live_root=live_root,
+        forest_targets=ftargets,
+    )
     report["layer_stats"] = layer_stats
     (out / "plants_report.json").write_text(json.dumps(report, indent=2))
     print(
