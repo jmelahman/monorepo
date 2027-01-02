@@ -31,7 +31,7 @@ func restartQueue(t *testing.T, q *Queue) *Queue {
 func requireDetached(t *testing.T, q *Queue) {
 	t.Helper()
 	if !q.systemd {
-		t.Skip("needs systemd user units")
+		t.Skip("needs systemd user units, and the user manager doesn't answer here (it can't from a session sandbox); run on the host")
 	}
 }
 

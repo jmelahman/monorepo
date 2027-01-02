@@ -69,6 +69,10 @@ func queueDir(t *testing.T) string {
 // closeAndEndJobs closes q without leaving detached jobs running after a
 // failed test. A queue that is already closed left them to another one.
 func closeAndEndJobs(q *Queue) {
+	// A unit the manager can't be asked about counts as running for hours, and
+	// Cancel would wait that long. Closing the queue releases it.
+	giveUp := time.AfterFunc(killGrace+10*time.Second, q.Close)
+	defer giveUp.Stop()
 	q.mu.Lock()
 	closed := q.closed
 	q.mu.Unlock()

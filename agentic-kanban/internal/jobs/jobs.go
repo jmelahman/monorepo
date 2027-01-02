@@ -43,6 +43,12 @@ import (
 	"github.com/jmelahman/kanban/internal/sandbox"
 )
 
+// probeManager's attempts and the pause between them.
+const (
+	probeTries = 3
+	probePause = 500 * time.Millisecond
+)
+
 // State is where a job is in its life.
 type State string
 
@@ -393,9 +399,16 @@ func Load(dir string, bus eventbus.Publisher, ephemeral bool) (*Queue, error) {
 	}
 	if !ephemeral {
 		q.systemdRun, q.systemctl = systemdTools()
-		q.systemd = q.systemdRun != "" && q.systemctl != ""
-		if !q.systemd {
-			log.Printf("jobs: systemd user units unavailable; running jobs end with the server")
+		var err error
+		if q.systemdRun == "" || q.systemctl == "" {
+			err = errors.New("no user bus or systemd tools")
+		} else {
+			err = probeManager(q.systemctl)
+		}
+		q.systemd = err == nil
+		if err != nil {
+			// The paths stay set: an earlier server's units are still watched.
+			log.Printf("jobs: systemd user units unavailable; running jobs end with the server: %v", err)
 		}
 	}
 	names, err := filepath.Glob(filepath.Join(dir, "*.json"))
@@ -1917,8 +1930,8 @@ func (q *Queue) prune() {
 	}
 }
 
-// systemdTools returns the paths of systemd-run and systemctl when a user
-// manager is reachable, and "" otherwise.
+// systemdTools returns the paths of systemd-run and systemctl when there is a
+// user bus and both are installed, and "" otherwise.
 func systemdTools() (run, ctl string) {
 	runtime := os.Getenv("XDG_RUNTIME_DIR")
 	if runtime == "" {
@@ -1936,6 +1949,25 @@ func systemdTools() (run, ctl string) {
 		return "", ""
 	}
 	return run, ctl
+}
+
+// probeManager asks the user manager to answer. A bus socket isn't enough: from
+// another PID namespace, such as a session sandbox, the socket is there but
+// systemctl and systemd-run both fail, and a job "launched" that way would
+// count as running until its deadline. It retries, as giving up costs the
+// server its detached jobs until it restarts.
+func probeManager(systemctl string) error {
+	var out string
+	var err error
+	for try := range probeTries {
+		if try > 0 {
+			time.Sleep(probePause)
+		}
+		if out, err = runCmd(systemctl, "--user", "show", "--property=Version"); err == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %s", err, strings.TrimSpace(out))
 }
 
 // runCmd runs a short command and returns its combined output.
