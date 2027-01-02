@@ -100,6 +100,12 @@ namespace
 // the bare sky: a straight line across open water 220 m out. Inner Sound sets this to 0, so both
 // sides use the same diffuse light.
 constexpr const TCHAR* ProbeRoughness = TEXT("r.Lumen.IrradianceFieldGather.MaxRoughnessToEvaluateRoughSpecular");
+// Medium looks its bounce light up this far off the surface: up to 0.75 x this, in light probe cells,
+// but the engine only keeps the probes next to the surface itself. From 1.34 the lookup can land on
+// eight that are not there, and a rock face seen straight on shows flat black patches (the sea arch
+// and the moor tors at DefaultEngine.ini's 1.6). Under that at least one is always there.
+constexpr const TCHAR* ProbeBias = TEXT("r.Lumen.IrradianceFieldGather.ProbeOcclusionBias");
+constexpr float InnerProbeBias = 1.3f;
 constexpr float LookAhead = 600.f; // cm: the camera looks this far up the road
 constexpr float GradeSpan = 800.f; // cm over which the camera's pitch follows the grade
 // Behind the bike: the camera this far back along the look from a point ChaseAim over the road,
@@ -675,6 +681,12 @@ void ARidePawn::BeginPlay()
 			{
 				ProbeRoughnessBefore = Roughness->GetFloat(); // L_World keeps its own look
 				Roughness->Set(0.f, ECVF_SetByGameSetting);   // -dpcvars still win, for tests
+			}
+			if (IConsoleVariable* Bias = IConsoleManager::Get().FindConsoleVariable(ProbeBias))
+			{
+				ProbeBiasBefore = Bias->GetFloat();
+				// DefaultEngine.ini sets it, so it takes the same priority; -dpcvars still win.
+				Bias->Set(InnerProbeBias, ECVF_SetBySystemSettingsIni);
 			}
 			// All of the map's ground (11.7 km), or the far islands are bare rings of surf from the
 			// summits. About 1.3 ms of 29 in town at Medium. -RideGroundRadius=METRES for benches.
@@ -1470,6 +1482,11 @@ void ARidePawn::EndPlay(const EEndPlayReason::Type Reason)
 	{
 		IConsoleManager::Get().FindConsoleVariable(ProbeRoughness)->Set(*ProbeRoughnessBefore, ECVF_SetByGameSetting);
 		ProbeRoughnessBefore.Reset();
+	}
+	if (ProbeBiasBefore)
+	{
+		IConsoleManager::Get().FindConsoleVariable(ProbeBias)->Set(*ProbeBiasBefore, ECVF_SetBySystemSettingsIni);
+		ProbeBiasBefore.Reset();
 	}
 	if (GActiveRidePawn.Get() == this)
 	{

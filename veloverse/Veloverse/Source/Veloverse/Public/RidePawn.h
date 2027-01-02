@@ -697,6 +697,7 @@ private:
 	TWeakObjectPtr<UExponentialHeightFogComponent> Fog;
 	bool bInnerSound = false; // riding L_World_v2
 	TOptional<float> ProbeRoughnessBefore; // Lumen's own value, put back when the ride ends
+	TOptional<float> ProbeBiasBefore;      // the same for how far Lumen looks past the ground
 	TWeakObjectPtr<class USkyAtmosphereComponent> Atmosphere;
 	float Rayleigh = 0.f, Mie = 0.f, Absorption = 0.f;
 	TWeakObjectPtr<APostProcessVolume> Post;

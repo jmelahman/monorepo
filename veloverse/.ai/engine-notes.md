@@ -92,6 +92,8 @@ The tree actors span the map, so they are always loaded and draw to 3.2 km; land
 
 A flat black patch in shaded ground that goes when Lumen is off, on ordinary landscape, is a gap in Medium's bounce light, not a hole: Medium uses Lumen's Irradiance Volume (`r.Lumen.FinalGatherMethod=0`), and a point whose eight nearest probes are all hidden, as at the foot of a bank, gets no light. `r.Lumen.IrradianceFieldGather.ProbeOcclusionBias=1.6` in `DefaultEngine.ini` (engine default 0.8) lights them. To check a road, ride it fast with a still every 0.8 s and run `python3 scripts/black_patches.py DIR --log RIDE_LOG` in `nix develop`; use `OC_CVARS="r.VolumetricRenderTarget=0;t.MaxFPS=30"`, since `local.env` holds rides to 5 frames a second.
 
+Ragged flat black patches on rock faces seen straight on (the sea arch, the moor tors) are the same setting too high. The lookup moves up to 0.75 × the bias, in probe cells, off the surface, but the engine keeps only the probes next to the surface itself: from 1.34 all eight it looks up can be missing (at 4 most of the arch is black). Inner Sound rides at 1.3 (`InnerProbeBias` in `RidePawn.cpp`; 1.0 was clean there too). `L_World` keeps 1.6 for its snow banks and may show the same patches on its own rock.
+
 Large dark-blue areas on rock or ground at Medium, clean with `r.AOGlobalDistanceField.MinMeshSDFRadius=1000000`, come from a very long mesh nearby: its distance field has at most 128 steps a side, so a 1.6 km river ribbon has 13 m steps and buries the probes round it. Set `affect_distance_field_lighting` to False on that mesh's component.
 
 ### Small test levels
