@@ -101,11 +101,10 @@ raw_value() {
 is_vulkan_syncpoint_assert() {
 	python3 "$here/vulkan_recovery.py" is-vulkan-assert "$1"
 }
-# Checks that every asked-for PNG frame exists and is complete (PNG signature + IEND chunk).
-# Prints the count on success (exit 0), or a short reason on failure (exit 1; 2 if unknown set).
-check_expected_frames() {
+# Populates EXPECTED_FRAMES with every asked-for PNG path (exit 0), or prints why unknown (exit 2).
+expected_frame_paths() {
 	local clip_dir clip_frames shots_arg
-	local -a expected=()
+	EXPECTED_FRAMES=()
 	if [ -n "${OC_TOUR:-}" ] || given RideTour=; then
 		echo "tour mode (expected frame list unknown)"
 		return 2
@@ -113,7 +112,7 @@ check_expected_frames() {
 	if clip_dir=$(raw_value RideClip=) && clip_frames=$(value RideClipFrames=) && [[ $clip_frames =~ ^[1-9][0-9]*$ ]]; then
 		local i
 		for ((i = 0; i < clip_frames; i++)); do
-			expected+=("$(printf '%s/f_%05d.png' "${clip_dir%/}" "$i")")
+			EXPECTED_FRAMES+=("$(printf '%s/f_%05d.png' "${clip_dir%/}" "$i")")
 		done
 	else
 		shots_arg=${1:-10,40,80}
@@ -127,10 +126,65 @@ check_expected_frames() {
 			return 2
 		fi
 		for ((i = 0; i < count; i++)); do
-			expected+=("$(printf '%s/ride_%02d.png' "${OUT%/}" "$i")")
+			EXPECTED_FRAMES+=("$(printf '%s/ride_%02d.png' "${OUT%/}" "$i")")
 		done
 	fi
-	python3 "$here/vulkan_recovery.py" check-png "${expected[@]}"
+	return 0
+}
+# Checks that every asked-for PNG frame exists and is complete (PNG signature + IEND chunk).
+# Prints the count on success (exit 0), or a short reason on failure (exit 1; 2 if unknown set).
+check_expected_frames() {
+	expected_frame_paths "$1" || return $?
+	python3 "$here/vulkan_recovery.py" check-png "${EXPECTED_FRAMES[@]}"
+}
+# Fast bash-only precheck before calling python3 check-png in the polling loop.
+all_expected_frames_present() {
+	local f
+	[ "${#EXPECTED_FRAMES[@]}" -gt 0 ] || return 1
+	for f in "${EXPECTED_FRAMES[@]}"; do
+		[ -s "$f" ] || return 1
+	done
+	return 0
+}
+any_expected_frame_present() {
+	local f
+	for f in "${EXPECTED_FRAMES[@]}"; do
+		[ -e "$f" ] && return 0
+	done
+	return 1
+}
+duration_ms() {
+	awk -v v="$1" 'BEGIN {
+		if (match(v, /^([0-9]+(\.[0-9]+)?)([smhd]?)$/)) {
+			unit = substr(v, length(v))
+			mult = 1000
+			if (unit == "m") mult = 60000
+			else if (unit == "h") mult = 3600000
+			else if (unit == "d") mult = 86400000
+			else if (unit != "s") unit = ""
+			num = (unit == "") ? v : substr(v, 1, length(v) - 1)
+			printf "%.0f\n", num * mult
+			exit 0
+		}
+		exit 1
+	}'
+}
+now_ms() {
+	date +%s%3N
+}
+stop_game_pid() {
+	local pid=$1 kill_ms=$2 start
+	kill -0 "$pid" 2>/dev/null || return 0
+	kill -TERM "$pid" 2>/dev/null || return 0
+	start=$(now_ms)
+	while kill -0 "$pid" 2>/dev/null; do
+		if [ $(($(now_ms) - start)) -ge "$kill_ms" ]; then
+			kill -KILL "$pid" 2>/dev/null || true
+			break
+		fi
+		sleep 0.2 &
+		wait $! || true
+	done
 }
 # The game silently rides the simulator for a trainer it doesn't list (friction 313).
 if trainer=$(value RideTrainer=); then
@@ -366,6 +420,29 @@ if [ -f "$gus" ]; then
 fi
 shots_spec=${2:-10,40,80}
 clip_out=$(raw_value RideClip= || true)
+csv_requested=0
+if [[ -n ${OC_RIDE_CSV:-} || " ${*:4}" == *" -csvCaptureFrames="* ]]; then
+	csv_requested=1
+fi
+timeout_raw=${OC_TIMEOUT:-900}
+timeout_ms=$(duration_ms "$timeout_raw") || timeout_ms=900000
+exit_grace_s=${OC_EXIT_GRACE:-10}
+exit_grace_ms=$(duration_ms "$exit_grace_s") || exit_grace_ms=10000
+kill_grace_s=${OC_KILL_GRACE:-5}
+kill_grace_ms=$(duration_ms "$kill_grace_s") || kill_grace_ms=5000
+poll_s=1
+if { [ "$timeout_ms" -gt 0 ] && [ "$timeout_ms" -lt 10000 ]; } || [ "$exit_grace_ms" -lt 3000 ]; then
+	poll_s=0.25
+fi
+game_pid=
+# shellcheck disable=SC2329 # run by TERM/INT trap
+on_signal() {
+	local code=$1
+	[ -z "$game_pid" ] || stop_game_pid "$game_pid" "$kill_grace_ms"
+	exit "$code"
+}
+trap 'on_signal 143' TERM
+trap 'on_signal 130' INT
 retried=0
 first_detail=
 vulkan_ok=0
@@ -373,6 +450,13 @@ vulkan_note=
 attempt=1
 while true; do
 	ran=0
+	early_stopped=0
+	timed_out=0
+	complete_seen=0
+	complete_at_ms=0
+	complete_info=
+	have_expected=0
+	expected_frame_paths "$shots_spec" >/dev/null && have_expected=1
 	# shellcheck disable=SC2024 # the log is opened as the caller before marking this run active
 	if ! : >ride_test.log; then
 		echo "ride_test: failed to open $UE_DIR/ride_test.log for writing" >&2
@@ -380,17 +464,61 @@ while true; do
 	fi
 	started=$(mktemp)
 	ran=1
+	# Run Unreal directly (no timeout wrapper) so stopping by PID never orphans a child.
 	# shellcheck disable=SC2024 # the log is written as the caller
-	timeout "${OC_TIMEOUT:-900}" env "${config_env[@]}" "${game[@]}" \
-		>>ride_test.log 2>&1 </dev/null
+	env "${config_env[@]}" "${game[@]}" >>ride_test.log 2>&1 </dev/null &
+	game_pid=$!
+	deadline_ms=0
+	[ "$timeout_ms" -le 0 ] || deadline_ms=$(($(now_ms) + timeout_ms))
+	while kill -0 "$game_pid" 2>/dev/null; do
+		now=$(now_ms)
+		if [ "$deadline_ms" -gt 0 ] && [ "$now" -ge "$deadline_ms" ]; then
+			timed_out=1
+			stop_game_pid "$game_pid" "$kill_grace_ms"
+			break
+		fi
+		if [ "$csv_requested" -eq 0 ] && [ "$have_expected" -eq 1 ]; then
+			if [ "$complete_seen" -eq 0 ] && all_expected_frames_present; then
+				if frame_info=$(python3 "$here/vulkan_recovery.py" check-png "${EXPECTED_FRAMES[@]}"); then
+					complete_seen=1
+					complete_at_ms=$now
+					complete_info=$frame_info
+				fi
+			elif [ "$complete_seen" -eq 1 ] && [ $((now - complete_at_ms)) -ge "$exit_grace_ms" ]; then
+				if frame_info=$(python3 "$here/vulkan_recovery.py" check-png "${EXPECTED_FRAMES[@]}"); then
+					echo "ride_test: game still running after all $frame_info asked-for frame(s) were written and complete; stopping it"
+					early_stopped=1
+					stop_game_pid "$game_pid" "$kill_grace_ms"
+					break
+				else
+					complete_seen=0
+				fi
+			fi
+		fi
+		sleep "$poll_s" &
+		wait $! || true
+	done
+	wait "$game_pid"
 	status=$?
+	game_pid=
+	[ "$timed_out" -eq 0 ] || status=124
 	if [ "$attempt" -eq 1 ]; then
 		echo "exit $status"
 	else
 		echo "attempt $attempt exit $status"
 	fi
 	save_csv
-	if [ "$status" -eq 139 ] && is_vulkan_syncpoint_assert ride_test.log; then
+	if [ "$early_stopped" -eq 1 ]; then
+		if frame_info=$(check_expected_frames "$shots_spec"); then
+			vulkan_ok=1
+			vulkan_note="ride_test: stopped game after all $frame_info asked-for frame(s) were written and complete (exit $status); treating capture as passed"
+			echo "$vulkan_note"
+		else
+			vulkan_note="ride_test: stopped game after $complete_info frame(s) looked complete, but post-exit check failed ($frame_info)"
+			echo "$vulkan_note" >&2
+			[ "$status" -ne 0 ] || status=1
+		fi
+	elif [ "$status" -eq 139 ] && is_vulkan_syncpoint_assert ride_test.log; then
 		if frame_info=$(check_expected_frames "$shots_spec"); then
 			vulkan_ok=1
 			vulkan_note="ride_test: VulkanQuery SyncPoint assert (exit 139) after all $frame_info asked-for frame(s) were written and complete; treating capture as passed"
@@ -425,9 +553,17 @@ while true; do
 			echo "$msg" >&2
 			printf '%s\n' "$msg" >>ride_test.log
 		fi
+	elif [ "$status" -eq 0 ] && [ "$have_expected" -eq 1 ] && any_expected_frame_present; then
+		if ! frame_info=$(python3 "$here/vulkan_recovery.py" check-png "${EXPECTED_FRAMES[@]}"); then
+			msg="ride_test: the game exited 0 with incomplete frames ($frame_info)"
+			echo "$msg" >&2
+			printf '%s\n' "$msg" >>ride_test.log
+			status=1
+		fi
 	fi
 	break
 done
+trap - TERM INT
 # A run that was asked for a CSV profile and left none has failed, whatever the game said.
 missing=
 if [[ -n ${OC_RIDE_CSV:-} || " ${*:4}" == *" -csvCaptureFrames="* ]]; then

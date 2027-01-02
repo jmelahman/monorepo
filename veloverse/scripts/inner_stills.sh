@@ -20,6 +20,11 @@ shot() {
 	local title=$4
 	[[ $title != coast ]] || title="All coast"
 	if [[ -s "$OC_OUT/$2.png" ]]; then
+		if ! python3 "$here/vulkan_recovery.py" check-png "$OC_OUT/$2.png" >/dev/null; then
+			echo "Incomplete still: $2; use a fresh OC_OUT" >&2
+			failed+=("$2")
+			return 0
+		fi
 		grep -Fq "RIDE route $title of 21:" "$OC_OUT/$2.log" || {
 			echo "Unverified still: $2; use a fresh OC_OUT" >&2
 			failed+=("$2")

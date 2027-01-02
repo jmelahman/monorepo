@@ -21,6 +21,15 @@ DEVICE_LOST_RE = re.compile(
     r"VK_ERROR_DEVICE_LOST|VkResult\s*=\s*-4(?![0-9])|Vulkan device lost|GPU has been lost",
     re.IGNORECASE,
 )
+LOG_PYTHON_ERROR_RE = re.compile(r"LogPython:\s*Error:")
+LOG_PYTHON_NON_ERROR_RE = re.compile(r"LogPython:\s*(?:Warning|Display|Log|Verbose|VeryVerbose):")
+TRACEBACK_RE = re.compile(r"Traceback \(most recent call last\):")
+LOG_EXIT_RE = re.compile(r"LogExit:\s*Exiting\.\s*$")
+CRASH_REPORT_EXIT_RE = re.compile(r"reason:\s*CrashReportClientApp RequestExit")
+TEARDOWN_RE = re.compile(r"Tearing down SDL|double free or corruption")
+SAVE_PACKAGE_RE = re.compile(r"LogSavePackage:")
+SIGNAL_11_RE = re.compile(r"Signal 11([^0-9]|$)")
+FATAL_CRASH_RE = re.compile(r"Signal [0-9]+|Fatal error:|Critical error:|double free or corruption")
 
 PNG_SIG = b"\x89PNG\r\n\x1a\n"
 PNG_IEND = b"\x00\x00\x00\x00IEND\xaeB`\x82"
@@ -106,6 +115,92 @@ def file_has_vulkan_syncpoint_assert(path: str) -> bool:
     return is_vulkan_syncpoint_assert(raw)
 
 
+def python_error_lines(text_or_lines: str | bytes | list[str]) -> list[str]:
+    """Return lines reporting a Python error or uncaught traceback in an Unreal log."""
+    hits: list[str] = []
+    for line in clean_lines(text_or_lines):
+        if LOG_PYTHON_ERROR_RE.search(line) or (
+            TRACEBACK_RE.search(line) and not LOG_PYTHON_NON_ERROR_RE.search(line)
+        ):
+            hits.append(line)
+    return hits
+
+
+def has_python_error(text_or_lines: str | bytes | list[str]) -> bool:
+    """Whether `text_or_lines` contains a Python error or uncaught traceback."""
+    return bool(python_error_lines(text_or_lines))
+
+
+def _scan_editor_exit_lines(lines: object, marker: str = "") -> dict[str, int]:
+    """Single-pass scanner over cleaned editor log lines."""
+    exits = 0
+    reports = 0
+    teardown = 0
+    saves = 0
+    marker_seen = 0
+    pyerr = 0
+    sdl_teardown = False
+    sdl_crash = False
+    crash_decided = False
+
+    for line in lines:  # type: ignore[union-attr]
+        if CRASH_REPORT_EXIT_RE.search(line):
+            reports += 1
+        if LOG_EXIT_RE.search(line):
+            exits += 1
+        if TEARDOWN_RE.search(line):
+            teardown = 1
+        if "Tearing down SDL" in line and exits > reports:
+            sdl_teardown = True
+        if not crash_decided:
+            if SIGNAL_11_RE.search(line):
+                sdl_crash = sdl_teardown and exits > reports
+                crash_decided = True
+            elif FATAL_CRASH_RE.search(line):
+                crash_decided = True
+        if SAVE_PACKAGE_RE.search(line):
+            saves += 1
+        is_py_err = bool(
+            LOG_PYTHON_ERROR_RE.search(line)
+            or (TRACEBACK_RE.search(line) and not LOG_PYTHON_NON_ERROR_RE.search(line))
+        )
+        if is_py_err:
+            pyerr = 1
+        elif marker and marker in line:
+            marker_seen = 1
+
+    return {
+        "exits": exits,
+        "reports": reports,
+        "marker": marker_seen,
+        "pyerr": pyerr,
+        "saves": saves,
+        "teardown": teardown,
+        "sdl_crash": int(sdl_crash),
+    }
+
+
+def editor_exit_state(text_or_lines: str | bytes | list[str], marker: str = "") -> dict[str, int]:
+    """Summarise an editor log for exit, done-marker, save-package, and Python-error checks."""
+    return _scan_editor_exit_lines(clean_lines(text_or_lines), marker=marker)
+
+
+def file_editor_exit_state(path: str, marker: str = "") -> dict[str, int]:
+    """Stream editor log `path` and return its exit-state summary."""
+
+    def _iter_lines():
+        with open(path, "rb") as f:
+            for raw_line in f:
+                line = raw_line.replace(b"\0", b"").decode("utf-8", errors="replace").rstrip("\r\n")
+                if "r.GPUCrash" not in line:
+                    yield line
+
+    try:
+        return _scan_editor_exit_lines(_iter_lines(), marker=marker)
+    except OSError:
+        return _scan_editor_exit_lines((), marker=marker)
+
+
 def snapshot_files(paths: list[str] | tuple[str, ...]) -> dict[str, tuple[int, int, int]]:
     """Record `(st_ino, st_mtime_ns, st_size)` for existing files so freshness can be checked."""
     snap: dict[str, tuple[int, int, int]] = {}
@@ -181,6 +276,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_assert.add_argument("log")
 
+    p_state = sub.add_parser(
+        "editor-exit-state",
+        help="print exit/marker/python-error/save-package summary for an editor log",
+    )
+    p_state.add_argument("log")
+    p_state.add_argument("--marker", default="", help="success marker substring to look for")
+
     ns = parser.parse_args(argv)
     if ns.cmd == "check-png":
         ok, info = check_png_files(ns.files)
@@ -194,6 +296,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if lines else 1
     if ns.cmd == "is-vulkan-assert":
         return 0 if file_has_vulkan_syncpoint_assert(ns.log) else 1
+    if ns.cmd == "editor-exit-state":
+        st = file_editor_exit_state(ns.log, marker=ns.marker)
+        keys = ("exits", "reports", "marker", "pyerr", "saves", "teardown", "sdl_crash")
+        print(" ".join(f"{k}={st[k]}" for k in keys))
+        return 0
     return 2
 
 

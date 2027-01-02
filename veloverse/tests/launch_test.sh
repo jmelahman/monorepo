@@ -404,12 +404,12 @@ run 1 env OC_DRY_RUN=1 OC_OUT="$tmp/file/spots" bash "$scripts/capture_spots.sh"
 run 2 bash "$scripts/capture_spots.sh" a:100 a:200
 says "two places named a"
 run 2 bash "$scripts/capture_spots.sh" ../a:100
-run 0 env OC_OUT="$spots" STUB_CLIP=1 bash "$scripts/capture_spots.sh" a:100 b:200
+run 0 env OC_OUT="$spots" STUB_CLIP=1 STUB_VALID_PNG=1 bash "$scripts/capture_spots.sh" a:100 b:200
 [ -s "$spots/a.png" ] && [ -s "$spots/b.png" ] && [ -e "$spots/a.log" ] && [ ! -e "$spots/a" ] ||
 	fail "not one still and log a place"
 grep -q '"fps": false' "$tmp/profile.json" || fail "capture_spots leaked user profile"
 [ ! -e "$tmp/rides" ] || fail "capture_spots leaked user rides"
-run 0 env OC_OUT="$spots" OC_FRAMES=2 STUB_CLIP=2 bash "$scripts/capture_spots.sh" c:1
+run 0 env OC_OUT="$spots" OC_FRAMES=2 STUB_CLIP=2 STUB_VALID_PNG=1 bash "$scripts/capture_spots.sh" c:1
 [ -s "$spots/c/f_00001.png" ] || fail "no frames"
 run 1 env OC_OUT="$spots" bash "$scripts/capture_spots.sh" d:1 e:2
 says "capture_spots: failed: d e"

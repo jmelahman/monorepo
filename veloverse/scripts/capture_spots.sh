@@ -46,8 +46,15 @@ for place in "${places[@]}"; do
 	if [ -z "${OC_DRY_RUN:-}" ]; then
 		cp -- "$UE_DIR/ride_test.log" "$out/$name.log" 2>/dev/null || true
 		got=$(find "$out/$name" -name 'f_*.png' 2>/dev/null | wc -l)
+		expected=()
+		for ((i = 0; i < frames; i++)); do
+			expected+=("$(printf '%s/%s/f_%05d.png' "$out" "$name" "$i")")
+		done
 		if [ "$got" -lt "$frames" ]; then
 			echo "capture_spots: $name: $got of $frames frame(s)" >&2
+			status=1
+		elif ! frame_info=$(python3 "$here/vulkan_recovery.py" check-png "${expected[@]}"); then
+			echo "capture_spots: $name: $frame_info" >&2
 			status=1
 		elif [ "$frames" -eq 1 ] && [ "$status" -eq 0 ]; then
 			mv -f -- "$out/$name/f_00000.png" "$out/$name.png" || status=1

@@ -87,45 +87,151 @@ if [[ -n $ue_home ]]; then
 	echo "ue_run: using a private writable Epic config at $ue_home/.config/Epic"
 	config_env=("HOME=$ue_home" "XDG_CONFIG_HOME=$ue_home/.config")
 fi
+default_done_marker() {
+	case "$(basename -- "$1")" in
+	import_jade_falls.py | jade_test_level.py) echo "JADE done" ;;
+	road_probe.py) echo "PROBE done:" ;;
+	rebuild_rain_mats.py) echo "RAIN_MATS done" ;;
+	rebuild_night_mats.py) echo "NIGHT_MATS done" ;;
+	instance_flags.py) echo "OC instance flags: ok" ;;
+	*) echo "" ;;
+	esac
+}
+done_marker=${OC_DONE_MARKER-$(default_done_marker "$script")}
+duration_ms() {
+	awk -v v="$1" 'BEGIN {
+		if (match(v, /^([0-9]+(\.[0-9]+)?)([smhd]?)$/)) {
+			unit = substr(v, length(v))
+			mult = 1000
+			if (unit == "m") mult = 60000
+			else if (unit == "h") mult = 3600000
+			else if (unit == "d") mult = 86400000
+			else if (unit != "s") unit = ""
+			num = (unit == "") ? v : substr(v, 1, length(v) - 1)
+			printf "%.0f\n", num * mult
+			exit 0
+		}
+		exit 1
+	}'
+}
+exit_grace_s=${OC_EXIT_GRACE:-15}
+save_grace_s=${OC_SAVE_GRACE:-60}
+kill_grace_s=${OC_KILL_GRACE:-10}
+exit_grace_ms=$(duration_ms "$exit_grace_s") || exit_grace_ms=15000
+save_grace_ms=$(duration_ms "$save_grace_s") || save_grace_ms=60000
+kill_grace_ms=$(duration_ms "$kill_grace_s") || kill_grace_ms=10000
+now_ms() {
+	date +%s%3N
+}
+read_exit_state() {
+	local log=$1 marker=$2 out pair
+	st_exits=0 st_reports=0 st_marker=0 st_pyerr=0 st_saves=0 st_teardown=0 st_sdl_crash=0
+	out=$(python3 "$here/vulkan_recovery.py" editor-exit-state "$log" --marker "$marker" 2>/dev/null) || return 1
+	for pair in $out; do
+		case $pair in
+		exits=*) st_exits=${pair#*=} ;;
+		reports=*) st_reports=${pair#*=} ;;
+		marker=*) st_marker=${pair#*=} ;;
+		pyerr=*) st_pyerr=${pair#*=} ;;
+		saves=*) st_saves=${pair#*=} ;;
+		teardown=*) st_teardown=${pair#*=} ;;
+		sdl_crash=*) st_sdl_crash=${pair#*=} ;;
+		esac
+	done
+}
+stop_pid_graceful() {
+	local pid=$1 term_msg=$2 kill_msg=$3 start
+	kill -0 "$pid" 2>/dev/null || return 0
+	[ -z "$term_msg" ] || echo "$term_msg" >&2
+	kill -TERM "$pid" 2>/dev/null || return 0
+	start=$(now_ms)
+	while kill -0 "$pid" 2>/dev/null; do
+		if [ $(($(now_ms) - start)) -ge "$kill_grace_ms" ]; then
+			[ -z "$kill_msg" ] || echo "$kill_msg" >&2
+			kill -KILL "$pid" 2>/dev/null || true
+			break
+		fi
+		sleep 0.2 &
+		wait $! || true
+	done
+}
+stopped_after_done=0
 run_once() {
 	local log=$1
+	stopped_after_done=0
 	# shellcheck disable=SC2024 # the log redirect is meant to run as the calling user
 	env "${config_env[@]}" "${vars[@]}" \
 		"${run[@]}" -unattended -nosplash -stdout -FullStdOutLogOutput >"$log" 2>&1 </dev/null &
 	editor=$!
-	# The editor can crash tearing down ("double free or corruption") and then hang for good, holding
-	# its memory: a minute after its exit or teardown line, stop it. A hung editor catches TERM and
-	# never finishes, so a minute after that it is killed outright. A TERM
-	# reaches the editor, as does one to this script, e.g. from timeout.
+	# The editor can crash tearing down ("double free or corruption") or hang after its script's
+	# success marker, holding its memory. With a success marker (and no Python error), stop it
+	# after a short grace period without cutting off active LogSavePackage writes. Without a
+	# marker, keep the 65 s / 125 s teardown-hang limit. A TERM reaches only this run's editor pid.
 	trap 'kill "$editor" 2>/dev/null' TERM INT
-	local exited=0 exits reports
+	local exited=0 last_size=-1 size=0 marker_seen_at=0 last_progress_ms=0 last_saves=0 real_exit_seen=0 wait_ms poll_s=5
+	if [ -n "$done_marker" ] && [ "$exit_grace_ms" -lt 5000 ]; then
+		poll_s=0.5
+	elif [ -n "$done_marker" ]; then
+		poll_s=1
+	fi
 	while kill -0 "$editor" 2>/dev/null; do
-		# An ensure starts CrashReportClient, which logs to the same file and ends with its own
-		# "LogExit: Exiting." (11 Nov: that killed a healthy build two minutes later). Count only
-		# exits it doesn't account for.
-		exits=$(grep -a -c "LogExit: Exiting\." "$log" 2>/dev/null)
-		reports=$(grep -a -c "reason: CrashReportClientApp RequestExit" "$log" 2>/dev/null)
-		if [ "${exits:-0}" -gt "${reports:-0}" ] || grep -a -q -E "Tearing down SDL|double free or corruption" "$log" 2>/dev/null; then
-			exited=$((exited + 1))
-			[ "$exited" -eq 13 ] && echo "ue_run: editor hung after exiting; stopping it" && kill "$editor"
-			[ "$exited" -eq 25 ] && echo "ue_run: editor ignored TERM; killing it" && kill -KILL "$editor"
+		size=$(stat -c %s "$log" 2>/dev/null || echo 0)
+		if [ "$size" != "$last_size" ]; then
+			last_size=$size
+			read_exit_state "$log" "$done_marker" || true
 		fi
-		sleep 5 &
-		wait $!
+		local now
+		now=$(now_ms)
+		if [ -n "$done_marker" ] && [ "$st_marker" -eq 1 ] && [ "$st_pyerr" -eq 0 ]; then
+			if [ "$marker_seen_at" -eq 0 ]; then
+				marker_seen_at=$now
+				last_progress_ms=$now
+				last_saves=$st_saves
+			fi
+			if [ "$st_saves" -gt "$last_saves" ]; then
+				last_saves=$st_saves
+				last_progress_ms=$now
+			fi
+			if [ "$st_exits" -gt "$st_reports" ] && [ "$real_exit_seen" -eq 0 ]; then
+				real_exit_seen=1
+				last_progress_ms=$now
+			fi
+			if [ "$st_exits" -le "$st_reports" ] && [ "$st_saves" -gt 0 ]; then
+				wait_ms=$save_grace_ms
+			else
+				wait_ms=$exit_grace_ms
+			fi
+			if [ $((now - last_progress_ms)) -ge "$wait_ms" ]; then
+				# Re-read unconditionally so a late Python error or save line is never missed.
+				read_exit_state "$log" "$done_marker" || true
+				if [ "$st_pyerr" -eq 1 ]; then
+					:
+				elif [ "$st_saves" -gt "$last_saves" ]; then
+					last_saves=$st_saves
+					last_progress_ms=$(now_ms)
+				else
+					stopped_after_done=1
+					stop_pid_graceful "$editor" \
+						"ue_run: editor hung after success marker '$done_marker'; stopping it" \
+						"ue_run: editor ignored TERM; killing it"
+					break
+				fi
+			fi
+		elif [ "$st_exits" -gt "$st_reports" ] || [ "$st_teardown" -eq 1 ]; then
+			exited=$((exited + 1))
+			# Keep ~65 s / ~125 s when polling every 5 s, or scale when polling faster.
+			local term_ticks=13 kill_ticks=25
+			if [ "$poll_s" != 5 ]; then
+				term_ticks=$(awk -v p="$poll_s" 'BEGIN { printf "%.0f\n", 65 / p }')
+				kill_ticks=$(awk -v p="$poll_s" 'BEGIN { printf "%.0f\n", 125 / p }')
+			fi
+			[ "$exited" -eq "$term_ticks" ] && echo "ue_run: editor hung after exiting; stopping it" && kill "$editor"
+			[ "$exited" -eq "$kill_ticks" ] && echo "ue_run: editor ignored TERM; killing it" && kill -KILL "$editor"
+		fi
+		sleep "$poll_s" &
+		wait $! || true
 	done
 	wait "$editor"
-}
-# A crash reporter can write its own LogExit. Only accept Signal 11 when the editor
-# itself shut down cleanly and teardown was underway before the first crash marker.
-sdl_exit_crash() {
-	LC_ALL=C awk '
-		/reason: CrashReportClientApp RequestExit/ { reports++ }
-		/LogExit: Exiting\.[[:space:]]*$/ { exits++ }
-		/Tearing down SDL/ && exits > reports { teardown = 1 }
-		/Signal 11([^[:digit:]]|$)/ { clean = teardown && exits > reports; exit }
-		/Signal [0-9]+|Fatal error:|Critical error:|double free or corruption/ { exit }
-		END { exit !clean }
-	' "$1"
 }
 attempt=1
 retried=0
@@ -133,11 +239,27 @@ first_status=0
 while true; do
 	run_once "$2"
 	status=$?
-	if [ "$status" -ne 0 ] && sdl_exit_crash "$2"; then
+	read_exit_state "$2" "$done_marker" || true
+	if [ "$st_pyerr" -eq 1 ]; then
+		echo "ue_run: Python error logged in $2; failing run" >&2
+		[ "$status" -ne 0 ] || status=1
+	elif [ -n "$done_marker" ]; then
+		if [ "$st_marker" -eq 1 ]; then
+			if [ "$status" -ne 0 ]; then
+				echo "ue_run: WARNING: editor exited $status after success marker '$done_marker' with no Python error; treating as success" >&2
+				status=0
+			elif [ "$stopped_after_done" -eq 1 ]; then
+				echo "ue_run: WARNING: editor hung after success marker '$done_marker' and was stopped; treating as success" >&2
+			fi
+		elif [ "$status" -eq 0 ]; then
+			echo "ue_run: editor exited 0 without success marker '$done_marker' in $2; failing run" >&2
+			status=1
+		fi
+	elif [ "$status" -ne 0 ] && [ "$st_sdl_crash" -eq 1 ]; then
 		echo "ue_run: Signal 11 during SDL teardown after clean exit (status $status); treating as success" >&2
 		status=0
 	fi
-	if [ "$status" -ne 0 ] && python3 "$here/vulkan_recovery.py" is-device-lost "$2"; then
+	if [ "$status" -ne 0 ] && [ "$st_pyerr" -eq 0 ] && python3 "$here/vulkan_recovery.py" is-device-lost "$2"; then
 		if [ "${OC_RETRY_DEVICE_LOST:-0}" = 1 ] && [ "$attempt" -eq 1 ]; then
 			retried=1
 			first_status=$status

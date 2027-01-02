@@ -1904,6 +1904,54 @@ def test_vulkan_recovery_helpers_match_device_lost_and_png_checks():
         assert not ok and "missing missing.png" in info
 
 
+def test_vulkan_recovery_editor_exit_state_and_python_errors():
+    assert vulkan_recovery.has_python_error(
+        "LogPython: Error: AttributeError: 'NoneType' object has no attribute 'foo'"
+    )
+    assert vulkan_recovery.has_python_error("Traceback (most recent call last):")
+    assert not vulkan_recovery.has_python_error(
+        "LogPython: Warning: Traceback (most recent call last): ignored"
+    )
+    assert not vulkan_recovery.has_python_error(
+        "LogPython: Display: Traceback (most recent call last): echoed"
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        log = pathlib.Path(tmp) / "editor.log"
+        log.write_bytes(
+            b"reason: CrashReportClientApp RequestExit\n"
+            b"LogExit: Exiting.\n"
+            b"LogSavePackage: Saving /Game/A\n"
+            b"LogPython: Display: JADE done\x00\n"
+            b"LogExit: Exiting.\n"
+            b"LogInit: Tearing down SDL.\n"
+            b"Signal 11 caught.\n"
+        )
+        st = vulkan_recovery.file_editor_exit_state(str(log), marker="JADE done")
+        assert st == {
+            "exits": 2,
+            "reports": 1,
+            "marker": 1,
+            "pyerr": 0,
+            "saves": 1,
+            "teardown": 1,
+            "sdl_crash": 1,
+        }
+        err_log = pathlib.Path(tmp) / "err.log"
+        err_log.write_text("LogPython: Error: JADE done\nLogExit: Exiting.\n")
+        st_err = vulkan_recovery.file_editor_exit_state(str(err_log), marker="JADE done")
+        assert st_err["pyerr"] == 1
+        assert st_err["marker"] == 0
+    before_exit = vulkan_recovery.editor_exit_state(
+        "Signal 11 caught.\nLogExit: Exiting.\nLogInit: Tearing down SDL.\n"
+    )
+    assert before_exit["sdl_crash"] == 0
+    reporter_only = vulkan_recovery.editor_exit_state(
+        "reason: CrashReportClientApp RequestExit\nLogExit: Exiting.\n"
+        "LogInit: Tearing down SDL.\nSignal 11 caught.\n"
+    )
+    assert reporter_only["sdl_crash"] == 0
+
+
 def test_oc_run_retries_once_on_vulkan_device_lost_then_succeeds():
     device_lost = "LogVulkanRHI: Error: vkQueueSubmit failed, VkResult=-4\n"
 
