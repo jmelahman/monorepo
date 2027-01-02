@@ -169,8 +169,8 @@ func useHarness(t *testing.T, a *autoBoard, sess *db.Session) *db.Session {
 func startWorkerAgent(t *testing.T, a *autoBoard, sess *db.Session, inputFile string) {
 	t.Helper()
 	script := fmt.Sprintf(`#!/bin/sh
-printf 'ctrl+p commands\n'
 stty -echo 2>/dev/null || true
+printf 'ctrl+p commands\n'
 while IFS= read -r line; do
   printf '%%s\n' "$line" >> %s
 done
@@ -792,11 +792,13 @@ echo 'reviewer progress on stderr' >&2
 	a.commitOn(t, sess.BranchName)
 	a.activity(t, sess, "finished")
 
+	// Wait for the closing bracketed-paste marker so we do not observe a
+	// partial write of the 4 KiB send-back message at the PTY buffer boundary.
 	var sent string
 	waitFor(t, 5*time.Second, "findings fed back to worker", func() bool {
 		b, err := os.ReadFile(workerInput)
 		sent = string(b)
-		return err == nil && strings.Contains(sent, "LAST FINDING")
+		return err == nil && strings.Contains(sent, "\x1b[201~")
 	})
 	sent = strings.NewReplacer("\x1b[200~", "", "\x1b[201~", "").Replace(sent)
 	sent = strings.TrimSpace(sent)
@@ -806,7 +808,7 @@ echo 'reviewer progress on stderr' >&2
 	if len(sent) > 4096 {
 		t.Fatalf("send-back is %d bytes, want at most 4096", len(sent))
 	}
-	if !strings.Contains(sent, "Auto-review (round 1) found changes needed") || !strings.Contains(sent, "finding 119") {
+	if !strings.Contains(sent, "Auto-review (round 1) found changes needed") || !strings.Contains(sent, "finding 119") || !strings.Contains(sent, "LAST FINDING: add a regression test") {
 		t.Fatalf("send-back lost its header or findings:\n%s", sent)
 	}
 
