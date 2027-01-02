@@ -172,6 +172,35 @@ ok_trunc_shot)
 	write_truncated_png "$shot_dir/ride_00.png"
 	exit 0
 	;;
+ok_trunc_shot)
+	write_truncated_png "$shot_dir/ride_00.png"
+	exit 0
+	;;
+hang_write_none)
+	exec sleep 30
+	;;
+exit0_write_none)
+	exit 0
+	;;
+slow_rewrite_hang_clip)
+	sleep 1
+	for ((i = 0; i < clip_frames; i++)); do
+		mkdir -p "$clip_dir"
+		printf '\211PNG\r\n\032\nNEW_%05d\000\000\000\000IEND\256B`\202' "$i" >"$(printf '%s/f_%05d.png' "$clip_dir" "$i")"
+	done
+	exec sleep 30
+	;;
+assert_stale_then_rewrite_clip)
+	if [ "$n" -eq 1 ]; then
+		echo "Assertion failed: SyncPoint [File:./Runtime/VulkanRHI/Private/VulkanQuery.cpp] [Line: 1]"
+		exit 139
+	fi
+	for ((i = 0; i < clip_frames; i++)); do
+		mkdir -p "$clip_dir"
+		printf '\211PNG\r\n\032\nRETRY_%05d\000\000\000\000IEND\256B`\202' "$i" >"$(printf '%s/f_%05d.png' "$clip_dir" "$i")"
+	done
+	exit 0
+	;;
 wrong_route_ok)
 	echo "RIDE route Wrong route of 21: oops"
 	write_valid_png "$clip_dir/f_00000.png"
@@ -365,5 +394,48 @@ run 1 env OC_OUT="$inner_trunc_cached" STUB_MODE=ok \
 [ -s "$inner_trunc_cached/under_seaarch.png" ] || fail "truncated cached still stopped later views"
 says "Incomplete still: big_sur_cliffarch"
 says "inner_stills: failed: big_sur_cliffarch"
+
+# 14. Stale complete PNGs in -RideClip=DIR outside OC_OUT must not be accepted as new frames.
+# First: game writes nothing and hangs -> must wait until OC_TIMEOUT, fail 124, not delete files.
+stale_clip=$tmp/external_stale_clip
+mkdir -p "$stale_clip"
+printf '\211PNG\r\n\032\nOLD_0\000\000\000\000IEND\256B`\202' >"$stale_clip/f_00000.png"
+printf '\211PNG\r\n\032\nOLD_1\000\000\000\000IEND\256B`\202' >"$stale_clip/f_00001.png"
+t0=$(date +%s)
+run 124 env OC_TIMEOUT=2 OC_EXIT_GRACE=0.2 OC_KILL_GRACE=0.5 STUB_MODE=hang_write_none \
+	bash "$scripts/ride_test.sh" 220 999 0 -RideClip="$stale_clip" -RideClipFrames=2
+elapsed=$(($(date +%s) - t0))
+[ "$elapsed" -ge 2 ] || fail "ride_test stopped early on stale frames (took ${elapsed}s)"
+says "stale f_00000.png"
+not_says "stopped game after all"
+grep -qa "OLD_0" "$stale_clip/f_00000.png" || fail "first attempt deleted caller's existing clip file"
+
+# 15. Stale complete PNGs + game exits 0 writing none -> must fail 1 and keep caller's files.
+run 1 env STUB_MODE=exit0_write_none \
+	bash "$scripts/ride_test.sh" 220 999 0 -RideClip="$stale_clip" -RideClipFrames=2
+says "stale f_00000.png"
+grep -qa "OLD_1" "$stale_clip/f_00001.png" || fail "exit-0 check deleted caller's existing clip file"
+
+# 16. Stale complete PNGs + slow game that rewrites all frames then hangs -> wait for NEW frames, pass 0.
+t0=$(date +%s)
+run 0 env OC_TIMEOUT=30 OC_EXIT_GRACE=0.5 OC_KILL_GRACE=0.5 STUB_MODE=slow_rewrite_hang_clip \
+	bash "$scripts/ride_test.sh" 220 999 0 -RideClip="$stale_clip" -RideClipFrames=2
+elapsed=$(($(date +%s) - t0))
+[ "$elapsed" -lt 15 ] || fail "ride_test did not stop hung game after new frames (took ${elapsed}s)"
+says "stopped game after all 2 asked-for frame(s) were written and complete"
+grep -qa "NEW_00000" "$stale_clip/f_00000.png" || fail "ride_test kept stale f_00000.png instead of newly written one"
+grep -qa "NEW_00001" "$stale_clip/f_00001.png" || fail "ride_test kept stale f_00001.png instead of newly written one"
+
+# 17. Stale complete PNGs + VulkanQuery exit 139 on attempt 1 (writes none) -> retry once, pass with new frames.
+printf '\211PNG\r\n\032\nOLD_0\000\000\000\000IEND\256B`\202' >"$stale_clip/f_00000.png"
+printf '\211PNG\r\n\032\nOLD_1\000\000\000\000IEND\256B`\202' >"$stale_clip/f_00001.png"
+rm -f "$count"
+run 0 env STUB_COUNT="$count" STUB_MODE=assert_stale_then_rewrite_clip \
+	bash "$scripts/ride_test.sh" 220 999 0 -RideClip="$stale_clip" -RideClipFrames=2
+[ "$(cat "$count")" = 2 ] || fail "exit 139 with stale frames ran $(cat "$count") times, wanted 2"
+says "retrying once"
+says "stale f_00000.png"
+grep -qa "RETRY_00000" "$stale_clip/f_00000.png" || fail "retry did not produce new f_00000.png"
+grep -qa "RETRY_00001" "$stale_clip/f_00001.png" || fail "retry did not produce new f_00001.png"
 
 echo "capture_resilience: ok"

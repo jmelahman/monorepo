@@ -9,6 +9,7 @@ Only explicitly repeat-safe ops may retry on Vulkan device lost; content-writing
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import sys
@@ -264,7 +265,14 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_png = sub.add_parser("check-png", help="check PNG signature and IEND trailer on each file")
+    p_png.add_argument("--baseline", help="JSON snapshot from snapshot-files to reject stale PNGs")
     p_png.add_argument("files", nargs="+")
+
+    p_snap = sub.add_parser(
+        "snapshot-files", help="write JSON (ino, mtime_ns, size) snapshot for existing files"
+    )
+    p_snap.add_argument("--out", required=True, help="output JSON path")
+    p_snap.add_argument("files", nargs="*")
 
     p_lost = sub.add_parser("is-device-lost", help="exit 0 if LOG shows Vulkan device lost")
     p_lost.add_argument("log")
@@ -284,8 +292,18 @@ def main(argv: list[str] | None = None) -> int:
     p_state.add_argument("--marker", default="", help="success marker substring to look for")
 
     ns = parser.parse_args(argv)
+    if ns.cmd == "snapshot-files":
+        snap = snapshot_files(ns.files)
+        with open(ns.out, "w", encoding="utf-8") as f:
+            json.dump(snap, f)
+        return 0
     if ns.cmd == "check-png":
-        ok, info = check_png_files(ns.files)
+        baseline = None
+        if ns.baseline:
+            with open(ns.baseline, encoding="utf-8") as f:
+                raw = json.load(f)
+            baseline = {k: tuple(v) for k, v in raw.items()}
+        ok, info = check_png_files(ns.files, baseline=baseline)
         print(info)
         return 0 if ok else 1
     if ns.cmd == "is-device-lost":

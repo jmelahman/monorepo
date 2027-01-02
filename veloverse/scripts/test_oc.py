@@ -1950,6 +1950,34 @@ def test_vulkan_recovery_editor_exit_state_and_python_errors():
         "LogInit: Tearing down SDL.\nSignal 11 caught.\n"
     )
     assert reporter_only["sdl_crash"] == 0
+    with tempfile.TemporaryDirectory() as tmp:
+        d = pathlib.Path(tmp)
+        frame = d / "f_00000.png"
+        frame.write_bytes(
+            vulkan_recovery.PNG_SIG + b"OLD\x00\x00\x00\x00" + vulkan_recovery.PNG_IEND
+        )
+        snap = d / "snap.json"
+        vr = f"{SCRIPTS}/vulkan_recovery.py"
+        subprocess.run(
+            [sys.executable, vr, "snapshot-files", "--out", str(snap), str(frame)],
+            check=True,
+        )
+        stale = subprocess.run(
+            [sys.executable, vr, "check-png", "--baseline", str(snap), str(frame)],
+            capture_output=True,
+            text=True,
+        )
+        assert stale.returncode == 1 and "stale f_00000.png" in stale.stdout
+        time.sleep(0.05)
+        frame.write_bytes(
+            vulkan_recovery.PNG_SIG + b"NEW\x00\x00\x00\x00" + vulkan_recovery.PNG_IEND
+        )
+        fresh = subprocess.run(
+            [sys.executable, vr, "check-png", "--baseline", str(snap), str(frame)],
+            capture_output=True,
+            text=True,
+        )
+        assert fresh.returncode == 0 and fresh.stdout.strip() == "1"
 
 
 def test_oc_run_retries_once_on_vulkan_device_lost_then_succeeds():

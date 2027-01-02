@@ -131,11 +131,17 @@ expected_frame_paths() {
 	fi
 	return 0
 }
-# Checks that every asked-for PNG frame exists and is complete (PNG signature + IEND chunk).
+# Checks that every asked-for PNG frame exists, is complete (PNG signature + IEND chunk), and was
+# written or replaced since this attempt's baseline snapshot (when present).
 # Prints the count on success (exit 0), or a short reason on failure (exit 1; 2 if unknown set).
+check_png_with_baseline() {
+	local -a base_args=()
+	[ -z "${frame_snap:-}" ] || [ ! -f "$frame_snap" ] || base_args=(--baseline "$frame_snap")
+	python3 "$here/vulkan_recovery.py" check-png "${base_args[@]}" "$@"
+}
 check_expected_frames() {
 	expected_frame_paths "$1" || return $?
-	python3 "$here/vulkan_recovery.py" check-png "${EXPECTED_FRAMES[@]}"
+	check_png_with_baseline "${EXPECTED_FRAMES[@]}"
 }
 # Fast bash-only precheck before calling python3 check-png in the polling loop.
 all_expected_frames_present() {
@@ -379,6 +385,7 @@ config_env=("HOME=$ue_home" "XDG_CONFIG_HOME=$ue_home/.config")
 # A worker's CSV profiles are written under the temporary home: copy this run's to OUT before
 # that goes, however the run ends.
 started=
+frame_snap=
 first_log=
 ran=0
 log_saved=0
@@ -403,6 +410,7 @@ cleanup() {
 	save_csv
 	[ "$log_saved" -eq 1 ] || save_log || true
 	rm -f -- "$started"
+	[ -z "$frame_snap" ] || rm -f -- "$frame_snap"
 	[ -z "$first_log" ] || rm -f -- "$first_log"
 	if [ -n "$gus_keep" ]; then
 		cp -p "$gus_keep" "$gus"
@@ -457,6 +465,12 @@ while true; do
 	complete_info=
 	have_expected=0
 	expected_frame_paths "$shots_spec" >/dev/null && have_expected=1
+	[ -z "$frame_snap" ] || rm -f -- "$frame_snap"
+	frame_snap=
+	if [ "$have_expected" -eq 1 ]; then
+		frame_snap=$(mktemp)
+		python3 "$here/vulkan_recovery.py" snapshot-files --out "$frame_snap" "${EXPECTED_FRAMES[@]}" || exit 1
+	fi
 	# shellcheck disable=SC2024 # the log is opened as the caller before marking this run active
 	if ! : >ride_test.log; then
 		echo "ride_test: failed to open $UE_DIR/ride_test.log for writing" >&2
@@ -479,13 +493,13 @@ while true; do
 		fi
 		if [ "$csv_requested" -eq 0 ] && [ "$have_expected" -eq 1 ]; then
 			if [ "$complete_seen" -eq 0 ] && all_expected_frames_present; then
-				if frame_info=$(python3 "$here/vulkan_recovery.py" check-png "${EXPECTED_FRAMES[@]}"); then
+				if frame_info=$(check_png_with_baseline "${EXPECTED_FRAMES[@]}"); then
 					complete_seen=1
 					complete_at_ms=$now
 					complete_info=$frame_info
 				fi
 			elif [ "$complete_seen" -eq 1 ] && [ $((now - complete_at_ms)) -ge "$exit_grace_ms" ]; then
-				if frame_info=$(python3 "$here/vulkan_recovery.py" check-png "${EXPECTED_FRAMES[@]}"); then
+				if frame_info=$(check_png_with_baseline "${EXPECTED_FRAMES[@]}"); then
 					echo "ride_test: game still running after all $frame_info asked-for frame(s) were written and complete; stopping it"
 					early_stopped=1
 					stop_game_pid "$game_pid" "$kill_grace_ms"
@@ -554,7 +568,7 @@ while true; do
 			printf '%s\n' "$msg" >>ride_test.log
 		fi
 	elif [ "$status" -eq 0 ] && [ "$have_expected" -eq 1 ] && any_expected_frame_present; then
-		if ! frame_info=$(python3 "$here/vulkan_recovery.py" check-png "${EXPECTED_FRAMES[@]}"); then
+		if ! frame_info=$(check_png_with_baseline "${EXPECTED_FRAMES[@]}"); then
 			msg="ride_test: the game exited 0 with incomplete frames ($frame_info)"
 			echo "$msg" >&2
 			printf '%s\n' "$msg" >>ride_test.log
