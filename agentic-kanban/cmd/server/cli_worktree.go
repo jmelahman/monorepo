@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -20,6 +21,35 @@ func validateWorktreeIdleDays(days int) error {
 	return nil
 }
 
+func printWorktrees(out io.Writer, res *client.WorktreePruneResult, empty string) {
+	for _, e := range res.Entries {
+		action := "keep"
+		switch {
+		case e.Removed && e.KeepBranch:
+			action = "removed folder, kept branch"
+		case e.Removed:
+			action = "removed"
+		case e.Action == "remove" && e.KeepBranch:
+			action = "would remove folder, keep branch"
+		case e.Action == "remove":
+			action = "would remove"
+		}
+		fmt.Fprintf(out, "%s %s (%d bytes): %s\n", action, e.Path, e.Size, e.Reason)
+	}
+	for _, w := range res.Warnings {
+		fmt.Fprintf(out, "warning: %s\n", w)
+	}
+	if len(res.Entries) == 0 {
+		fmt.Fprintln(out, empty)
+		return
+	}
+	total := "total freed"
+	if res.DryRun {
+		total = "total that would be freed"
+	}
+	fmt.Fprintf(out, "%s: %d bytes (%.1f GB)\n", total, res.FreedBytes, float64(res.FreedBytes)/1e9)
+}
+
 func worktreeCmd() *cobra.Command {
 	var serverURL string
 	parent := &cobra.Command{
@@ -36,13 +66,16 @@ func worktreeCmd() *cobra.Command {
 	)
 	prune := &cobra.Command{
 		Use:   "prune",
-		Short: "Remove merged worktrees for Done tickets and orphan worktree directories",
+		Short: "Remove worktrees of Done tickets and orphan worktree directories",
 		Long: `Remove worktrees and branches for sessions whose ticket is in Done or
 archived, plus worktrees idle for more than --idle-days days, when their branch
 is fully merged (patch-equivalent in the base branch), plus orphan directories
 under the boards' worktree roots. Worktrees with uncommitted changes, untracked
-files or unmerged commits are kept with a warning. Tickets not in Done or
-archived are only considered with --idle-days; idle is measured from the newest
+files are kept with a warning. A ticket in Done with no active session whose
+branch has unmerged commits loses only its folder: the branch is kept, and
+starting a session recreates the worktree. It is kept whole if it holds
+ignored files beyond build output and dependency folders. Other worktrees with
+unmerged commits are kept. Tickets not in Done or archived are only considered with --idle-days; idle is measured from the newest
 of the session timestamps and any file mtime in the worktree.
 
 Only the board director or user may prune. Without --board, every board is
@@ -73,22 +106,7 @@ read-only lifecycle report.`,
 			if wpJSON {
 				return writeJSONOut(out, res)
 			}
-			for _, e := range res.Entries {
-				action := "keep"
-				switch {
-				case e.Removed:
-					action = "removed"
-				case e.Action == "remove":
-					action = "would remove"
-				}
-				fmt.Fprintf(out, "%s %s (%d bytes): %s\n", action, e.Path, e.Size, e.Reason)
-			}
-			for _, w := range res.Warnings {
-				fmt.Fprintf(out, "warning: %s\n", w)
-			}
-			if len(res.Entries) == 0 {
-				fmt.Fprintln(out, "nothing to prune")
-			}
+			printWorktrees(out, res, "nothing to prune")
 			return nil
 		},
 	}
@@ -109,8 +127,9 @@ read-only lifecycle report.`,
 		Long: `Read-only lifecycle report: runs the same selection and safety checks as
 "kanban worktree prune" without removing anything. Done and archived tickets'
 worktrees are listed, plus worktrees idle for more than --idle-days days.
-Unmerged branches (commits not in the base branch) and dirty worktrees are
-listed as kept with the reason.
+A Done ticket whose branch has unmerged commits is listed as "remove folder,
+keep branch"; dirty worktrees are listed as kept with the reason. The last line
+totals what prune would free.
 
 Only the board director or user may run it. Without --board, every board is
 reported.`,
@@ -138,19 +157,7 @@ reported.`,
 			if rpJSON {
 				return writeJSONOut(out, res)
 			}
-			for _, e := range res.Entries {
-				action := "keep"
-				if e.Action == "remove" {
-					action = "would remove"
-				}
-				fmt.Fprintf(out, "%s %s (%d bytes): %s\n", action, e.Path, e.Size, e.Reason)
-			}
-			for _, w := range res.Warnings {
-				fmt.Fprintf(out, "warning: %s\n", w)
-			}
-			if len(res.Entries) == 0 {
-				fmt.Fprintln(out, "nothing to report")
-			}
+			printWorktrees(out, res, "nothing to report")
 			return nil
 		},
 	}

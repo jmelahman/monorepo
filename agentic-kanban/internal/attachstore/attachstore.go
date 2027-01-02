@@ -395,3 +395,41 @@ func resolve(p string) string {
 	}
 	return p
 }
+
+// Saved returns the files under dir, slash-separated and relative to it, that
+// removing dir would not lose because a ticket attaches them: those already
+// copied out to another place and, with pending, those Rescue has yet to copy.
+func (s Store) Saved(b *db.Board, dir string, pending bool) []string {
+	root := filesync.Root(b)
+	if s.Dir == "" || root == "" || dir == "" {
+		return nil
+	}
+	fs, err := board.Open(root)
+	if err != nil {
+		return nil
+	}
+	tickets, _, err := fs.List(true)
+	if err != nil {
+		return nil
+	}
+	var saved []string
+	add := func(path string) {
+		if rel, err := filepath.Rel(dir, path); err == nil && Within(dir, path) {
+			saved = append(saved, filepath.ToSlash(rel))
+		}
+	}
+	for _, t := range tickets {
+		for _, a := range t.Attachments {
+			if Within(dir, a.Path) {
+				if pending {
+					add(a.Path)
+				}
+				continue
+			}
+			if _, err := os.Stat(a.Path); err == nil && a.Source != "" {
+				add(a.Source)
+			}
+		}
+	}
+	return saved
+}

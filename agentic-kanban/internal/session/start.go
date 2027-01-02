@@ -56,6 +56,10 @@ func (m *Manager) Start(ctx context.Context, sessionID int64) (*db.Session, erro
 
 	board, _ := m.boardForSession(ctx, sess)
 	paths := ResolvePaths(board, sess)
+	if err := m.restoreWorktree(paths, sess); err != nil {
+		m.failed(ctx, sess.ID)
+		return nil, err
+	}
 	// Re-checked on every start, not just at Ensure: the board's project_dir
 	// can be edited (or the subproject deleted on a branch) between the
 	// session row being created and the sandbox starting.

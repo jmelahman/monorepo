@@ -359,7 +359,8 @@ func TestLandMoveToDoneWithNote(t *testing.T) {
 	if len(ft.Notes) == 0 {
 		t.Fatalf("expected landing note on file ticket, got none")
 	}
-	note := ft.Notes[len(ft.Notes)-1].Text
+	// The last note records the worktree's removal.
+	note := ft.Notes[len(ft.Notes)-2].Text
 	if !strings.Contains(note, res.MasterSHA[:8]) || !strings.Contains(note, "feat(kanban): implement done feature") {
 		t.Fatalf("landing note %q missing master sha %q or commit subject", note, res.MasterSHA[:8])
 	}

@@ -112,7 +112,7 @@ Every other `.keep` still protects, including a link you made to somewhere else.
 
 A symlink inside an item is removed as a link; its target is not touched. Every removal is logged in `<data-dir>/disk-clear.log` with the time, path, size and who asked.
 
-Worktrees are listed in the report but cleared by [`kanban worktree prune`](/reference/cli#worktree-prune-board-id-dry-run-idle-days-n-json), which keeps unlanded work.
+Worktrees are listed in the report but cleared by [`kanban worktree prune`](/reference/cli#worktree-prune-board-id-dry-run-idle-days-n-json), which keeps unlanded work: for a finished ticket it can remove the folder and keep the branch.
 
 ## Limits
 

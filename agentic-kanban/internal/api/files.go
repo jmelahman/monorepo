@@ -489,6 +489,14 @@ func (h *handlers) rescueAttachments(b *db.Board, dir string) {
 	h.attachments().RescueBoard(b, dir)
 }
 
+// savedAttachments lists the files in dir that removing it would not lose.
+func (h *handlers) savedAttachments(b *db.Board, dir string, pending bool) []string {
+	if b == nil {
+		return nil
+	}
+	return h.attachments().Saved(b, dir, pending)
+}
+
 // fileAttachReq points a ticket at a file.
 type fileAttachReq struct {
 	Path    string `json:"path"`

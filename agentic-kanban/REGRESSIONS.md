@@ -137,8 +137,11 @@ kept out of the published `docs/` site.
 
 ### Worktree locking, removal, and attachments
 
-- Create/remove worktrees through `internal/git` helpers (create with `--lock`,
-  remove with `--force --force`; a single `--force` refuses locked worktrees).
+- Create/remove worktrees through `internal/git` helpers (create with `--lock`).
+  Cleanup uses `RemoveCleanWorktree` (unlock, then remove without `--force`);
+  only session deletion forces (`--force --force`; one refuses locked ones).
+- A session with no `worktree_cleaned_at` may have no folder (branch kept):
+  call `restoreWorktree` before writing into it, or `MkdirAll` fakes one.
   Fix orphaned worktrees with `git worktree repair <path>`, never by pruning.
 - Every new worktree removal path must call `attachstore.RescueBoard` first
   (attachments live in `<data dir>/attachments/<board>/<slug>/`, up to

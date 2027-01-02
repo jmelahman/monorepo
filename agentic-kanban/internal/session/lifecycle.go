@@ -73,6 +73,16 @@ func (m *Manager) Reconcile(ctx context.Context, sess *db.Session) (*db.Session,
 	return m.store.GetSession(ctx, sess.ID)
 }
 
+// SandboxGone reports whether sess's row claims a sandbox that is no longer
+// there, as after a server restart. Unlike Reconcile it changes nothing.
+func (m *Manager) SandboxGone(ctx context.Context, sess *db.Session) bool {
+	if m.containerRunning == nil || sess.ContainerID == nil || *sess.ContainerID == "" || sess.Status == db.SessionStatusStarting {
+		return false
+	}
+	running, err := m.containerRunning(ctx, *sess.ContainerID)
+	return err == nil && !running
+}
+
 func (m *Manager) userStopping(sessionID int64) bool {
 	v, ok := m.userStops.Load(sessionID)
 	if !ok {

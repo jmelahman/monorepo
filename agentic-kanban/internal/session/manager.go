@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -20,8 +21,10 @@ import (
 )
 
 type Manager struct {
-	store *db.Store
-	hooks *hooks.Runner
+	// restoreMu lets one caller at a time recreate a removed worktree.
+	restoreMu sync.Mutex
+	store     *db.Store
+	hooks     *hooks.Runner
 
 	brokers *brokerSet
 	apiBase string
@@ -276,6 +279,11 @@ func (m *Manager) Ensure(ctx context.Context, board *db.Board, ticket *db.Ticket
 	paths := ResolvePaths(board, &db.Session{})
 
 	if sess, err := m.store.GetSessionByTicket(ctx, ticket.ID); err == nil {
+		// A folder cleanup removed comes back before anything writes into it.
+		if err := m.restoreWorktree(paths, sess); err != nil {
+			log.Printf("restore worktree for ticket %d: %v", ticket.ID, err)
+			return sess, nil
+		}
 		// Settings go where the agent will actually launch — for a board
 		// scoped to a subproject that is the subproject, not the worktree
 		// root, or Claude Code never reads the status hooks.
@@ -383,6 +391,27 @@ func (m *Manager) Ensure(ctx context.Context, board *db.Board, ticket *db.Ticket
 		log.Printf("write agy hooks for ticket %d: %v", ticket.ID, err)
 	}
 	return sess, nil
+}
+
+// restoreWorktree recreates a worktree whose folder was removed while its
+// branch was kept. It does nothing when the folder is there, the session was
+// cleaned up for good, or the branch is gone.
+func (m *Manager) restoreWorktree(paths ResolvedPaths, sess *db.Session) error {
+	if !paths.HasRepo || sess.WorktreePath == "" || sess.BranchName == "" || sess.WorktreeCleanedAt != nil {
+		return nil
+	}
+	m.restoreMu.Lock()
+	defer m.restoreMu.Unlock()
+	if _, err := os.Lstat(sess.WorktreePath); !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if !git.BranchExists(paths.RepoPath, sess.BranchName) {
+		return nil
+	}
+	if err := git.AddWorktreeFromExisting(paths.RepoPath, sess.BranchName, sess.WorktreePath); err != nil {
+		return fmt.Errorf("recreate worktree %s from branch %s: %w", sess.WorktreePath, sess.BranchName, err)
+	}
+	return nil
 }
 
 // snapshotTaskCategory records the ticket's current category label on the

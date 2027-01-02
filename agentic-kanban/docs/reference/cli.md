@@ -450,7 +450,7 @@ The base branch must be checked out in the repo with no uncommitted changes to t
 Linearly replays a ticket branch's commits onto the board's base branch (`master`) in a temporary worktree on the host and fast-forwards the base branch without merge commits, pushing, or force-updating.
 
 - `--dry-run` rebases in the temporary worktree and prints the commits that would land without updating the base branch.
-- `--done` moves the ticket to `Done` and adds a note with the landed master SHA and commit list. On a successful non-dry-run land it also stops the ticket's session, removes the session worktree (`git worktree remove --force --force` plus directory removal), and deletes the ticket branch, reporting `removed worktree <path>`. The session row and its history stay, marked as cleaned up; `start`, `restart`, and `session start/restart` on it fail with a clear message instead of a missing-worktree error. If the branch and the worktree's `HEAD` both still point at the exact source commit that was rebased, the worktree is cleaned up even when the rebase changed that commit's patch id so `git cherry` no longer matches it. If the branch or worktree `HEAD` moved away from that commit after landing started, the session is busy (`starting`, `working`, `awaiting_perm`, or `reviewing`, named in the warning; an `idle` session at its prompt is stopped and removed even with its agent and sandbox alive), the worktree has uncommitted changes or untracked files, or the branch has commits not patch-equivalent in the base branch (checked with `git cherry`), or if removal fails, the land still succeeds and keeps the worktree with a warning.
+- `--done` moves the ticket to `Done` and adds a note with the landed master SHA and commit list. On a successful non-dry-run land it also stops the ticket's session, removes the session worktree (`git worktree remove`, without `--force`), and deletes the ticket branch, reporting `removed worktree <path>`. The session row and its history stay, marked as cleaned up; `start`, `restart`, and `session start/restart` on it fail with a clear message instead of a missing-worktree error. If the branch and the worktree's `HEAD` both still point at the exact source commit that was rebased, the worktree is cleaned up even when the rebase changed that commit's patch id so `git cherry` no longer matches it. If the branch or worktree `HEAD` moved away from that commit after landing started, the session is busy (`starting`, `working`, `awaiting_perm`, or `reviewing`, named in the warning; an `idle` session at its prompt is stopped and removed even with its agent and sandbox alive), the worktree has uncommitted changes, untracked files or [ignored files that would be lost](#ignored-files), or the branch has commits not patch-equivalent in the base branch (checked with `git cherry`), or if removal fails, the land still succeeds and keeps the worktree with a warning.
 - `--branch` overrides the branch to land (defaults to the ticket's session branch or `kanban/<project>/<slug>`).
 - `--json` prints the result as JSON, including `removed_worktree` and `warnings` when present.
 
@@ -460,29 +460,34 @@ When commit signing is enabled, newly replayed commits follow Git's signing conf
 
 ### `ticket restart [id]`
 
-Restarts the ticket's session. It ends the session's sandbox, and every process in it, and starts a new one, which also restarts the agent. The worktree, branch, and ports stay the same. The ticket needs a session; if it has none, `ticket attach` creates one. `--json` prints the session. A session whose worktree was cleaned up after landing fails clearly instead of recreating it.
+Restarts the ticket's session. It ends the session's sandbox, and every process in it, and starts a new one, which also restarts the agent. The worktree, branch, and ports stay the same. The ticket needs a session; if it has none, `ticket attach` creates one. `--json` prints the session. A session whose worktree was cleaned up after landing fails clearly instead of recreating it. A session whose folder [prune](#worktree-prune-board-id-dry-run-idle-days-n-json) removed while keeping the branch gets it back.
 
 This works like `session restart`, but it takes a ticket ID.
 
 ## `worktree report [--board <id>] [--idle-days N] [--json]`
 
-Read-only lifecycle report of worktrees: runs the same selection and safety checks as `worktree prune` without removing anything. Lists `Done` and archived tickets' worktrees, plus worktrees idle for at least `N` days when `--idle-days` is set (0 to 3650), with each path's byte size and whether prune would keep or remove it. Branches with commits not in the base branch are listed as kept with the reason.
+Read-only lifecycle report of worktrees: runs the same selection and safety checks as `worktree prune` without removing anything. Lists `Done` and archived tickets' worktrees, plus worktrees idle for at least `N` days when `--idle-days` is set (0 to 3650), with each path's byte size and whether prune would keep it, remove it, or remove the folder and keep the branch (`would remove folder, keep branch`). The last line totals the bytes prune would free.
 
 ## `worktree prune [--board <id>] [--dry-run] [--idle-days N] [--json]`
 
 Backfills cleanup for existing sessions and leftover directories:
 
 - Removes the worktree and deletes the branch for each session whose ticket is in `Done` or archived, and with `--idle-days N` (0 to 3650) for stopped/error sessions whose worktree has been idle for at least `N` days (the newest of the session's recorded lifecycle timestamps and any file mtime under the worktree), when the branch is fully merged into the board's base branch (`git cherry` patch-equivalence).
+- For a ticket in `Done` with no active session whose branch has commits not in the base branch, removes only the worktree folder and **keeps the branch**. Opening the ticket's session or starting it recreates the folder from that branch.
 - Treats a worktree as merged when the branch checked out there (its HEAD) is merged into the base, removes that HEAD branch, and keeps the original ticket branch when it has commits not contained in the base or HEAD branch.
 - Removes orphan paths under the boards' worktree roots that no session references: only registered worktrees of the board's repo are removed as worktrees, and plain directories only when empty. Unrelated repos, non-empty directories, and worktrees whose branch belongs to a non-`Done`, non-archived ticket are kept; paths modified in the last 10 minutes are skipped to avoid racing a starting session. Afterwards it runs `git worktree prune` for the repo.
-- Never deletes unmerged commits or uncommitted/untracked work: any branch with commits not in the base branch or worktree with uncommitted changes, untracked files or an unreadable state is kept and skipped with a warning. Tickets not in `Done` or archived are only considered with `--idle-days`.
+- Never deletes unmerged commits or uncommitted/untracked work: a worktree with uncommitted changes, untracked files or an unreadable state is kept with a warning, as is one outside `Done` whose branch has commits not in the base branch. Worktrees are removed with `git worktree remove` without `--force`, after checking once more for changes; one you locked yourself is kept. Worktrees the server did not create are only considered when they are under a board's worktree root (see the orphan paths above). Tickets not in `Done` or archived are only considered with `--idle-days`.
 - `--dry-run` removes nothing and lists every considered path with its byte size and the reason it would be kept or removed.
 - `--board` limits the run to one board (id or slug); without it, every board is pruned.
 - `--json` prints the result as JSON.
 
 Only the board's director or the user may run it; worker sessions receive `403`.
 
-Archiving a ticket also attempts this safe cleanup automatically (keeping unmerged commits, uncommitted changes or untracked files), as landing does.
+Archiving a ticket also attempts this cleanup automatically, by the same rules, as landing does (landing keeps a worktree whose branch is not merged). Each removal adds a note to the ticket naming the branch and the commit it was at.
+
+### Ignored files
+
+`git worktree remove` deletes ignored files, so a `Done` ticket's worktree is kept, with the files listed, when it holds ignored files or non-empty ignored folders other than build output and dependencies: `node_modules`, `__pycache__`, `.venv`, `venv`, `dist`, `build`, `target`, `.pytest_cache`, `.ruff_cache`, `.mypy_cache`, `.direnv`, `test-results`, `playwright-report`, `*.pyc`, `*.pyo`, `*.tsbuildinfo`, a `result` symlink, Kanban's own hook files, and files attached to a ticket (they are copied out first). Move or delete the rest to let prune take the folder.
 
 ```sh
 kanban worktree report --board 3 --idle-days 14

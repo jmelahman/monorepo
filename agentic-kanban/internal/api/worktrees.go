@@ -18,6 +18,7 @@ import (
 
 	"github.com/jmelahman/kanban/internal/board"
 	"github.com/jmelahman/kanban/internal/db"
+	"github.com/jmelahman/kanban/internal/filesync"
 	"github.com/jmelahman/kanban/internal/git"
 	"github.com/jmelahman/kanban/internal/sandbox"
 	"github.com/jmelahman/kanban/internal/session"
@@ -31,14 +32,17 @@ const orphanPruneGrace = 10 * time.Minute
 type worktreeCleanupOutcome struct {
 	RemovedPath     string
 	RemovedBranches []string
-	SkippedReason   string
-	Warnings        []string
+	// KeptBranch is the branch left for a removed folder to be recreated from.
+	KeptBranch    string
+	SkippedReason string
+	Warnings      []string
 }
 
 // cleanupArchivedSessionForTicket removes the archived ticket's worktree and
 // branch when doing so cannot lose work, keeping the session row marked
-// cleaned up like landing does. Unmerged commits or tracked changes keep the
-// worktree with a log warning.
+// cleaned up like landing does. A Done ticket's unmerged branch is kept while
+// its folder is removed; otherwise unmerged commits, and always uncommitted
+// changes, keep the worktree with a log warning.
 func (h *handlers) cleanupArchivedSessionForTicket(ctx context.Context, ticketID int64) {
 	if h.sessions == nil || h.store == nil {
 		return
@@ -64,7 +68,8 @@ func (h *handlers) cleanupArchivedSessionForTicket(ctx context.Context, ticketID
 	if !paths.HasRepo || paths.RepoPath == "" || sess.WorktreePath == "" {
 		return
 	}
-	out := h.cleanupPruneSessionWorktree(ctx, sess, b, resolveBoardBase(b, paths.RepoPath))
+	done := t.ColumnID == h.doneColumnID(ctx, b.ID)
+	out := h.cleanupPruneSessionWorktree(ctx, sess, b, resolveBoardBase(b, paths.RepoPath), done, false)
 	if out.SkippedReason != "" {
 		log.Printf("archive cleanup kept worktree %s: %s", sess.WorktreePath, out.SkippedReason)
 	}
@@ -100,7 +105,12 @@ func (h *handlers) cleanupSessionWorktree(ctx context.Context, sess *db.Session,
 	// hook files under project_dir don't block cleanup in repos without .gitignore.
 	hookFiles := session.KanbanHookFiles(sess.WorktreePath, paths.ProjectDir)
 	blocked := git.WorktreeRemovalBlockedWithSource(paths.RepoPath, sess.WorktreePath, sess.BranchName, base, source, hookFiles...)
-	return h.removeSessionWorktree(ctx, sess, b, paths.RepoPath, base, blocked, []string{sess.BranchName})
+	if exists, _ := git.WorktreeCleanBlocked(sess.WorktreePath, hookFiles...); exists && blocked == "" {
+		blocked = git.IgnoredBlocked(sess.WorktreePath, append(h.savedAttachments(b, sess.WorktreePath, true), hookFiles...)...)
+	}
+	return h.removeSessionWorktree(ctx, sess, b, paths.RepoPath, base, worktreeRemoval{
+		blocked: blocked, branches: []string{sess.BranchName}, keepIgnored: true, hookFiles: hookFiles,
+	})
 }
 
 // sessionBusyReason reports why sess must not be stopped by post-land cleanup,
@@ -129,25 +139,164 @@ func (h *handlers) sessionBusyReason(ctx context.Context, sess *db.Session) stri
 	}
 }
 
-// cleanupPruneSessionWorktree removes a Done or archived ticket's worktree
-// when the branch checked out there (its HEAD) is merged into base, even if
-// the original ticket branch still holds stale pre-rebase commits. The HEAD
-// branch is removed; the original branch is kept unless all its commits are
-// contained in base or the HEAD branch.
-func (h *handlers) cleanupPruneSessionWorktree(ctx context.Context, sess *db.Session, b *db.Board, base string) worktreeCleanupOutcome {
+// worktreeRemoval is what may be removed for one session's worktree.
+type worktreeRemoval struct {
+	blocked  string
+	branches []string
+	// keptBranch outlives the folder, so the worktree can be recreated.
+	keptBranch string
+	// keepIgnored keeps a worktree holding ignored files that would be lost.
+	keepIgnored bool
+	hookFiles   []string
+	warnings    []string
+}
+
+// planPrune decides what prune may remove for sess. For a ticket in Done
+// (done) a worktree without changes loses only its folder when its branch has
+// commits not in base; other tickets are kept whole in that case.
+func (h *handlers) planPrune(b *db.Board, sess *db.Session, paths session.ResolvedPaths, base string, done bool) worktreeRemoval {
+	repo, wt := paths.RepoPath, sess.WorktreePath
+	plan := worktreeRemoval{keepIgnored: done, hookFiles: session.KanbanHookFiles(wt, paths.ProjectDir)}
+	exists, dirty := git.WorktreeCleanBlocked(wt, plan.hookFiles...)
+	if !done || !exists || dirty != "" {
+		plan.blocked = git.WorktreePruneBlocked(repo, wt, sess.BranchName, base, plan.hookFiles...)
+		if plan.blocked == "" {
+			plan.branches, plan.warnings = pruneBranchesToDelete(repo, wt, sess.BranchName, base)
+			plan.keptBranch = keptBranch(repo, base, plan.branches, sess.BranchName)
+		}
+		return plan
+	}
+	saved := h.savedAttachments(b, wt, true)
+	if plan.blocked = git.IgnoredBlocked(wt, append(saved, plan.hookFiles...)...); plan.blocked != "" {
+		return plan
+	}
+	head, err := git.WorktreeBranch(wt)
+	if err != nil || head == "" {
+		plan.blocked = fmt.Sprintf("check worktree HEAD: %v", err)
+		return plan
+	}
+	merged, err := git.BranchMergedIntoBase(repo, base, head)
+	if err != nil {
+		plan.blocked = fmt.Sprintf("check branch %s against %s: %v", head, base, err)
+		return plan
+	}
+	headBranch := ""
+	if git.BranchExists(repo, head) {
+		headBranch = head
+	}
+	switch {
+	case merged:
+		plan.branches, plan.warnings = pruneBranchesToDelete(repo, wt, sess.BranchName, base)
+	case headBranch == "":
+		// A detached HEAD's commits survive only if a branch holds them.
+		refs := []string{base}
+		if git.BranchExists(repo, sess.BranchName) {
+			refs = append(refs, sess.BranchName)
+		}
+		if held, err := git.BranchContainedIn(repo, head, refs...); err != nil || !held {
+			plan.blocked = fmt.Sprintf("worktree HEAD is detached at %s with commits on no kept branch", head)
+			return plan
+		}
+	case sess.BranchName != headBranch && sess.BranchName != base && git.BranchExists(repo, sess.BranchName):
+		if merged, err := git.BranchMergedIntoBase(repo, base, sess.BranchName); err == nil && merged {
+			plan.branches = []string{sess.BranchName}
+		}
+	}
+	plan.keptBranch = keptBranch(repo, base, plan.branches, headBranch, sess.BranchName)
+	return plan
+}
+
+// keptBranch returns the first candidate that exists and isn't being deleted.
+func keptBranch(repo, base string, deleted []string, candidates ...string) string {
+	for _, c := range candidates {
+		if c != "" && c != base && !slices.Contains(deleted, c) && git.BranchExists(repo, c) {
+			return c
+		}
+	}
+	return ""
+}
+
+// activeSessionReason reports why a Done ticket's session keeps its worktree
+// from prune: a review, or a status with a sandbox that is still there.
+func (h *handlers) activeSessionReason(ctx context.Context, sess *db.Session) string {
+	if h.sessions == nil {
+		return ""
+	}
+	if fresh, err := h.store.GetSession(ctx, sess.ID); err != nil {
+		return fmt.Sprintf("check session status: %v", err)
+	} else if fresh != nil {
+		sess = fresh
+	}
+	status := h.sessionViewStatus(sess)
+	if status != db.SessionStatusReviewing && (!isActiveSessionStatus(status) || h.sessions.SandboxGone(ctx, sess)) {
+		return ""
+	}
+	return "session is " + status
+}
+
+// cleanupPruneSessionWorktree removes a Done or archived ticket's worktree as
+// planPrune allows. strict, set for prune, keeps a Done ticket's worktree
+// while its session is active; archiving stops an idle session itself, so
+// there that only holds when the branch is kept.
+func (h *handlers) cleanupPruneSessionWorktree(ctx context.Context, sess *db.Session, b *db.Board, base string, done, strict bool) worktreeCleanupOutcome {
 	paths := session.ResolvePaths(b, sess)
 	if !paths.HasRepo || paths.RepoPath == "" || sess.WorktreePath == "" {
 		return worktreeCleanupOutcome{SkippedReason: "session has no worktree in a git repository"}
 	}
-	hookFiles := session.KanbanHookFiles(sess.WorktreePath, paths.ProjectDir)
-	blocked := git.WorktreePruneBlocked(paths.RepoPath, sess.WorktreePath, sess.BranchName, base, hookFiles...)
-	if blocked != "" {
-		return worktreeCleanupOutcome{SkippedReason: blocked}
+	plan := h.planPrune(b, sess, paths, base, done)
+	if plan.blocked != "" {
+		return worktreeCleanupOutcome{SkippedReason: plan.blocked}
 	}
-	branches, warnings := pruneBranchesToDelete(paths.RepoPath, sess.WorktreePath, sess.BranchName, base)
-	out := h.removeSessionWorktree(ctx, sess, b, paths.RepoPath, base, "", branches)
-	out.Warnings = append(warnings, out.Warnings...)
-	return out
+	if done {
+		reason := h.sessionBusyReason(ctx, sess)
+		if strict || plan.keptBranch != "" {
+			reason = h.activeSessionReason(ctx, sess)
+		}
+		if reason != "" {
+			return worktreeCleanupOutcome{SkippedReason: reason}
+		}
+	}
+	return h.removeSessionWorktree(ctx, sess, b, paths.RepoPath, base, plan)
+}
+
+func (h *handlers) doneColumnID(ctx context.Context, boardID int64) int64 {
+	cols, err := h.store.ListColumns(ctx, boardID)
+	if err != nil {
+		return 0
+	}
+	for _, c := range cols {
+		if strings.EqualFold(c.Name, "Done") {
+			return c.ID
+		}
+	}
+	return 0
+}
+
+// noteRemoval records on the session's ticket what cleanup removed, with each
+// branch and the commit it was at, so the work can be found again.
+func (h *handlers) noteRemoval(ctx context.Context, b *db.Board, ticketID int64, text string) error {
+	root := filesync.Root(b)
+	if root == "" {
+		return nil
+	}
+	t, err := h.store.GetTicket(ctx, ticketID)
+	if err != nil {
+		return err
+	}
+	files, err := board.Open(root)
+	if errors.Is(err, board.ErrNoBoard) {
+		return nil // no ticket files to note it on
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := files.AddNote(t.Slug, board.Note{Author: "kanban", Text: text}); err != nil {
+		return err
+	}
+	if h.kick != nil {
+		h.kick(b.ID)
+	}
+	return nil
 }
 
 // pruneBranchesToDelete returns the local branches to delete after removing a
@@ -195,8 +344,8 @@ func pruneBranchesToDelete(repoPath, worktreePath, originalBranch, base string) 
 	return branches, warnings
 }
 
-func (h *handlers) removeSessionWorktree(ctx context.Context, sess *db.Session, b *db.Board, repoPath, base, blocked string, branches []string) worktreeCleanupOutcome {
-	var out worktreeCleanupOutcome
+func (h *handlers) removeSessionWorktree(ctx context.Context, sess *db.Session, b *db.Board, repoPath, base string, plan worktreeRemoval) worktreeCleanupOutcome {
+	out := worktreeCleanupOutcome{KeptBranch: plan.keptBranch, Warnings: plan.warnings}
 	pathExists := false
 	if sess.WorktreePath != "" {
 		info, err := os.Lstat(sess.WorktreePath)
@@ -217,8 +366,8 @@ func (h *handlers) removeSessionWorktree(ctx context.Context, sess *db.Session, 
 			return out
 		}
 	}
-	existingBranches := make([]string, 0, len(branches))
-	for _, branch := range branches {
+	existingBranches := make([]string, 0, len(plan.branches))
+	for _, branch := range plan.branches {
 		if branch == "" || branch == base {
 			continue
 		}
@@ -229,7 +378,7 @@ func (h *handlers) removeSessionWorktree(ctx context.Context, sess *db.Session, 
 	if !pathExists {
 		h.removeBunNodeModulesStore(&out, sess.WorktreePath)
 	}
-	if !pathExists && len(existingBranches) == 0 {
+	if !pathExists && len(existingBranches) == 0 && plan.keptBranch == "" {
 		if sess.WorktreeCleanedAt == nil {
 			if err := h.store.UpdateSessionWorktreeCleaned(ctx, sess.ID, time.Now().Unix()); err == nil {
 				h.publishSessionUpdated(ctx, sess.ID)
@@ -238,8 +387,8 @@ func (h *handlers) removeSessionWorktree(ctx context.Context, sess *db.Session, 
 		out.SkippedReason = "worktree and branch are already gone"
 		return out
 	}
-	if blocked != "" {
-		out.SkippedReason = blocked
+	if plan.blocked != "" {
+		out.SkippedReason = plan.blocked
 		return out
 	}
 
@@ -250,18 +399,29 @@ func (h *handlers) removeSessionWorktree(ctx context.Context, sess *db.Session, 
 		}
 	}
 
-	if pathExists {
-		h.rescueAttachments(b, sess.WorktreePath)
-		if err := git.RemoveWorktree(repoPath, sess.WorktreePath); err != nil {
-			out.Warnings = append(out.Warnings, fmt.Sprintf("git worktree remove %s: %v", sess.WorktreePath, err))
+	// Read before removal, for the ticket's note.
+	tips := map[string]string{}
+	for _, branch := range append([]string{plan.keptBranch}, existingBranches...) {
+		if sha, err := git.ResolveCommit(repoPath, "refs/heads/"+branch); err == nil {
+			tips[branch] = sha
 		}
-		if err := os.RemoveAll(sess.WorktreePath); err != nil {
-			out.Warnings = append(out.Warnings, fmt.Sprintf("remove worktree %s: %v", sess.WorktreePath, err))
-			out.SkippedReason = "worktree removal failed"
+	}
+	var note []string
+
+	if pathExists {
+		head, _ := git.WorktreeBranch(sess.WorktreePath)
+		sha, _ := git.ResolveCommit(sess.WorktreePath, "HEAD")
+		if head == sha {
+			head = "detached"
+		}
+		h.rescueAttachments(b, sess.WorktreePath)
+		if err := git.RemoveCleanWorktree(repoPath, sess.WorktreePath, plan.keepIgnored, h.savedAttachments(b, sess.WorktreePath, false), plan.hookFiles...); err != nil {
+			out.SkippedReason = fmt.Sprintf("git worktree remove: %v", err)
 			return out
 		}
 		h.removeBunNodeModulesStore(&out, sess.WorktreePath)
 		out.RemovedPath = sess.WorktreePath
+		note = append(note, fmt.Sprintf("Removed the worktree folder %s (branch %s, head %s).", sess.WorktreePath, head, sha))
 	}
 
 	for _, branch := range existingBranches {
@@ -269,11 +429,28 @@ func (h *handlers) removeSessionWorktree(ctx context.Context, sess *db.Session, 
 			out.Warnings = append(out.Warnings, fmt.Sprintf("delete branch %s: %v", branch, err))
 		} else {
 			out.RemovedBranches = append(out.RemovedBranches, branch)
+			note = append(note, fmt.Sprintf("Deleted branch %s (was at %s): all of it is in %s.", branch, tips[branch], base))
 		}
 	}
 
-	if err := h.store.UpdateSessionWorktreeCleaned(ctx, sess.ID, time.Now().Unix()); err != nil {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("mark session %d cleaned up: %v", sess.ID, err))
+	if plan.keptBranch == "" {
+		if err := h.store.UpdateSessionWorktreeCleaned(ctx, sess.ID, time.Now().Unix()); err != nil {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("mark session %d cleaned up: %v", sess.ID, err))
+		}
+	} else {
+		// The session stays usable: starting it recreates the folder from
+		// the kept branch.
+		note = append(note, fmt.Sprintf("Kept branch %s at %s; starting a session recreates the folder.", plan.keptBranch, tips[plan.keptBranch]))
+		if plan.keptBranch != sess.BranchName {
+			if err := h.store.RepointSessionBranch(ctx, sess.ID, plan.keptBranch); err != nil {
+				out.Warnings = append(out.Warnings, fmt.Sprintf("point session %d at branch %s: %v", sess.ID, plan.keptBranch, err))
+			}
+		}
+	}
+	if len(note) > 0 {
+		if err := h.noteRemoval(ctx, b, sess.TicketID, strings.Join(note, "\n")); err != nil {
+			out.Warnings = append(out.Warnings, fmt.Sprintf("note removal on ticket %d: %v", sess.TicketID, err))
+		}
 	}
 	h.publishSessionUpdated(ctx, sess.ID)
 	return out
@@ -436,6 +613,8 @@ type worktreePruneEntry struct {
 	SessionID int64  `json:"session_id,omitempty"`
 	Branch    string `json:"branch,omitempty"`
 	Removed   bool   `json:"removed,omitempty"`
+	// KeepBranch marks a removal of the folder that leaves its branch.
+	KeepBranch bool `json:"keep_branch,omitempty"`
 }
 
 type worktreePruneResult struct {
@@ -443,6 +622,8 @@ type worktreePruneResult struct {
 	Entries     []worktreePruneEntry `json:"entries"`
 	PrunedRepos []string             `json:"pruned_repos,omitempty"`
 	Warnings    []string             `json:"warnings,omitempty"`
+	// FreedBytes totals the sizes of the removed, or to be removed, entries.
+	FreedBytes int64 `json:"freed_bytes"`
 }
 
 // pruneWorktrees removes worktrees and branches for sessions whose ticket is
@@ -558,15 +739,7 @@ func (h *handlers) worktreesPrune(w http.ResponseWriter, r *http.Request, forceD
 		}
 		base := resolveBoardBase(b, b.RepoPath)
 
-		doneColID := int64(0)
-		if cols, err := h.store.ListColumns(ctx, b.ID); err == nil {
-			for _, c := range cols {
-				if strings.EqualFold(c.Name, "Done") {
-					doneColID = c.ID
-					break
-				}
-			}
-		}
+		doneColID := h.doneColumnID(ctx, b.ID)
 
 		h.pruneBoardSessions(ctx, b, base, doneColID, req.IdleDays, req.DryRun, &res, seenEntries)
 		h.pruneOrphanDirs(ctx, b, base, doneColID, req.DryRun, referenced, protected, seenEntries, &res)
@@ -582,6 +755,11 @@ func (h *handlers) worktreesPrune(w http.ResponseWriter, r *http.Request, forceD
 		}
 	}
 
+	for _, e := range res.Entries {
+		if e.Action == "remove" {
+			res.FreedBytes += e.Size
+		}
+	}
 	sort.Slice(res.Entries, func(i, j int) bool { return res.Entries[i].Path < res.Entries[j].Path })
 	writeJSON(w, http.StatusOK, res)
 }
@@ -646,18 +824,29 @@ func (h *handlers) pruneSessionWorktree(ctx context.Context, b *db.Board, base s
 		return
 	}
 	paths := session.ResolvePaths(b, sess)
-	if blocked := git.WorktreePruneBlocked(b.RepoPath, path, sess.BranchName, base, session.KanbanHookFiles(path, paths.ProjectDir)...); blocked != "" {
+	done := doneColID != 0 && t.ColumnID == doneColID
+	plan := h.planPrune(b, sess, paths, base, done)
+	if plan.blocked == "" && done {
+		plan.blocked = h.activeSessionReason(ctx, sess)
+	}
+	if plan.blocked != "" {
+		// A Done ticket whose folder is already gone has nothing left to give
+		// back while its branch is unmerged.
+		if done && !pathExists && sess.WorktreeCleanedAt == nil && strings.Contains(plan.blocked, "has commits not in") {
+			return
+		}
 		if key != "" {
 			seen[key] = true
 		}
 		res.Entries = append(res.Entries, worktreePruneEntry{
 			Path: path, Size: size, Action: "keep", Kind: kind, BoardID: b.ID, SessionID: sess.ID,
 			Branch: sess.BranchName,
-			Reason: "kept: " + blocked,
+			Reason: "kept: " + plan.blocked,
 		})
-		res.Warnings = append(res.Warnings, fmt.Sprintf("kept worktree %s: %s", path, blocked))
+		res.Warnings = append(res.Warnings, fmt.Sprintf("kept worktree %s: %s", path, plan.blocked))
 		return
 	}
+	keepBranch := pathExists && plan.keptBranch != ""
 	mergedBranch := sess.BranchName
 	if pathExists {
 		if head, err := git.WorktreeBranch(path); err == nil && head != "" {
@@ -665,37 +854,44 @@ func (h *handlers) pruneSessionWorktree(ctx context.Context, b *db.Board, base s
 		}
 	}
 	reason := fmt.Sprintf("%s and branch %s is merged into %s", selectionReason, mergedBranch, base)
-	if dryRun {
-		_, warnings := pruneBranchesToDelete(b.RepoPath, path, sess.BranchName, base)
-		res.Warnings = append(res.Warnings, warnings...)
-		if key != "" {
-			seen[key] = true
-		}
-		res.Entries = append(res.Entries, worktreePruneEntry{
-			Path: path, Size: size, Action: "remove", Kind: kind, BoardID: b.ID, SessionID: sess.ID,
-			Branch: sess.BranchName, Reason: reason,
-		})
-		return
+	branch := sess.BranchName
+	if keepBranch {
+		branch = plan.keptBranch
+		reason = fmt.Sprintf("%s: remove folder, keep branch %s", selectionReason, plan.keptBranch)
 	}
-	out := h.cleanupPruneSessionWorktree(ctx, sess, b, base)
+	entry := worktreePruneEntry{
+		Path: path, Size: size, Action: "remove", Kind: kind, BoardID: b.ID, SessionID: sess.ID,
+		Branch: branch, Reason: reason, KeepBranch: keepBranch,
+	}
 	if key != "" {
 		seen[key] = true
 	}
-	res.Warnings = append(res.Warnings, out.Warnings...)
-	if out.RemovedPath != "" {
-		if len(out.RemovedBranches) > 0 {
-			reason += "; removed branch " + strings.Join(out.RemovedBranches, ", ")
-		}
-		res.Entries = append(res.Entries, worktreePruneEntry{
-			Path: path, Size: size, Action: "remove", Kind: kind, BoardID: b.ID, SessionID: sess.ID,
-			Branch: sess.BranchName, Reason: reason, Removed: true,
-		})
-	} else if out.SkippedReason != "" {
-		res.Entries = append(res.Entries, worktreePruneEntry{
-			Path: path, Size: size, Action: "keep", Kind: kind, BoardID: b.ID, SessionID: sess.ID,
-			Branch: sess.BranchName, Reason: "kept: " + out.SkippedReason,
-		})
+	if dryRun {
+		res.Warnings = append(res.Warnings, plan.warnings...)
+		res.Entries = append(res.Entries, entry)
+		return
 	}
+	out := h.cleanupPruneSessionWorktree(ctx, sess, b, base, done, done)
+	res.Warnings = append(res.Warnings, out.Warnings...)
+	if entry, ok := entry.after(out); ok {
+		res.Entries = append(res.Entries, entry)
+	}
+}
+
+// after returns the planned entry as out turned out, if it is worth listing.
+func (e worktreePruneEntry) after(out worktreeCleanupOutcome) (worktreePruneEntry, bool) {
+	switch {
+	case out.RemovedPath != "":
+		if len(out.RemovedBranches) > 0 {
+			e.Reason += "; removed branch " + strings.Join(out.RemovedBranches, ", ")
+		}
+		e.Removed = true
+	case out.SkippedReason != "":
+		e.Action, e.KeepBranch, e.Reason = "keep", false, "kept: "+out.SkippedReason
+	default:
+		return e, false
+	}
+	return e, true
 }
 
 func (h *handlers) pruneOrphanDirs(ctx context.Context, b *db.Board, base string, doneColID int64, dryRun bool, referenced, protected, seen map[string]bool, res *worktreePruneResult) {
@@ -797,10 +993,7 @@ func (h *handlers) pruneOrphanWorktree(b *db.Board, base string, dryRun bool, p,
 		return
 	}
 	h.rescueAttachments(b, p)
-	if err := git.RemoveWorktree(b.RepoPath, p); err != nil {
-		res.Warnings = append(res.Warnings, fmt.Sprintf("git worktree remove %s: %v", p, err))
-	}
-	if err := os.RemoveAll(p); err != nil {
+	if err := git.RemoveCleanWorktree(b.RepoPath, p, false, nil, session.KanbanHookFiles(p, paths.ProjectDir)...); err != nil {
 		keep("kept: removal failed: "+err.Error(), true)
 		return
 	}

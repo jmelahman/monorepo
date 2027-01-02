@@ -26,6 +26,8 @@ type WorktreePruneEntry struct {
 	SessionID int64  `json:"session_id,omitempty"`
 	Branch    string `json:"branch,omitempty"`
 	Removed   bool   `json:"removed,omitempty"`
+	// KeepBranch marks a removal of the folder that leaves its branch.
+	KeepBranch bool `json:"keep_branch,omitempty"`
 }
 
 // WorktreePruneResult is the response from POST /api/worktrees/prune.
@@ -34,6 +36,8 @@ type WorktreePruneResult struct {
 	Entries     []WorktreePruneEntry `json:"entries"`
 	PrunedRepos []string             `json:"pruned_repos,omitempty"`
 	Warnings    []string             `json:"warnings,omitempty"`
+	// FreedBytes totals the sizes of the removed, or to be removed, entries.
+	FreedBytes int64 `json:"freed_bytes"`
 }
 
 // PruneWorktrees calls POST /api/worktrees/prune to remove merged worktrees

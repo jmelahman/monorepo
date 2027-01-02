@@ -406,7 +406,7 @@ func TestWorktreePruneRemovesOriginalBranchWhenContainedInMergedHead(t *testing.
 	}
 }
 
-func TestWorktreePruneBlocksUnmergedWorktreeHeadEvenWhenOriginalMerged(t *testing.T) {
+func TestWorktreePruneKeepsUnmergedWorktreeHeadBranch(t *testing.T) {
 	p := newPruneFixture(t, "Unmerged Head", true, true)
 	headBranch := "unmerged-head"
 	mustGit(t, p.wt, "checkout", "-q", "-b", headBranch, "main")
@@ -414,18 +414,25 @@ func TestWorktreePruneBlocksUnmergedWorktreeHeadEvenWhenOriginalMerged(t *testin
 
 	res := p.postPrune(t, false)
 	entry := findPruneEntry(res, p.wt)
-	if entry == nil || entry.Action != "keep" || !strings.Contains(entry.Reason, "not in main") {
-		t.Fatalf("entry = %+v, want keep with unmerged reason", entry)
-	}
-	if _, err := os.Stat(p.wt); err != nil {
-		t.Fatalf("worktree with unmerged HEAD was removed: %v", err)
+	if entry == nil || !entry.Removed || !entry.KeepBranch || entry.Branch != headBranch {
+		t.Fatalf("entry = %+v, want folder removed and %s kept", entry, headBranch)
 	}
 	if !branchExists(t, p.e.repoPath, headBranch) {
 		t.Fatalf("unmerged HEAD branch %s was deleted", headBranch)
 	}
+	if branchExists(t, p.e.repoPath, p.branch) {
+		t.Fatalf("merged original branch %s was kept", p.branch)
+	}
+	sess, err := p.e.store.GetSession(context.Background(), p.sess.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.BranchName != headBranch || sess.WorktreeCleanedAt != nil {
+		t.Fatalf("session = %+v, want it pointed at %s and not cleaned up", sess, headBranch)
+	}
 }
 
-func TestWorktreePruneSafetyBlocksDirtyTrackedAndUnmerged(t *testing.T) {
+func TestWorktreePruneSafetyBlocksDirtyAndUntracked(t *testing.T) {
 	t.Run("dirty tracked changes", func(t *testing.T) {
 		p := newPruneFixture(t, "Dirty Prune", true, true)
 		writeFile(t, p.wt, "work.txt", "dirty\n")
@@ -455,21 +462,6 @@ func TestWorktreePruneSafetyBlocksDirtyTrackedAndUnmerged(t *testing.T) {
 		entry := findPruneEntry(res, p.wt)
 		if entry == nil || entry.Action != "keep" || !strings.Contains(entry.Reason, "untracked files") {
 			t.Fatalf("entry = %+v, want keep with untracked files reason", entry)
-		}
-	})
-
-	t.Run("unmerged commit", func(t *testing.T) {
-		p := newPruneFixture(t, "Unmerged Prune", true, false)
-		res := p.postPrune(t, false)
-		if _, err := os.Stat(p.wt); err != nil {
-			t.Fatalf("worktree with unmerged commit was removed: %v", err)
-		}
-		if !branchExists(t, p.e.repoPath, p.branch) {
-			t.Fatalf("branch with unmerged commit was deleted")
-		}
-		entry := findPruneEntry(res, p.wt)
-		if entry == nil || entry.Action != "keep" || !strings.Contains(entry.Reason, "not in main") {
-			t.Fatalf("entry = %+v, want keep with unmerged reason", entry)
 		}
 	})
 }
