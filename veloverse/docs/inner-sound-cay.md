@@ -54,3 +54,30 @@ in-engine before sign-off. The world preset's ordinary rippled/wet Sand still
 has its original elevation, shelter and slope gates. No road-distance texture
 from the live hub is assumed to match this network. The spring is separate
 from the sea, not a new river or a change to the height datum.
+
+## Offline review
+
+Set `OC_V2_OUT` to a new absolute scratch directory, not the shared source.
+Run `scripts/make_v2_1.py`, then `scripts/dress_v2_1.py`, with
+`nix develop -c python3`. Keep the variable set for
+`nix develop -c pytest -q scripts/test_v2_cay.py`: three tests need the
+export, including the full network clearance and layer-sum checks. Compare
+the road meshes, approaches, routes and ride routes against a control made
+from the same graph. The layer list in ride_info should change.
+
+At a 1.6 m eye, check CR 109 toward C for the light and CR 238 looking
+across the channel. Ride CK 973 and 1376 in opposite directions through
+the courts, then CK 1710 and 2110 for the open water windows. On KD compare
+166 and 311 across the first orchard wall. On DK compare 2040 and 2200
+across the lee crests, then sight the pool from DK 11 and both ends of
+the crossing road. The muted spring reflection and the width of the dry
+shoulder at K need a game check, not a judgement from flat-colour proxies.
+
+The schedule has 6,794 instances in 32 mesh groups. Counting each material
+slot once per group, plus nine on Cay.gltf, gives **130** nominal draws
+(Lakefront: 266). The uncropped LOD0 sum is 9,442,081 triangles, including
+112,794 for the joined paving, palm stems and water. These are inventory
+counts, not measured visibility, shadow passes or frame cost. The orchard
+uses reduced DZ oak crowns, not a botanical olive. The tallest palms use
+the scan fronds in stacked crowns; inspect their joins, wind motion and
+distance transitions before accepting the silhouette.
