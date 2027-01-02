@@ -71,6 +71,9 @@
               agentPkgs.opencode
               # codex is free-licensed, so it needs no unfreeAgents entry.
               agentPkgs.codex
+              # Not an agent: lets sandboxed agy reach the keyring and nothing
+              # else on the session bus (internal/sandbox/runtime_dir.go).
+              pkgs.xdg-dbus-proxy
             ];
           };
           default = kanban;
@@ -155,6 +158,7 @@
               bc
               benchstat
               curl
+              dbus
               git
               golangci-lint
               prekFhs
@@ -162,6 +166,7 @@
               shellcheck
               shfmt
               wgo
+              xdg-dbus-proxy
               xvfb-run
             ];
             buildInputs = with pkgs; [

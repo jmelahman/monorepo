@@ -958,7 +958,7 @@ Queues long-running commands, such as builds, renders and test suites, so agents
 - `--artifact '<glob>'` lists the files the job made when it ends, relative to its directory.
 - Jobs survive a server restart when systemd's user manager is running. Each runs as a transient user unit (`kanban-job-<id>-…`), and the new server reattaches to it: its log, time limit, `--stall` and `job cancel` keep working, and it keeps its resource. Queued jobs stay queued, in order.
 - Without systemd, or with `serve --in-memory`, a running job ends with the server; without systemd the new server marks it failed.
-- The server counts as without systemd when the user manager doesn't answer `systemctl --user` at startup, as inside a session sandbox, and logs why. It asks three times and doesn't ask again until it restarts.
+- The server counts as without systemd when the user manager doesn't answer `systemctl --user` at startup, and logs why. Inside a session sandbox there is no user manager to ask. It asks three times and doesn't ask again until it restarts.
 - `job wait`, `job log -f` and `job submit --wait` ride out a restart. They give up once the server has been unreachable for 5 minutes, or when `job wait --timeout` runs out.
 
 ```sh

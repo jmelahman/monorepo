@@ -12,7 +12,7 @@ This puts `kanban` in `~/.local/bin`. Make sure that directory is on your `PATH`
 
 ## Requirements
 
-Sessions run in [bubblewrap](https://github.com/containers/bubblewrap) sandboxes, so the machine running `kanban serve` needs `bwrap` on its `PATH` (Linux only). To run a project's sessions in its nix devShell, it also needs `nix`.
+Sessions run in [bubblewrap](https://github.com/containers/bubblewrap) sandboxes, so the machine running `kanban serve` needs `bwrap` on its `PATH` (Linux only). To run a project's sessions in its nix devShell, it also needs `nix`. To run Antigravity (`agy`) with its login in the desktop keyring, it needs [`xdg-dbus-proxy`](https://github.com/flatpak/xdg-dbus-proxy), which the flake's `agents` package includes (see [host sockets](./configuration#runtime-directory-and-host-sockets)).
 
 ## With Nix
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Builds the flake-pinned agent CLIs (.#agents: claude, agy, opencode, codex)
+# Builds the flake-pinned agent CLIs (.#agents: claude, agy, opencode, codex,
+# and the xdg-dbus-proxy agy needs to reach its login from a sandbox)
 # with a Nix GC root under $KANBAN_DATA_DIR/agents and writes a systemd user
 # drop-in setting Environment=KANBAN_AGENTS_BIN=$KANBAN_DATA_DIR/agents/bin.
 #

@@ -9,7 +9,8 @@ import (
 )
 
 // A user bus socket and the systemd tools don't make the user manager
-// reachable: from a session sandbox's PID namespace every call fails. Jobs
+// reachable: a session sandbox has no bus, or one that only reaches the
+// keyring, so every call fails. Jobs
 // must then run as children, not be recorded as units that never launched.
 func TestUnreachableUserManagerRunsJobsAsChildren(t *testing.T) {
 	for name, tc := range map[string]struct {

@@ -174,6 +174,8 @@ func (d *Director) boardShellSandbox(ctx context.Context, boardID int64) (*sandb
 	// or an old board env row still carries KANBAN_SESSION_ID.
 	delete(spec.Env, "KANBAN_SESSION_ID")
 	spec.Unset = append(spec.Unset, "KANBAN_SESSION_ID")
+	// The shell stands in for the director, which runs `agy models`.
+	spec.SecretService = true
 	sb := &sandbox.Sandbox{ID: fmt.Sprintf("director-shell-%d", boardID), Spec: spec}
 	return sb, root, nil
 }

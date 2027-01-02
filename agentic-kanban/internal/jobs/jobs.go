@@ -1951,9 +1951,9 @@ func systemdTools() (run, ctl string) {
 	return run, ctl
 }
 
-// probeManager asks the user manager to answer. A bus socket isn't enough: from
-// another PID namespace, such as a session sandbox, the socket is there but
-// systemctl and systemd-run both fail, and a job "launched" that way would
+// probeManager asks the user manager to answer. A bus socket isn't enough: in a
+// session sandbox it is absent or reaches only the keyring, and elsewhere the
+// manager behind it may not answer. systemctl and systemd-run then both fail, and a job "launched" that way would
 // count as running until its deadline. It retries, as giving up costs the
 // server its detached jobs until it restarts.
 func probeManager(systemctl string) error {

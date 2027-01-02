@@ -1,6 +1,7 @@
 // Package sandbox runs a session's processes on the host inside a bubblewrap
-// sandbox: the whole filesystem read-only with /tmp and (in the default
-// profile) $HOME masked by tmpfs, with read-write binds only for the
+// sandbox: the whole filesystem read-only with /tmp, the user's runtime
+// directory (see runtime_dir.go) and (in the default profile) $HOME masked by
+// tmpfs, with read-write binds only for the
 // session's worktree, the repo's git directory, the agent CLIs' state, shared
 // build caches, and any paths the project names, plus minimal read-only home
 // configs. The network, /dev and the user are the host's, so a session reaches
@@ -67,6 +68,10 @@ type Spec struct {
 	// NixDevelop, when set, runs every command through `nix develop <ref> -c`,
 	// so the session gets the project's devShell.
 	NixDevelop string
+	// SecretService gives every process the desktop keyring through a filtered
+	// session bus. Commands that run agy get it without this; it is for roles
+	// that run agy from a shell.
+	SecretService bool
 	// Direct runs commands on the host without bwrap. For tests, and for
 	// projects that opt out with [sandbox] enabled = false.
 	Direct bool
@@ -1496,6 +1501,7 @@ func (s *Sandbox) Args(argv []string, dir string) ([]string, error) {
 		"--proc", "/proc",
 		"--tmpfs", "/tmp",
 	}
+	args = append(args, runtimeDirArgs()...)
 	if s.Spec.StateHome != "" {
 		home, err := os.UserHomeDir()
 		if err != nil || home == "" {
@@ -1550,6 +1556,12 @@ func (s *Sandbox) Args(argv []string, dir string) ([]string, error) {
 			continue
 		}
 		args = append(args, "--ro-bind", b, b)
+	}
+	if s.needsSecretService(argv) {
+		if bus := newSecretBus(); bus != nil {
+			// prefix ends with bwrap's path, replacing args[0].
+			args = slices.Concat(bus.prefix, args[1:], bus.args)
+		}
 	}
 	args = append(args, "--chdir", dir, "--")
 	return append(args, inner...), nil

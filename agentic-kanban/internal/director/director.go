@@ -295,6 +295,8 @@ func (d *Director) startLockedWithSummary(ctx context.Context, boardID int64, re
 				return nil, err
 			}
 		}
+		// Whatever the director runs on, its skill has it run `agy models`.
+		spec.SecretService = true
 		sb := &sandbox.Sandbox{ID: fmt.Sprintf("director-%d", boardID), Spec: spec}
 		if h.ID == "agy" && st.AgyConversationID == "" {
 			d.mu.Lock()

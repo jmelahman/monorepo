@@ -175,6 +175,10 @@ func (s *Sandbox) sandboxMounts() []mountOverlay {
 		{dest: "/proc", synthetic: true},
 		{dest: "/tmp", synthetic: true},
 	}
+	masks, _ := runtimeMasks()
+	for _, m := range masks {
+		mounts = append(mounts, mountOverlay{dest: m, synthetic: true})
+	}
 	if s.Spec.StateHome != "" {
 		if home, err := os.UserHomeDir(); err == nil && strings.TrimSpace(home) != "" {
 			home = filepath.Clean(home)
