@@ -5,6 +5,7 @@
 
 #include "CoreMinimal.h"
 #include "CaveAudio.h"
+#include "InnerSoundAudio.h"
 #include "RideBridge.h"
 #include "RideFeed.h"
 #include "RideSounds.h"
@@ -62,6 +63,9 @@ struct FRideAudioState
 	double RideMetres = 0.0;     // unwrapped distance along the route
 	double LapMetres = 0.0;      // the route's length, 0 when it doesn't loop
 	int32 SegmentStarts = 0;     // segment timers started so far
+	int32 Region = -1;           // Inner Sound's region here (InnerSoundAudio.h)
+	int32 DayPart = 0;           // 0 auto, 1 morning, 2 midday, 3 evening, 4 night
+	float SunHigh = 30.f;        // sun elevation, degrees
 };
 
 UCLASS()
@@ -104,6 +108,11 @@ private:
 	Veloverse::FCaveAudio Cave;
 	std::optional<Veloverse::WorldLifeAudio::FVec3> PoolM;
 	Veloverse::WorldLifeAudio::FWaterfall Falls;
+	// Inner Sound's recordings, made only for that world; null elsewhere.
+	std::unique_ptr<Veloverse::InnerAudio::FMixer> Inner;
+	std::array<bool, Veloverse::InnerAudio::LoopCount> InnerHeard{}; // for -RideLifeAudioLog
+	void LoadInner(const FString& Dir, const FString& Credits);
+	void AimInner(float Ocean, float Trees); // feed lock held
 	float SmoothCave = 0.f;
 	float SmoothRain = 0.f;
 	float SmoothWet = 0.f;

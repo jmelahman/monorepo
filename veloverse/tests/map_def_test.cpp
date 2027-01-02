@@ -141,8 +141,8 @@ int main()
 	Check(Inner != nullptr && std::string_view(Inner->MenuMapJson) == "Menu/inner_sound.json" &&
 	          std::string_view(Inner->MenuMapImage) == "Menu/inner_sound.jpg",
 	      "inner_sound has its own menu map files");
-	Check(Inner != nullptr && std::string_view(Inner->SoundField).empty(),
-	      "inner_sound does not reuse Harbour Isle's sound_field.bin");
+	Check(Inner != nullptr && std::string_view(Inner->SoundField) == "Audio/inner_sound_field.bin",
+	      "inner_sound has its own sound field");
 	Check(Inner != nullptr && std::string_view(Inner->DefaultRegion) == "Lakefront",
 	      "inner_sound default region is Lakefront");
 	Check(Inner != nullptr && Inner->TourStops.size() == 3 && std::string_view(Inner->TourStops[0]) == "H",

@@ -74,6 +74,9 @@ void URideAudio::Start(AActor* Owner)
 	Component->SetSound(Wave);
 	Component->RegisterComponent();
 
+	if (Level == TEXT("/Game/World_v2/L_World_v2"))
+		Inner = std::make_unique<Veloverse::InnerAudio::FMixer>();
+
 	// The mixer asks for the sound as it plays it, on its own thread, so a slow frame can't leave a
 	// gap (RideFeed.h). Everything that thread reads is loaded before it starts.
 	LoadLoops();
@@ -316,6 +319,8 @@ void URideAudio::LoadLoops()
 			LoadMonoWavFile(Dir / Name, Dst);
 	};
 	Optional(TEXT("hull_lap"), HullLap);
+	if (Inner)
+		LoadInner(Dir, Credits);
 	const TCHAR* Species[] = {TEXT("cow"), TEXT("goat"), TEXT("sheep")};
 	for (int32 K = 0; K < 3; ++K)
 		for (int32 I = 0; I < 3; ++I)
@@ -379,6 +384,66 @@ void URideAudio::LoadLoops()
 	       bHasField ? TEXT("yes") : TEXT("no"), SoundField.Width, SoundField.Height, *Dir);
 }
 
+void URideAudio::LoadInner(const FString& Dir, const FString& Credits)
+{
+	namespace Rec = Veloverse::InnerAudio;
+	int32 Count = 0;
+	TArray<FString> Missing;
+	auto Load = [&](const char* Stem, Rec::FClip& Clip)
+	{
+		const FString Name = FString(UTF8_TO_TCHAR(Stem)) + TEXT(".wav");
+		TArray<uint8> Bytes;
+		if (Credits.Contains(TEXT("[") + Name + TEXT("]")) &&
+		    FFileHelper::LoadFileToArray(Bytes, *(Dir / Name), FILEREAD_Silent) &&
+		    Rec::ParseWav(Bytes.GetData(), Bytes.Num(), Clip))
+			++Count;
+		else
+			Missing.Add(Name);
+	};
+	for (int32 I = 0; I < Rec::LoopCount; ++I)
+		Load(Rec::Loops[I].Name, Inner->Clips.Loop[I]);
+	for (int32 I = 0; I < Rec::CallCount * Rec::ClipsPerCall; ++I)
+		Load(Rec::CallNames[I], Inner->Clips.Call[I]);
+	UE_LOG(LogTemp, Display, TEXT("RIDE inner: loaded %d/%d recordings, %.1f MB%s%s"), Count,
+	       Count + Missing.Num(), Inner->Clips.Bytes() / 1048576.0,
+	       Missing.IsEmpty() ? TEXT("") : TEXT(", missing "), *FString::Join(Missing, TEXT(" ")));
+}
+
+void URideAudio::AimInner(float Ocean, float Trees)
+{
+	namespace Rec = Veloverse::InnerAudio;
+	Rec::FScene Scene;
+	Scene.bActive = Cur.bLifeActive;
+	Scene.Region = Cur.Region;
+	Scene.Ear = Cur.Life.Listener;
+	Scene.Ocean = Ocean;
+	Scene.Trees = Trees;
+	Scene.SunHigh = Cur.SunHigh;
+	Scene.DayPart = Cur.DayPart;
+	Scene.FallsPool = PoolM;
+	// A pause lets the beds die away as the others do; only a jump while riding cuts them.
+	Inner->Aim(Rec::Targets(Scene, Inner->Clips), Cur.bResetLife && Cur.bLifeActive);
+
+	static const bool bLog = FParse::Param(FCommandLine::Get(), TEXT("RideLifeAudioLog"));
+	if (!bLog)
+		return;
+	const auto& Ear = Cur.Life.Listener.PositionM;
+	for (int32 I = 0; I < Rec::LoopCount; ++I)
+	{
+		const bool bHeard = Inner->Level(I) > (InnerHeard[I] ? 0.01f : 0.02f);
+		if (bHeard != InnerHeard[I])
+		{
+			InnerHeard[I] = bHeard;
+			UE_LOG(LogTemp, Display, TEXT("RIDE inner %s %s region=%d ear=%.1f,%.1f,%.1f level=%.3f pan=%.2f"),
+			       bHeard ? TEXT("start") : TEXT("stop"), UTF8_TO_TCHAR(Rec::Loops[I].Name), Cur.Region,
+			       Ear.X, Ear.Y, Ear.Z, Inner->Level(I), Inner->Pan(I));
+		}
+	}
+	if (const auto Call = Inner->TakeStarted())
+		UE_LOG(LogTemp, Display, TEXT("RIDE inner call %s region=%d gain=%.3f pan=%.2f"),
+		       UTF8_TO_TCHAR(Rec::CallNames[Call->Clip]), Cur.Region, Call->Gain, Call->Pan);
+}
+
 void URideAudio::PlayCue(ERideMusicCue Cue)
 {
 	if (!Feed)
@@ -420,6 +485,8 @@ void URideAudio::Stop()
 		Feed.Reset();
 		PoolM.reset();
 		Falls = {};
+		Inner.reset();
+		InnerHeard = {};
 		ResetLife();
 		Cur = {};
 	}
@@ -820,9 +887,9 @@ void URideAudio::Update(float Dt, FRideAudioState& State)
 {
 	GatherCanopy(State);
 	bool bOverWater = false;
+	float DistM = MaxOceanDistM, Forest = State.bForest ? 0.85f : 0.f;
 	if (SoundField.Loaded())
 	{
-		float DistM = 0.f, Forest = 0.f;
 		FVector2D Dir, ForestAt;
 		SoundField.Sample(State.ListenerPos, DistM, Dir, Forest, ForestAt);
 		bOverWater = DistM < Veloverse::Bridge::OverWaterM;
@@ -837,8 +904,18 @@ void URideAudio::Update(float Dt, FRideAudioState& State)
 		if (Cur.bLifeActive && (!State.bLifeActive || State.bResetLife))
 			ResetLife();
 		Cur = State;
-		Falls.Aim(PoolM && Cur.bLifeActive ? Life::WaterfallAt(Cur.Life.Listener, *PoolM)
-		                                    : Life::FWaterfallTarget{}, Cur.bResetLife);
+		// The recorded falls, both of them, take the generated roar's place.
+		const bool bRoar = PoolM && Cur.bLifeActive && !(Inner && Inner->Clips.HasFalls());
+		Falls.Aim(bRoar ? Life::WaterfallAt(Cur.Life.Listener, *PoolM) : Life::FWaterfallTarget{}, Cur.bResetLife);
+		if (Inner)
+		{
+			const float Height = FMath::Max(Cur.AltitudeM, 0.f);
+			const float Away = FMath::Sqrt(DistM * DistM + 4.f * Height * Height);
+			const float Ocean = (Cur.bCoastal || Cur.bHarbour)
+			                        ? SmoothStep01(220.f, 15.f, Away) * SmoothStep01(75.f, 6.f, Height)
+			                        : 0.f;
+			AimInner(Ocean, Forest);
+		}
 		Deck.Update(Cur.Probe, Dt, bOverWater);
 		if (!Wave || !Component)
 		{
@@ -1230,6 +1307,9 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 
 		// Directional & proximity-attenuated ambience beds
 		float WavAmbL = 0.f, WavAmbR = 0.f;
+		// Inner Sound's recordings. A bed made for a place turns the general one down (the ducks
+		// stay 0 everywhere else).
+		const auto Own = Inner ? Inner->Step() : Veloverse::InnerAudio::FMixer::FOut{};
 
 		// Water (Harbour calm waves OR open-coast ocean surf) -> directional pan + distance air-absorption lowpass
 		float WaterL = 0.f, WaterR = 0.f;
@@ -1237,15 +1317,15 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		{
 			float L = 0.f, R = 0.f;
 			BedHarbour.Sample(1.0, L, R);
-			WaterL += L * 0.28f * SmoothHarbour;
-			WaterR += R * 0.28f * SmoothHarbour;
+			WaterL += L * 0.28f * SmoothHarbour * (1.f - Own.DuckHarbour);
+			WaterR += R * 0.28f * SmoothHarbour * (1.f - Own.DuckHarbour);
 		}
 		if (BedCoast.Loaded() && SmoothSurf > 0.005f)
 		{
 			float L = 0.f, R = 0.f;
 			BedCoast.Sample(1.0, L, R);
-			WaterL += L * 0.32f * SmoothSurf;
-			WaterR += R * 0.32f * SmoothSurf;
+			WaterL += L * 0.32f * SmoothSurf * (1.f - Own.DuckCoast);
+			WaterR += R * 0.32f * SmoothSurf * (1.f - Own.DuckCoast);
 		}
 		if (SmoothHarbour > 0.005f || SmoothSurf > 0.005f)
 		{
@@ -1279,7 +1359,7 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		{
 			float L = 0.f, R = 0.f;
 			BedMoor.Sample(1.0, L, R);
-			const float Gain = 0.22f * SmoothMoor * (1.f - Bridge::MoorDuck * Deckness);
+			const float Gain = 0.22f * SmoothMoor * (1.f - Bridge::MoorDuck * Deckness) * (1.f - Own.DuckMoor);
 			WavAmbL += L * Gain;
 			WavAmbR += R * Gain;
 		}
@@ -1347,6 +1427,8 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 			MixLoop(Roll, WavAmbL, WavAmbR);
 		MixLoop(Lap, WavAmbL, WavAmbR);
 		Falls.Mix(WavAmbL, WavAmbR);
+		WavAmbL += Own.Outside.L;
+		WavAmbR += Own.Outside.R;
 
 		// When real WAV beds are loaded, dial back procedural synth beds so real recordings lead.
 		const float SynthTireScale = TireAsphalt.Loaded() ? 0.35f : 1.f;
@@ -1418,12 +1500,12 @@ void URideAudio::SynthesizeChunk(int32 NumFrames, TArray<int16>& OutPcm)
 		const float MixL = Master * (BikeMix * (WindBpL * WindGain + TireLp * TireGain * SynthTireScale +
 		                                        GravelSample * SynthGravelScale + WavTireL +
 		                                        SpraySample + FreehubSample + ChainSample * SynthChainScale + BikeL) +
-		                             SmoothCave * CaveL + Outside * (SurfL + BirdL + RainL * SynthRainScale + WavAmbL) +
+		                             SmoothCave * (CaveL + AmbMix * Own.Cave.L) + Outside * (SurfL + BirdL + RainL * SynthRainScale + WavAmbL) +
 		                             MusicMix * MusicL);
 		const float MixR = Master * (BikeMix * (WindBpR * WindGain + TireLp * TireGain * SynthTireScale +
 		                                        GravelSample * SynthGravelScale + WavTireR +
 		                                        SpraySample + FreehubSample + ChainSample * SynthChainScale + BikeR) +
-		                             SmoothCave * CaveR + Outside * (SurfR + BirdR + RainR * SynthRainScale + WavAmbR) +
+		                             SmoothCave * (CaveR + AmbMix * Own.Cave.R) + Outside * (SurfR + BirdR + RainR * SynthRainScale + WavAmbR) +
 		                             MusicMix * MusicR);
 		{
 			const float WindL = Master * BikeMix * WindBpL * WindGain;

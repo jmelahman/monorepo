@@ -4141,6 +4141,9 @@ void ARidePawn::Place()
 			AState.RideMetres = Distance / 100.0;
 			AState.LapMetres = Track->bClosed ? Track->Length() / 100.0 : 0.0;
 			AState.SegmentStarts = Segments.Starts();
+			AState.Region = Veloverse::InnerAudio::RegionOf(TCHAR_TO_UTF8(*StretchName));
+			AState.DayPart = DayPart;
+			AState.SunHigh = SunHigh;
 			AState.bInCave = CaveCover > 0.f;
 			AState.Rain = AState.bInCave ? 0.f : CurrentRain;
 			AState.Wet = CurrentWet;

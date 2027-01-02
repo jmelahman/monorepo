@@ -10,6 +10,9 @@ a 768x768 6-byte-per-texel binary grid (~3.5 MB) encoding:
   [4] int8  ForestDirX  : vector X toward denser nearby trees (-127..127)
   [5] int8  ForestDirY  : vector Y toward denser nearby trees (-127..127)
 
+`--inner-sound` writes the same grid for Inner Sound from world_gen/v2_1, with canopy taken from
+trees.json.
+
 Writes a sidecar stamp (`sound_field.stamp.json`) beside the output holding SHA-256 hashes of the
 inputs and the generated binary so freshness checks compare content rather than file times.
 `--check` and `--record-stamp` use only the Python standard library (so they run inside `vv` and on
@@ -35,6 +38,17 @@ if _HERE not in sys.path:
 from cache_dir import ue_dir  # noqa: E402
 
 INPUT_FILES = ("height.r16", "canopy.png", "info.json")
+# Inner Sound (world_gen/v2_1) has no canopy.png: its crowns come from the placed trees.
+INNER_INPUT_FILES = ("height.r16", "trees.json", "info.json")
+INNER_FIELD = "inner_sound_field.bin"
+# Crown radius in metres at scale 1, as CROWN in dress_v2_1.py.
+CROWN_M = {"beech": 12.0, "birch": 10.0, "pine": 7.0}
+
+
+def input_files(src: str | os.PathLike[str]) -> tuple[str, ...]:
+    return INNER_INPUT_FILES if pathlib.Path(src).name == "v2_1" else INPUT_FILES
+
+
 STAMP_VERSION = 1
 MAGIC = b"VSF1"
 GRID_N = 768
@@ -81,7 +95,7 @@ def input_hashes(src: str | os.PathLike[str]) -> tuple[dict[str, str], list[str]
     """SHA-256 of each required world input file in `src`, and a list of any missing names."""
     hashes: dict[str, str] = {}
     missing: list[str] = []
-    for name in INPUT_FILES:
+    for name in input_files(src):
         path = os.path.join(src, name)
         if os.path.isfile(path):
             hashes[name] = sha256_file(path)
@@ -137,7 +151,7 @@ def check_fresh(src: str | os.PathLike[str], out: str | os.PathLike[str]) -> str
         return stale_message(f"unreadable stamp {stamp}", src_str)
     if sha256_file(out_str) != data["field_sha256"]:
         return stale_message("sound_field.bin does not match its stamp", src_str)
-    changed = [name for name in INPUT_FILES if data["inputs"].get(name) != hashes[name]]
+    changed = [name for name in input_files(src_str) if data["inputs"].get(name) != hashes[name]]
     if changed:
         return stale_message(f"{', '.join(changed)} changed in {src_str}", src_str)
     return None
@@ -184,7 +198,7 @@ def record_stamp(
             {
                 "version": STAMP_VERSION,
                 "field_sha256": digest,
-                "inputs": {k: hashes[k] for k in INPUT_FILES},
+                "inputs": {k: hashes[k] for k in input_files(src_str)},
             },
             indent=2,
             sort_keys=True,
@@ -194,6 +208,23 @@ def record_stamp(
     stamp = stamp_path(out_str)
     _atomic_write_bytes(stamp, payload)
     return stamp
+
+
+def tree_canopy(path: str, grid_n: int, cell_m: float, half_cm: float):
+    """Share of each texel under a placed crown. Rows are [kind, x_cm, y_cm, z, yaw, scale]."""
+    import numpy as np
+
+    with open(path, encoding="utf-8") as f:
+        trees = json.load(f)
+    area = np.zeros((grid_n, grid_n), dtype=np.float32)
+    if trees:
+        x = np.array([row[1] for row in trees])
+        y = np.array([row[2] for row in trees])
+        crown = np.array([np.pi * (CROWN_M[row[0]] * row[5]) ** 2 for row in trees])
+        cols = np.clip(np.rint((x + half_cm) / (cell_m * 100)), 0, grid_n - 1).astype(int)
+        rows = np.clip(np.rint((y + half_cm) / (cell_m * 100)), 0, grid_n - 1).astype(int)
+        np.add.at(area, (rows, cols), crown)
+    return np.clip(area / cell_m**2, 0.0, 1.0)
 
 
 def generate(
@@ -246,14 +277,16 @@ def generate(
     ocean_dir_y = np.where(valid, dy / np.maximum(mag, 1e-3), 0.0)
 
     # 2. Tree canopy proximity & direction from canopy.png (exact placed tree crowns)
-    canopy_img = np.asarray(Image.open(os.path.join(src_str, "canopy.png")), dtype=np.float32)
-    canopy = canopy_img[:res, :res] / 255.0
-
     # Downsample canopy smoothly to grid_n x grid_n (~37 m per texel)
     cell_m = (extent_cm / 100.0) / (grid_n - 1)
-    # Pre-blur slightly before subsampling to avoid aliasing narrow tree belts
-    canopy_pre = ndimage.gaussian_filter(canopy, sigma=(cell_m / spacing_m) * 0.45)
-    canopy_grid = canopy_pre[rr_grid, cc_grid]
+    if "trees.json" in input_files(src_str):
+        canopy_grid = tree_canopy(os.path.join(src_str, "trees.json"), grid_n, cell_m, half_cm)
+    else:
+        canopy_img = np.asarray(Image.open(os.path.join(src_str, "canopy.png")), dtype=np.float32)
+        canopy = canopy_img[:res, :res] / 255.0
+        # Pre-blur slightly before subsampling to avoid aliasing narrow tree belts
+        canopy_pre = ndimage.gaussian_filter(canopy, sigma=(cell_m / spacing_m) * 0.45)
+        canopy_grid = canopy_pre[rr_grid, cc_grid]
 
     # Local forest proximity (~65 m radius): strong next to trees, 0 in open moor/desert/town
     prox_blur = ndimage.gaussian_filter(canopy_grid, sigma=65.0 / cell_m)
@@ -313,6 +346,11 @@ def main(argv: list[str] | None = None) -> int:
         "--out",
         help="sound_field.bin path (default: $OC_SOUND_FIELD or Content/Audio/sound_field.bin)",
     )
+    parser.add_argument(
+        "--inner-sound",
+        action="store_true",
+        help=f"Inner Sound's field: <ue>/world_gen/v2_1 to Content/Audio/{INNER_FIELD}",
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
         "--check",
@@ -325,8 +363,14 @@ def main(argv: list[str] | None = None) -> int:
         help="write sound_field.stamp.json for an existing valid sound_field.bin",
     )
     args = parser.parse_args(argv)
-    src = args.src or default_src()
-    out = args.out or default_out()
+    if args.inner_sound:
+        src = args.src or os.path.join(default_ue_dir(), "world_gen", "v2_1")
+        out = args.out or os.path.join(
+            default_ue_dir(), "Veloverse", "Content", "Audio", INNER_FIELD
+        )
+    else:
+        src = args.src or default_src()
+        out = args.out or default_out()
 
     if args.check:
         why = check_fresh(src, out)

@@ -282,6 +282,8 @@ inline constexpr std::array<FMapDef, 4> AllRegistry = {{
         -123.393333,
         InnerSoundRegions,
         true,
+        "",
+        "Audio/inner_sound_field.bin",
     },
 }};
 } // namespace Detail
