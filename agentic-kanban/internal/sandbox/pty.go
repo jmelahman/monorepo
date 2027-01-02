@@ -2,11 +2,9 @@ package sandbox
 
 import (
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/creack/pty"
@@ -17,10 +15,16 @@ import (
 type PTY struct {
 	cmd  *exec.Cmd
 	tty  *os.File
-	done chan struct{}
+	proc *Process
 
 	closeOnce sync.Once
 }
+
+// closeGrace is how long a process hung up by Close has to exit.
+const closeGrace = 5 * time.Second
+
+// killWait bounds how long End waits for a killed process to be reaped.
+const killWait = 2 * time.Second
 
 // exitCodeWait bounds how long ExitCode waits: a terminal can close a moment
 // before its process is reaped.
@@ -79,16 +83,12 @@ func (s *Sandbox) StartPTY(argv []string, dir string, extraEnv []string) (*PTY, 
 	if err != nil {
 		return nil, err
 	}
-	p := &PTY{cmd: cmd, tty: tty, done: make(chan struct{})}
-	go func() {
-		_ = cmd.Wait()
-		close(p.done)
-	}()
-	return p, nil
+	return &PTY{cmd: cmd, tty: tty, proc: WatchProcess(cmd)}, nil
 }
 
 // Read reads the terminal's output. It returns an error once the process has
-// exited and its output is drained, or after Close.
+// exited and its output is drained, or the terminal is closed. Keep reading
+// after Close, so a process writing its last output is not blocked.
 func (p *PTY) Read(b []byte) (int, error) { return p.tty.Read(b) }
 
 // Write sends input to the terminal.
@@ -100,13 +100,13 @@ func (p *PTY) Resize(cols, rows uint) error {
 }
 
 // Done is closed when the process has exited.
-func (p *PTY) Done() <-chan struct{} { return p.done }
+func (p *PTY) Done() <-chan struct{} { return p.proc.Done() }
 
 // ExitCode waits briefly for the process to finish and reports its exit code,
 // -1 when a signal killed it. ok is false while it is still running.
 func (p *PTY) ExitCode() (code int, ok bool) {
 	select {
-	case <-p.done:
+	case <-p.proc.Done():
 		return p.cmd.ProcessState.ExitCode(), true
 	case <-time.After(exitCodeWait):
 		return 0, false
@@ -117,30 +117,45 @@ func (p *PTY) ExitCode() (code int, ok bool) {
 func (p *PTY) Pid() int { return p.cmd.Process.Pid }
 
 // Close hangs up the terminal, as closing a terminal window would: the
-// kernel sends SIGHUP to its foreground job. It does not wait for the
-// process to go; End does.
-func (p *PTY) Close() {
+// processes on it get SIGHUP, and are killed if they stay. It does not wait
+// for them to go; End does.
+func (p *PTY) Close() { p.hangUp(closeGrace) }
+
+// hangUp asks the process to exit, and kills it if it has not after grace. The
+// terminal closes only then: see Process.HangUp. Only the first call counts.
+func (p *PTY) hangUp(grace time.Duration) {
 	p.closeOnce.Do(func() {
-		_ = SignalGroup(p.Pid(), syscall.SIGHUP)
-		_ = p.tty.Close()
+		p.proc.HangUp()
+		go func() {
+			select {
+			case <-p.proc.Done():
+			case <-time.After(grace):
+				_ = p.proc.Kill()
+				<-p.proc.Done()
+			}
+			_ = p.tty.Close()
+		}()
 	})
 }
 
 // End hangs up the terminal and waits up to grace for the process to exit,
-// then kills its process group.
+// then kills it. Either way, nothing is left in its sandbox.
 func (p *PTY) End(ctx context.Context, grace time.Duration) error {
-	p.Close()
+	p.hangUp(grace)
 	t := time.NewTimer(grace)
 	defer t.Stop()
 	select {
-	case <-p.done:
+	case <-p.proc.Done():
 		return nil
 	case <-t.C:
 	case <-ctx.Done():
 	}
-	err := SignalGroup(p.Pid(), syscall.SIGKILL)
-	if errors.Is(err, syscall.ESRCH) {
-		return nil
+	if err := p.proc.Kill(); err != nil {
+		return err
 	}
-	return err
+	select {
+	case <-p.proc.Done():
+	case <-time.After(killWait):
+	}
+	return nil
 }

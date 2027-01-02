@@ -29,7 +29,7 @@ type holder struct {
 	holderStartTicks uint64
 	childPID         int
 	childStartTicks  uint64
-	childDone        chan struct{}
+	child            *sandbox.Process
 	readDone         chan struct{}
 	cleaned          chan struct{}
 	ln               net.Listener
@@ -128,8 +128,8 @@ func Run(specPath string) error {
 		tty:              tty,
 		holderStartTicks: meta.HolderStartTicks,
 		childPID:         cmd.Process.Pid,
+		child:            sandbox.WatchProcess(cmd),
 		childStartTicks:  meta.ChildStartTicks,
-		childDone:        make(chan struct{}),
 		readDone:         make(chan struct{}),
 		cleaned:          make(chan struct{}),
 		ln:               ln,
@@ -138,10 +138,6 @@ func Run(specPath string) error {
 		rows:             rows,
 	}
 
-	go func() {
-		_ = cmd.Wait()
-		close(h.childDone)
-	}()
 	go h.ptyReadLoop()
 	go h.acceptLoop()
 
@@ -152,11 +148,11 @@ func Run(specPath string) error {
 		select {
 		case <-sigCh:
 			h.endChild(5 * time.Second)
-		case <-h.childDone:
+		case <-h.child.Done():
 		}
 	}()
 
-	<-h.childDone
+	<-h.child.Done()
 	// Give the PTY reader a brief window to drain any final bytes before
 	// closing the master fd (in case a background grandchild still holds the
 	// slave fd open).
@@ -327,23 +323,23 @@ func (h *holder) handleConn(conn net.Conn) {
 
 func (h *holder) endChild(grace time.Duration) {
 	h.endOnce.Do(func() {
-		_ = sandbox.SignalGroup(h.childPID, syscall.SIGHUP)
-		_ = h.tty.Close()
+		h.child.HangUp()
 		if grace <= 0 {
 			grace = 5 * time.Second
 		}
 		t := time.NewTimer(grace)
 		defer t.Stop()
 		select {
-		case <-h.childDone:
-			return
+		case <-h.child.Done():
 		case <-t.C:
+			_ = h.child.Kill()
+			select {
+			case <-h.child.Done():
+			case <-time.After(2 * time.Second):
+			}
 		}
-		_ = sandbox.SignalGroup(h.childPID, syscall.SIGKILL)
-		select {
-		case <-h.childDone:
-		case <-time.After(2 * time.Second):
-		}
+		// Only now: see sandbox.Process.HangUp.
+		_ = h.tty.Close()
 	})
 }
 

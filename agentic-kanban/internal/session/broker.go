@@ -813,7 +813,11 @@ func (b *sessionPTY) readLoop() {
 			b.mu.Lock()
 			if b.closed {
 				b.mu.Unlock()
-				return
+				if err != nil {
+					return
+				}
+				// Drain: a hung-up process may still be writing.
+				continue
 			}
 			b.buf.Write(chunk)
 			b.hasOutput = true
