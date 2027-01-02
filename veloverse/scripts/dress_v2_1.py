@@ -8,11 +8,9 @@ import numpy as np
 import road_mesh
 import shapely
 from make_v2_1 import OUT
-from scipy.spatial import cKDTree
-from v2_1 import atlas, baths, city, falls
+from v2_1 import atlas, city, plants
 from v2_1.roads import HALF, SUMMITS, metres, ride_info
-from v2_1.terrain import HALF as ORIGIN
-from v2_1.terrain import SIZE, STEP, sample, smooth
+from v2_1.terrain import smooth
 
 
 def bridges(out, spec, sites):
@@ -51,6 +49,8 @@ def bridges(out, spec, sites):
 
 
 def water(out, jade):
+    from v2_1 import falls
+
     # Split at the vertical reach: only the waterfall kit renders the drop.
     cut = np.argmin(np.diff(jade[:, 2])) + 1
     # Its own channel runs the last few metres to the lip.
@@ -84,9 +84,9 @@ def water(out, jade):
     mesh.write(out / "Crater.gltf")
 
 
-# Horizontal crown budgets at the fitted heights (20 m oak/fir, 17 m maple).
+# Horizontal crown budgets at the fitted heights (reused from live world tree table).
 # Apply after drawing the scale so culling never rerolls the rest of the forest.
-CROWN = {"beech": 12, "birch": 10, "pine": 7}
+CROWN = plants.CROWN
 
 
 def clear_trees(trees, spec, sites):
@@ -120,39 +120,12 @@ def clear_trees(trees, spec, sites):
     return [row for row, keep in zip(trees, distance > reach, strict=True) if keep]
 
 
-def scatter(out, spec, sites, jade):
-    def grid(name):
-        return np.fromfile(out / f"{name}.r8", "u1").reshape(SIZE, SIZE)
-
-    h = (np.fromfile(out / "height.r16", "<u2").reshape(SIZE, SIZE).astype(float) - 32768) * 0.04
-    rng = np.random.default_rng(1492)
-    xy = rng.uniform(-ORIGIN * STEP, ORIGIN * STEP, (1250000, 2))
-    xy = xy[(sample(grid("Forest"), xy) > 100) & (sample(grid("slope"), xy) < 82)]
-    line = np.vstack(spec["extra"])
-    d = cKDTree(line[:, :2]).query(xy, workers=5)[0]
-    bank, idx = cKDTree(jade[:, :2]).query(xy)
-    clear = cKDTree([s["xyz"][:2] for s in sites["landmarks"]]).query(xy)[0]
-    xy = xy[(d > 9) & (d < 290) & (bank > jade[idx, 3] / 2 + 6) & (clear > 90)]
-    z = sample(h, xy)
-    # Wind-pruned pine scrub in damp limestone folds, taller woods to windward.
-    lee = smooth((xy[:, 0] - metres(380)) / (70 * atlas.UNIT))
-    scrub = lee * smooth((210 - sample(grid("moisture"), xy).astype(float)) / 65)
-    trees = [
-        [
-            ("pine" if alt > 95 or dry > 0.25 else rng.choice(["beech", "birch", "pine"])),
-            round(x * 100),
-            round(y * 100),
-            round(alt * 100) - 32,
-            int(rng.integers(360)),
-            round(rng.uniform(0.64, 1.24) * (1 - 0.46 * dry), 2),
-        ]
-        for (x, y), alt, dry in zip(xy, z, scrub, strict=True)
-        if 8 < alt < 315
-    ]
-    trees = clear_trees(trees, spec, sites)
-    trees = baths.clear_trees(trees)
+def scatter(out, spec, sites, jade, exclusions=None):
+    """Delegate ecological vegetation, ground cover, and road-edge export to v2_1.plants."""
+    trees, _ground_cover, _report = plants.scatter(
+        out, spec, sites, jade, exclusions=exclusions, update_layers=True
+    )
     print(len(trees), "trees")
-    (out / "trees.json").write_text(json.dumps(trees))
 
 
 def update_rides(info, spec):
