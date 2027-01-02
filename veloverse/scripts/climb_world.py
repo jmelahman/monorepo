@@ -444,10 +444,21 @@ def materials():
     return ground_instance(ground_material()), road_material()
 
 
+def _layer_names(info):
+    """Base paint layers plus any extra layers written by dress_v2_1 (World_v2 only)."""
+    names = list(info["layers"])
+    if INNER_SOUND:
+        for extra in info.get("extra_layers", []):
+            if extra not in names:
+                names.append(extra)
+    return names
+
+
 def landscape(world, ground):
     with open(f"{SRC}/info.json") as f:
         info = json.load(f)
-    size, spacing, z_scale, names = info["size"], info["spacing"], info["z_scale"], info["layers"]
+    size, spacing, z_scale = info["size"], info["spacing"], info["z_scale"]
+    names = _layer_names(info)
     if (size - 1) % QUADS:
         raise RuntimeError(f"{size} samples a side isn't whole components of {QUADS} quads")
     comps = (size - 1) // QUADS
@@ -478,7 +489,7 @@ def patch_landscape(world, dry_run):
     that differ, and save only their proxies: the whole import (landscape()) needs a fresh level.
     Every landscape proxy must be loaded. A dry run logs what differs and changes nothing."""
     with open(f"{SRC}/info.json") as f:
-        names = json.load(f)["layers"]
+        names = _layer_names(json.load(f))
     layers = [unreal.load_asset(f"{FOLDER}/Layers/LI_{n}") for n in names]
     missing = [n for n, info in zip(names, layers, strict=True) if info is None]
     if missing:
@@ -573,8 +584,24 @@ def rvt_volume():
 def road_instance(parent, name=ROAD_INSTANCE):
     """ROAD_INSTANCE, the level's road material: `parent` at this road's half width (info.json's
     road_half, m; the climb's path when it has none) and its road_look, scalars and colours by
-    parameter name (the world's lighter asphalt with a centre line)."""
-    if TEST or INNER_SOUND:
+    parameter name (the world's lighter asphalt with a centre line). Inner Sound gets an isolated
+    child under /Game/World_v2 so the live world's /Game/World/MI_WorldRoad stays intact."""
+    if INNER_SOUND:
+        inner = sibling("inner_sound")
+        with open(f"{SRC}/info.json") as f:
+            info = json.load(f)
+        spec = inner.road_material_spec(info)
+        base = parent or _saved(spec["parent"])
+        if base is None:
+            raise RuntimeError(f"no shared road parent material {spec['parent']}")
+        return lib.instance(
+            spec["name"],
+            base,
+            spec["folder"],
+            scalars=spec["scalars"],
+            vectors=spec["vectors"],
+        )
+    if TEST:
         saved = _saved(f"{GROUND}/{ROAD_INSTANCE}")
         if saved is None:
             raise RuntimeError(f"no shared production road instance {GROUND}/{ROAD_INSTANCE}")

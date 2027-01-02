@@ -55,6 +55,111 @@ def deck_joints(lib, src, sites):
         sill(f"{key}_End", b, yaw, 0)
 
 
+def ground_layer_names(info):
+    """Return deduplicated landscape layer names for /Game/World_v2 (base + extra_layers)."""
+    names = list(info["layers"])
+    for extra in info.get("extra_layers", []):
+        if extra not in names:
+            names.append(extra)
+    return names
+
+
+def road_material_spec(info):
+    """Isolated /Game/World_v2/MI_WorldRoad_v2 spec; never touches /Game/World/MI_WorldRoad."""
+    return {
+        "name": "MI_WorldRoad_v2",
+        "folder": "/Game/World_v2",
+        "parent": "/Game/World/Road/M_ClimbRoad",
+        "scalars": {
+            "road half": float(info.get("road_half", 2.25)),
+            "shoulder width": 0.25,
+            "shoulder share": 0.45,
+            "edge soil reach": 0.12,
+            "ground blend": 0.65,
+            "darken": 0.34,
+            "line": 1.0,
+            "edge line": 1.0,
+            "fresh": 0.78,
+        },
+        "vectors": {"warm": [1.0, 1.0, 0.97]},
+    }
+
+
+def asset_maps(src):
+    """Return paths to v2_1 road_dist.png, canopy.png, and ground_cover.json under src."""
+    root = Path(src)
+    return {
+        name: root / name
+        for name in ("road_dist.png", "canopy.png", "ground_cover.json")
+        if (root / name).exists()
+    }
+
+
+def ground_cover_groups(src):
+    """Group ground_cover.json rows by (biome, slug) for instanced StaticMesh placement."""
+    path = Path(src) / "ground_cover.json"
+    if not path.exists():
+        return {}
+    rows = json.loads(path.read_text())
+    groups = {}
+    for row in rows:
+        key = (row["biome"], row["slug"])
+        groups.setdefault(key, []).append(row)
+    return groups
+
+
+def import_maps(lib, src, dry_run=False):
+    """Import road_dist.png and canopy.png into /Game/World_v2/Road as non-sRGB masks."""
+    maps = asset_maps(src)
+    imported = []
+    for name in ("road_dist.png", "canopy.png"):
+        path = maps.get(name)
+        if path is None:
+            continue
+        if dry_run:
+            imported.append(f"/Game/World_v2/Road/{path.stem}")
+            continue
+        tex = next(
+            a
+            for a in lib.import_file(str(path), "/Game/World_v2/Road")
+            if isinstance(a, unreal.Texture)
+        )
+        tex.set_editor_property("srgb", False)
+        tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_MASKS)
+        tex.set_editor_property("never_stream", True)
+        lib.assets.save_loaded_asset(tex, False)
+        imported.append(tex.get_path_name())
+    return imported
+
+
+def place_ground_cover(lib, src, dry_run=False):
+    """Instance ground_cover.json using existing live-world Megascans StaticMeshes."""
+    groups = ground_cover_groups(src)
+    if dry_run:
+        return {f"{b}/{s}": len(rows) for (b, s), rows in sorted(groups.items())}
+    if not groups:
+        return {}
+    inst = lib.Instances("GroundCover")
+    counts = {}
+    for (biome, slug), rows in sorted(groups.items()):
+        folder = f"/Game/Megascans/{biome}/{slug}"
+        paths = unreal.EditorAssetLibrary.list_assets(folder, recursive=True)
+        meshes = [
+            a for a in (unreal.load_asset(p) for p in paths) if isinstance(a, unreal.StaticMesh)
+        ]
+        if not meshes:
+            unreal.log_warning(f"Inner Sound ground cover missing meshes: {folder}")
+            continue
+        for i, row in enumerate(rows):
+            mesh = meshes[i % len(meshes)]
+            x, y, z = row["xyz_cm"]
+            inst.add(mesh, (x, y, z), float(row["yaw"]), float(row["scale"]))
+        counts[f"{biome}/{slug}"] = len(rows)
+    inst.commit(cull=18000.0, shadows=False, wpo=False)
+    unreal.log(f"Inner Sound ground cover placed: {sum(counts.values())} instances")
+    return counts
+
+
 def place(lib, src, water):
     sites = json.loads((Path(src) / "sites.json").read_text())
     meshes = world_landmarks.checked_meshes()
@@ -121,6 +226,9 @@ def place(lib, src, water):
         yield 5
     yield from inner_baths.place(lib, src)
     yield from inner_city.place(lib, src)
+    import_maps(lib, src)
+    place_ground_cover(lib, src)
+    yield 5
     for name in ("Headwater", "Estuary", "Crater"):
         mesh = next(
             a
