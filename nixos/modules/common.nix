@@ -101,6 +101,7 @@ in
     go
     htop
     jq
+    pavucontrol
     # Find which Nixpkgs package provides a file (similar to pacman -F).
     nix-index
     # prek downloads prebuilt Linux binaries (ruff, ty, zizmor, uv, rustup).
