@@ -69,7 +69,7 @@ def cut(h, lines, step, half):
     d, k, t, z = survey("CR")
     reach = fade((520 - k) / 110) * fade(k / 45)
     blend(z - 0.18, reach * fade((47 - d) / 14) * (t > 0))
-    blend(bank_target(d), reach * fade((142 - d) / 40) * (t < 0))
+    blend(bank_target(d, z), reach * fade((142 - d) / 40) * (t < 0))
     bare = reach * fade((95 - d) / 20)
     bare = np.maximum(bare, fade((12 - d) / 3))
 
@@ -77,7 +77,7 @@ def cut(h, lines, step, half):
     bare = np.maximum(bare, fade((12 - d) / 3))
     # Through channel on the market's west side; preserve the bridge sill.
     port = fade((k - 38) / 31) * fade((325 - k) / 60)
-    blend(bank_target(d), port * fade((205 - d) / 55) * (t > 0))
+    blend(bank_target(d, z), port * fade((205 - d) / 55) * (t > 0))
     blend(z - 0.18, port * fade((46 - d) / 14) * (t < 0))
     bare = np.maximum(bare, fade((338 - k) / 45) * fade((128 - d) / 32))
 
@@ -133,5 +133,6 @@ def cut(h, lines, step, half):
     return j, i, bare, apron
 
 
-def bank_target(d):
-    return np.interp(d, [8, 14, 29, 45, 69, 110], [6.8, 6.65, 0.55, -0.4, -1.1, 1])
+def bank_target(d, z):
+    upper = z - 0.3 - np.clip((d - 8) / 19, 0, 1) * (z - 0.91)
+    return np.where(d < 27, upper, np.interp(d, [27, 29, 45, 69, 110], [0.61, 0.55, -0.4, -1.1, 1]))

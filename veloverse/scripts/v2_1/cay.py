@@ -274,13 +274,13 @@ class Plan(city.Plan):
             # Broad sitting steps terrace the upper bank. Reeds mark the
             # last half metre, below the line of moored fishing dinghies.
             for i in range(85, end - 15, 6):
-                p, z, yaw = self.station(key, i, -side * 10.9)
-                self.slab(p, 7.03, 6.08, 6.8, 1.4, yaw, "stone")
+                p, z, yaw = self.station(key, i, -side * 8.93)
+                self.slab(p, z + 0.04, 6.10, 2.75, 1.4, yaw, "stone")
                 for j in range(10):
-                    q = p - axes(yaw)[1] * side * (4.08 + 1.4 * j)
-                    self.slab(q, 6.93 - 0.59 * j, 6.14, 1.44, 1.35, yaw, "stone")
+                    q = p - axes(yaw)[1] * side * (2.15 + 1.6 * j)
+                    self.slab(q, z - 0.35 - j * (z - 1.35) / 9, 6.14, 1.64, 1.35, yaw, "stone")
                 if i % 24 == 13:
-                    self.add(city.PROPS + "Bench", p, 7.03, yaw, span=(3.2, 1.1))
+                    self.add(city.PROPS + "Bench", p, z + 0.04, yaw, span=(3.2, 1.1))
                 if i % 42 == 1:
                     q, _, _ = self.station(key, i, -side * 56)
                     if self.ground(q) < -0.48:

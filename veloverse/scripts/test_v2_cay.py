@@ -97,7 +97,7 @@ def test_paint_and_water_at_saddle(survey):
 
 
 def test_schedule_foundations_clearance_and_zones(survey, tmp_path):
-    out, spec, _ = survey
+    out, spec, lines = survey
     (tmp_path / "height.r16").symlink_to((out / "height.r16").resolve())
     plan = cay.write(tmp_path, spec)
     first = [(tmp_path / name).read_bytes() for name in ("cay.json", "Cay.gltf")]
@@ -107,6 +107,20 @@ def test_schedule_foundations_clearance_and_zones(survey, tmp_path):
     for lot in plan.lots:
         city.check_clear(plan.clear, lot)
         assert city.foundation(plan.h, lot) > 1
+    # A level cap along the descending quay can hide the whole channel.
+    # Check the eye-to-water ray over both the terrain and the stone steps.
+    stone = np.array(plan.paving.parts["stone"].positions) / 100
+    for key, side, station in (("CR", -1, 238), ("CR", -1, 340), ("CK", 1, 170)):
+        eye = lines[key][station] + [0, 0, 1.6]
+        _, _, yaw = plan.station(key, station, 0)
+        tangent, normal = city.axes(yaw)
+        across = normal * side
+        d = np.arange(1, 64)
+        assert np.all(terrain.sample(plan.h, eye[:2] + d[:, None] * across) < eye[2] * (1 - d / 63))
+        offset = stone[:, :2] - eye[:2]
+        near = (abs(offset @ tangent) < 5) & (offset @ across > 0)
+        assert near.any()
+        assert np.all(stone[near, 2] < eye[2] * (1 - offset[near] @ across / 63))
     for part in plan.paving.parts.values():
         vertices = np.array(part.positions)[:, :2] / 100
         triangles = vertices[part.indices].reshape(-1, 3, 2)
