@@ -7,6 +7,9 @@ With --suno-only (or when the Freesound folder is absent) it prepares only the S
 and cues. With --only NAME.wav it builds that one bed or one-shot and writes nothing
 else. OC_FAB_AUDIO and OC_AUDIO_OUT move the two folders. The WAVs in
 Veloverse/Content/Audio are gitignored.
+
+The world's recorded sounds (waterfall, animals, harbour, town, Inner Sound) are cut by
+world_sounds.py.
 """
 
 from __future__ import annotations

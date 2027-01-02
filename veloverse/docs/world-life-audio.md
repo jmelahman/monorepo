@@ -22,6 +22,10 @@ Ambience mixer. No level edits or sound-field rebuild are needed.
 
 ## What is available
 
+The chosen cow, goat, sheep and hull recordings, and those for sounds no code plays yet, are
+listed in [audio/world-sounds.md](audio/world-sounds.md) and cut by
+`scripts/world_sounds.py`.
+
 The worktree has only `Content/Audio/CREDITS.txt`, but the prepared WAVs below are present
 in the shared cache's `Veloverse/Content/Audio` (`bash scripts/cache_dir.sh` locates the host
 cache). The raw Freesound library is under that cache's `fab/audio` on the host and
