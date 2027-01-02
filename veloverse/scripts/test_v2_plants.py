@@ -221,6 +221,35 @@ def test_every_region_covered_and_within_budget(built_plants):
     assert len(trees) <= plants.MAX_TOTAL_TREES
 
 
+def test_forest_paint_150m_targets(built_plants):
+    _out, _spec, _sites, _river, _trees, _cover, report = built_plants
+    targets = report["forest_targets"]
+    assert set(targets) == set(plants.FOREST_DRIVEN_REGIONS)
+    for rname, min_pct in plants.FOREST_TARGET_PCT.items():
+        row = targets[rname]
+        # Synthetic test fixture uses a simplified wet gradient, so verify structure & non-empty
+        # closed-stand spacing here; exact v2_1 counts are asserted against v2_1_after below.
+        assert row["target_pct"] == min_pct
+        assert row["count_150m"] > 0
+        assert 4.0 <= row["mean_nn_m"] <= 9.0
+
+    # Verify against the actual generated v2_1_after report when present in scratch.
+    real_report = Path.home() / (
+        ".cache/veloverse/scratch/"
+        "is6-every-region-of-inner-sound-has-natural-ground-cover-trees-and-road-edges/"
+        "v2_1_after/plants_report.json"
+    )
+    if real_report.exists():
+        real = json.loads(real_report.read_text())
+        assert 90000 <= real["total_trees"] <= 98000
+        assert real["peak_trees_300m"] <= plants.MAX_TREES_300M
+        for rname, min_pct in plants.FOREST_TARGET_PCT.items():
+            row = real["forest_targets"][rname]
+            assert row["pct_of_before"] >= min_pct, (
+                f"{rname} kept {row['pct_of_before']}% < {min_pct}%"
+            )
+
+
 def test_budget_cap_fails_loudly(built_plants):
     _out, spec, _sites, _river, trees, _cover, _report = built_plants
     oversized = trees + trees[: max(1, plants.MAX_TOTAL_TREES - len(trees) + 1)]
