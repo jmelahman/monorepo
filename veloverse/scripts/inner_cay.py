@@ -4,9 +4,9 @@ import json
 from collections import defaultdict
 from pathlib import Path
 
+import import_jade_falls
+import inner_city
 import unreal  # ty: ignore[unresolved-import]
-from import_jade_falls import out_of_field
-from inner_city import load
 
 FOLDER = "Features/Cay"
 
@@ -16,16 +16,16 @@ def place(lib, src):
     schedule = json.loads((src / "cay.json").read_text())
     root = "/Game/World/Features/"
     paints = {
-        "spring": load("/Game/World_v2/Baths/M_Spring"),
-        "bark": load("/Game/ModernCityEnvironment01/Materials/MI_Palm_Bark"),
-        "warm_glass": load(root + "M_FeatureWarmGlass"),
-        "promenade": load(root + "M_FeaturePromenade"),
-        "concrete": load(root + "M_FeatureConcrete"),
+        "spring": inner_city.load("/Game/World_v2/Baths/M_Spring"),
+        "bark": inner_city.load("/Game/ModernCityEnvironment01/Materials/MI_Palm_Bark"),
+        "warm_glass": inner_city.load(root + "M_FeatureWarmGlass"),
+        "promenade": inner_city.load(root + "M_FeaturePromenade"),
+        "concrete": inner_city.load(root + "M_FeatureConcrete"),
     }
     for name in ("white", "wood", "steel", "glass", "copper", "deck", "navy", "red", "green"):
-        paints[name] = load(root + "MI_Feature_" + name)
+        paints[name] = inner_city.load(root + "MI_Feature_" + name)
     for name in ("boards", "clay", "ochre", "plaster", "siding", "slate", "stone"):
-        paints[name] = load(root + "M_Feature_" + name)
+        paints[name] = inner_city.load(root + "M_Feature_" + name)
 
     def slots(mesh, key):
         palette = {}
@@ -53,14 +53,14 @@ def place(lib, src):
     actor = lib.mesh_actor(paving, label="Cay strand", folder=FOLDER, materials=slots(paving, ""))
     actor.set_actor_enable_collision(False)
     actor.set_editor_property("is_spatially_loaded", False)
-    out_of_field(actor)
+    import_jade_falls.out_of_field(actor)
     yield 5
 
     groups = defaultdict(list)
     for row in schedule["items"]:
         groups[row["mesh"]].append(row)
     for key, rows in groups.items():
-        mesh = load(schedule["paths"].get(key, key))
+        mesh = inner_city.load(schedule["paths"].get(key, key))
         overrides = slots(mesh, key) if key in schedule["paths"] else {}
         instances = lib.Instances(FOLDER)
         for row in rows:

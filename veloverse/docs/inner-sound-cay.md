@@ -81,3 +81,14 @@ counts, not measured visibility, shadow passes or frame cost. The orchard
 uses reduced DZ oak crowns, not a botanical olive. The tallest palms use
 the scan fronds in stacked crowns; inspect their joins, wind motion and
 distance transitions before accepting the silhouette.
+
+The ecological dress pass receives buffered lot and corridor exclusions
+for the quay, courtyards, jetty, promenade, orchard and spring. It also
+rejects generic plants on the managed sand and fades its Dirt edge out
+with Verge. Otherwise a second pass can repaint a clean terrain export.
+The Jade-distance factor in the coral rule suppresses Sand near a river;
+it is not a reason to change every sheltered shore. On the CK 850–3000 m
+transect the control averaged Grass 250/255 at both 8 m offsets. After
+dress those offsets are Verge 255, Grass and Dirt zero. The tests check
+the base layer sum before independent rounding of the extra dress layers,
+then sample the finished planes every two metres across the strand.
