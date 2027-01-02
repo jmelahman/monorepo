@@ -2,6 +2,7 @@
 // custom turns, the tour and the reverse loop all see exactly the same bore.
 #include "RidePawn.h"
 #include "RideTrack.h"
+#include "InnerCityPaving.h"
 #include "InnerRoadGrass.h"
 #include "Engine/StaticMesh.h"
 #include "LandscapeProxy.h"
@@ -92,6 +93,17 @@ void ARidePawn::BuildVaelCave()
 		{
 			const auto& Turn = Graph->NetTurns[I];
 			Clear(TEXT("turn"), I, Turn.First, Turn.Count, Turn.FromRoad >= Turn.ToRoad);
+		}
+		// The Lakefront's plazas and promenades are meshes over painted grass, which grew through them.
+		for (const auto& R : Veloverse::InnerCityPaving::Rects)
+		{
+			constexpr double Cell = Veloverse::InnerCityPaving::CellCm;
+			UObject* Key = NewObject<UInnerRoadGrassKey>(this);
+			InnerRoadGrassBoxes.Add(Key);
+			// Half a metre more at the sides, for the boulders that lean over the edge.
+			ALandscapeProxy::AddExclusionBox(
+			    Key, FBox(FVector(R.X, R.Y, -50.) * Cell, FVector(R.X + R.W, R.Y + R.D, 50.) * Cell)
+			             .ExpandBy(50.));
 		}
 	}
 	const auto* Road = Graph->NetRoads.FindByPredicate([bInner](const FRideNetRoad& R)

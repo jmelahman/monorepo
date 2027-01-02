@@ -71,6 +71,33 @@ def test_lakefront_repeatable_and_clear(tmp_path):
     assert terrain.sample(plan.h, channel).max() < -2
 
 
+def test_paved_covers_paving_once_and_leaves_the_rest():
+    paving = city.gltf_writer.Mesh()
+    paving.box("concrete", np.array([1000, 1000, 400]), np.array([2000, 1200, 100]))
+    paving.box("asphalt", np.array([1000, 3000, 400]), np.array([600, 600, 100]), 45)
+    cells = [
+        (i, j)
+        for x, y, w, d in city.paved(paving)
+        for i in range(x, x + w)
+        for j in range(y, y + d)
+    ]
+    assert len(cells) == len(set(cells))
+    assert {(i, j) for i, j in cells if j < 9} == {(i, j) for i in range(10) for j in range(2, 8)}
+    # The turned square fills a four by four block but for its corners.
+    block = {(i, j) for i in range(3, 7) for j in range(13, 17)}
+    assert {c for c in cells if c[1] > 9} == block - {(3, 13), (6, 13), (3, 16), (6, 16)}
+
+
+def test_city_paving_header_is_current():
+    if not os.getenv("OC_V2_OUT"):
+        pytest.skip("Set OC_V2_OUT to the isolated make_v2_1 survey")
+    import make_city_paving
+
+    assert make_city_paving.HEADER.read_text() == make_city_paving.text(
+        Path(os.environ["OC_V2_OUT"])
+    ), "run make_city_paving.py"
+
+
 def test_basin_preserves_road_cells_and_hides_bank():
     if not os.getenv("OC_V2_OUT"):
         pytest.skip("Set OC_V2_OUT to the isolated make_v2_1 survey")

@@ -569,6 +569,59 @@ class Plan:
         self.add("lighthouse", quay(234, 102), 2.02, 141)
 
 
+GRASS_CELL = 2  # metres
+
+
+def paved(paving):
+    """Rectangles (x, y, width, depth) in GRASS_CELL cells of world metres, covering the ground
+    under the paving. The landscape's grass types also grow flowers and boulders, and know nothing
+    of a mesh laid on top: the game keeps them out of these (InnerCityPaving.h)."""
+    faces = []
+    for part in paving.parts.values():
+        index = np.array(part.indices).reshape(-1, 3)
+        up = np.array(part.normals)[index].mean(1)[:, 2] > 0.7
+        faces.append(np.array(part.positions)[index[up], :2] / 100)
+    faces = sh.polygons(np.concatenate(faces))
+    ground = sh.union_all(sh.set_precision(faces[sh.area(faces) > 1e-3], 0.01))
+    x0, y0, x1, y1 = np.floor(np.array(ground.bounds) / GRASS_CELL).astype(int)
+    x, y = np.meshgrid(np.arange(x0, x1 + 1), np.arange(y0, y1 + 1))
+    cells = sh.box(*(v * GRASS_CELL for v in (x, y, x + 1, y + 1)))
+    sh.prepare(ground)
+    left = sh.area(sh.intersection(cells, ground)) > GRASS_CELL**2 / 2
+    rects = []
+    for j, i in np.argwhere(left):
+        if not left[j, i]:
+            continue
+        w = d = 1
+        while i + w < left.shape[1] and left[j, i + w]:
+            w += 1
+        while j + d < left.shape[0] and left[j + d, i : i + w].all():
+            d += 1
+        left[j : j + d, i : i + w] = False
+        rects.append((int(x0 + i), int(y0 + j), w, d))
+    return rects
+
+
+def paving_header(rects):
+    rows = "\n".join(f"\t{{{x}, {y}, {w}, {d}}}," for x, y, w, d in rects)
+    return f"""#pragma once
+
+// Made by scripts/make_city_paving.py from the Lakefront's paving (v2_1/city.py). Do not edit.
+// Rectangles the landscape's grass, flowers and boulders keep out of, in cells of CellCm.
+namespace Veloverse::InnerCityPaving
+{{
+inline constexpr float CellCm = {GRASS_CELL * 100}.f;
+struct FRect
+{{
+	short X, Y, W, D;
+}};
+inline constexpr FRect Rects[] = {{
+{rows}
+}};
+}}
+"""
+
+
 def write(out, spec):
     h = (np.fromfile(out / "height.r16", "<u2").reshape(SIZE, SIZE).astype(float) - 32768) * 0.04
     plan = Plan(h, spec)
