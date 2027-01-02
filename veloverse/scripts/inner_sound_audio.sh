@@ -8,7 +8,7 @@ default_mapdef=$repo/Veloverse/Source/Veloverse/Public/MapDef.h
 default_header=$repo/Veloverse/Source/Veloverse/Public/InnerSoundAudio.h
 
 usage() {
-	echo "usage: $0 field [MAP_DEF_H] | recordings [INNER_SOUND_AUDIO_H] | files [MAP_DEF_H] [INNER_SOUND_AUDIO_H] | check-project PROJECT | check-package PKG_CONTENT SRC_CONTENT TAR_LIST [MAP_DEF_H] [INNER_SOUND_AUDIO_H]" >&2
+	echo "usage: $0 field [MAP_DEF_H] | recordings [INNER_SOUND_AUDIO_H] | files [MAP_DEF_H] [INNER_SOUND_AUDIO_H] | check-project PROJECT" >&2
 	exit 2
 }
 
@@ -97,14 +97,15 @@ list_recordings() {
 }
 
 list_files() {
-	local mapdef=$1 header=$2 field dir rec
-	field=$(list_field "$mapdef")
+	local mapdef=$1 header=$2 field dir recs rec
+	field=$(list_field "$mapdef") || exit 1
+	recs=$(list_recordings "$header") || exit 1
 	dir=${field%/*}
 	printf '%s\n' "$field"
 	while IFS= read -r rec; do
 		[ -n "$rec" ] || continue
 		printf '%s/%s\n' "$dir" "$rec"
-	done < <(list_recordings "$header")
+	done <<<"$recs"
 }
 
 mode=${1-}
@@ -134,30 +135,12 @@ check-project)
 		mapdef=$default_mapdef
 		header=$default_header
 	fi
-	files=$(list_files "$mapdef" "$header")
+	files=$(list_files "$mapdef" "$header") || exit 1
 	while IFS= read -r rel; do
 		[ -n "$rel" ] || continue
 		req="$proj/Content/$rel"
 		[ -f "$req" ] || {
 			echo "OC_PKG_INNER_SOUND=1: missing required file $req" >&2
-			exit 1
-		}
-	done <<<"$files"
-	;;
-check-package)
-	[ "$#" -ge 3 ] && [ "$#" -le 5 ] || usage
-	pkg_content=$1 src_content=$2 tar_list=$3
-	mapdef=${4:-$default_mapdef}
-	header=${5:-$default_header}
-	files=$(list_files "$mapdef" "$header")
-	while IFS= read -r rel; do
-		[ -n "$rel" ] || continue
-		cmp -s "$pkg_content/$rel" "$src_content/$rel" || {
-			echo "Content/$rel missing or different" >&2
-			exit 1
-		}
-		grep -q "Content/${rel//./\\.}\$" "$tar_list" || {
-			echo "Content/$rel not in the tarball" >&2
 			exit 1
 		}
 	done <<<"$files"

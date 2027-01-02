@@ -57,6 +57,14 @@ if bash "$helper" field "$bad_map" >/dev/null 2>&1; then
 	fail "accepted MapDef.h without inner_sound SoundField"
 fi
 
+# files mode must also exit non-zero on missing, empty or duplicate headers.
+real_map="$repo/Veloverse/Source/Veloverse/Public/MapDef.h"
+for bad in "$bad_hdr" "$bad_empty" "$tmp/missing_header.h"; do
+	if bash "$helper" files "$real_map" "$bad" >/dev/null 2>&1; then
+		fail "files mode accepted broken header $bad"
+	fi
+done
+
 # 2. Check package.sh and package_snapshot.sh with tiny temp fixtures.
 ue="$tmp/ue"
 proj="$ue/Veloverse"
@@ -108,6 +116,15 @@ base_env=(
 # Complete preview dry-run succeeds.
 env "${base_env[@]}" OC_PKG_INNER_SOUND=1 OC_DRY_RUN=1 bash "$repo/scripts/package.sh" >/dev/null ||
 	fail "package.sh dry-run failed with all Inner Sound audio present"
+
+# check-project must exit non-zero when the project's own InnerSoundAudio.h is broken.
+mkdir -p "$proj/Source/Veloverse/Public"
+cp "$real_map" "$proj/Source/Veloverse/Public/MapDef.h"
+cp "$bad_empty" "$proj/Source/Veloverse/Public/InnerSoundAudio.h"
+if bash "$helper" check-project "$proj" >/dev/null 2>&1; then
+	fail "check-project accepted project with broken InnerSoundAudio.h"
+fi
+rm -rf "$proj/Source/Veloverse"
 
 # Missing field fails both package.sh and package_snapshot.sh when OC_PKG_INNER_SOUND=1.
 mv "$proj/Content/$field" "$tmp/saved_field"

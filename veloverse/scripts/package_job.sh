@@ -330,8 +330,10 @@ rides() {
 		compgen -G "$qa/shots_inner_sound/*.png" >/dev/null || die "no still from inner_sound"
 		grep -a -q "RIDE route All coast of 21:" "$qa/ride_inner_sound.log" ||
 			die "the game didn't load Inner Sound's routes"
-		local inner_count
-		inner_count=$(bash "$here/inner_sound_audio.sh" recordings | wc -l)
+		local inner_recs inner_count
+		inner_recs=$(bash "$here/inner_sound_audio.sh" recordings) ||
+			die "couldn't list Inner Sound recordings"
+		inner_count=$(printf '%s\n' "$inner_recs" | grep -c .)
 		[ "$inner_count" -gt 0 ] || die "couldn't list Inner Sound recordings"
 		grep -a -q "RIDE audio: .*sound_field=yes" "$qa/ride_inner_sound.log" ||
 			die "the game didn't load Inner Sound's sound field"
