@@ -171,6 +171,85 @@ def headland(h, river, roads, step):
     buried = np.where(behind > BACK, 0, (len(wall) - 1 - k) * 2.0)
     hills = np.where((lower > 20) & ((behind > BACK) | (k > len(wall) * 0.6)), hills - buried, -999)
     h[window] = np.maximum(out, hills + pool[2]).reshape(x.shape)
+    raise_upstream_bed(h, river, roads, step)
+    return h
+
+
+def raise_upstream_bed(h, river, roads, step, min_back=1000.0):
+    """Bring the far upstream river bed and banks (> min_back m above the pool) up to the water.
+
+    Grading runs before falls.channel() lifts the upper reach, and terrain.carve() only uses
+    np.minimum, leaving samples 1.09-1.81 km upstream floating 4-17 m above the land. This raises
+    only ground below the carved bed/bank profile beyond min_back, keeping every road, the falls
+    survey, and every river sample within 1 km of the lip untouched.
+    """
+    half = (len(h) - 1) // 2
+    cut = int(np.argmin(np.diff(river[:, 2]))) + 1
+    step_u = np.hypot(*np.diff(river[: cut + 1, :2], axis=0).T)
+    back = np.cumsum(step_u[::-1])[::-1]  # plan metres upstream of the pool
+    far_idx = np.flatnonzero(back > min_back)
+    if not len(far_idx):
+        return h
+    up = river[far_idx]
+    up_back = back[far_idx]
+    reach_m = 125.0
+    lo = np.maximum(0, np.floor((up[:, :2].min(0) - reach_m) / step + half).astype(int))
+    hi = np.minimum(len(h), np.ceil((up[:, :2].max(0) + reach_m) / step + half).astype(int))
+    window = np.s_[lo[1] : hi[1], lo[0] : hi[0]]
+    y, x = np.mgrid[window]
+    xy = np.stack([x, y], -1).reshape(-1, 2)
+    xy = (xy - half) * step
+    ground = h[window].ravel()
+
+    d, i = cKDTree(up[:, :2]).query(xy)
+    near = d < reach_m
+    if not near.any():
+        return h
+    # Check distance to the locked <= 1 km reach so nothing inside 1 km is altered.
+    locked = river[:cut][back <= min_back, :2]
+    locked_d = cKDTree(locked).query(xy[near])[0]
+    t_along = np.clip((up_back[i[near]] - min_back) / 80.0, 0.0, 1.0)
+    t_along = t_along * t_along * (3.0 - 2.0 * t_along)
+    t_locked = np.clip((locked_d - 20.0) / 60.0, 0.0, 1.0)
+    t_locked = t_locked * t_locked * (3.0 - 2.0 * t_locked)
+
+    # Protect every road (nearest road to the floating reach is > 166 m away).
+    line = np.vstack(roads)
+    line = line[
+        (line[:, 0] >= xy[near, 0].min() - 120.0)
+        & (line[:, 0] <= xy[near, 0].max() + 120.0)
+        & (line[:, 1] >= xy[near, 1].min() - 120.0)
+        & (line[:, 1] <= xy[near, 1].max() + 120.0)
+    ]
+    if len(line):
+        rd = cKDTree(line[:, :2]).query(xy[near])[0]
+        road_fade = np.clip((rd - 45.0) / 40.0, 0.0, 1.0)
+        road_fade = road_fade * road_fade * (3.0 - 2.0 * road_fade)
+    else:
+        road_fade = 1.0
+
+    dn = d[near]
+    rz = up[i[near], 2]
+    half_w = up[i[near], 3] * 0.5
+    # Normal carved bed sits ~2.5 m below the water surface (matches terrain.py:434).
+    bank = np.maximum(0.0, dn - half_w - 1.5)
+    bed_target = rz - 2.5
+    # Smooth banks rise gently off the water edge and taper back into the valley floor.
+    bank_rise = np.minimum(bank * 0.45, 5.5) - np.maximum(bank - 18.0, 0.0) * 0.22
+    desired = np.where(dn <= half_w + 1.5, bed_target, rz + 0.4 + bank_rise)
+    # Taper laterally and upstream past the glacier portal (sample 0).
+    t_lat = np.clip((reach_m - dn) / 85.0, 0.0, 1.0)
+    t_lat = t_lat * t_lat * (3.0 - 2.0 * t_lat)
+    # Inside the wetted channel itself keep full bed weight (never leave a floating hole).
+    channel_weight = np.where(dn <= half_w + 1.5, 1.0, t_lat)
+    weight = channel_weight * t_along * t_locked * road_fade
+    # Raise only: never dig higher ground down or create a dry sample inside the channel.
+    desired = np.where(dn <= half_w + 1.5, np.minimum(desired, rz - 2.4), desired)
+    g_near = ground[near]
+    raise_amt = np.maximum(desired - g_near, 0.0) * weight
+    out = ground.copy()
+    out[near] = g_near + raise_amt
+    h[window] = out.reshape(x.shape)
     return h
 
 
