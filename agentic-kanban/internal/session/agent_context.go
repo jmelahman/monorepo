@@ -98,17 +98,26 @@ func (m *Manager) workerAgentContext(ctx context.Context, sess *db.Session, id s
 		return sb, cmd, nil
 	}
 	var fb *board.Board
-	if b, err := m.boardForSession(ctx, sess); err == nil && b.Kind == "" && b.RepoPath != "" {
-		root := filepath.Join(b.RepoPath, filepath.FromSlash(b.ProjectDir))
-		if fs, err := board.Open(root); err == nil {
-			if current, err := fs.Board(); err == nil {
-				fb = &current
+	var repoPath string
+	if b, err := m.boardForSession(ctx, sess); err == nil && b != nil {
+		if paths := ResolvePaths(b, sess); paths.HasRepo {
+			repoPath = paths.RepoPath
+		}
+		if b.Kind == "" && b.RepoPath != "" {
+			root := filepath.Join(b.RepoPath, filepath.FromSlash(b.ProjectDir))
+			if fs, err := board.Open(root); err == nil {
+				if current, err := fs.Board(); err == nil {
+					fb = &current
+				}
 			}
 		}
 	}
 	limits := fb.Limits()
 	if id == "claude" {
 		cmd = append(append(slices.Clone(cmd[:1]), "--autocompact", strconv.Itoa(limits.AutocompactTokens)), cmd[1:]...)
+		// Only worker launches pass through workerAgentContext; directors and
+		// staff call ConfigureAgent directly and keep their existing flags.
+		cmd = harness.ClaudeMCPCommand(cmd, dir, repoPath, sb.Spec.StateHome, sb.Spec.Env, sb.Spec.Direct)
 	}
 	return ConfigureAgentWithModel(sb, id, cmd, dir, limits, sess.Model)
 }

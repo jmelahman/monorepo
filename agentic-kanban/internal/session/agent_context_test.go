@@ -1,6 +1,8 @@
 package session
 
 import (
+	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/jmelahman/kanban/internal/board"
+	"github.com/jmelahman/kanban/internal/db"
 	"github.com/jmelahman/kanban/internal/harness"
 	"github.com/jmelahman/kanban/internal/sandbox"
 )
@@ -122,5 +125,122 @@ func TestRestrictedConfigureAgentUsesDedicatedCodexHome(t *testing.T) {
 	joined = strings.Join(cmd, "\x00")
 	if strings.Contains(joined, "hostleak") || strings.Contains(joined, "restrictedonly") {
 		t.Fatalf("outside-home sandbox CODEX_HOME should be unavailable, got %q", cmd)
+	}
+}
+
+func TestWorkerAgentContextClaudeMCP(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cfgDir := filepath.Join(home, ".claude")
+	if err := os.MkdirAll(cfgDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	repo := filepath.Join(t.TempDir(), "repo")
+	worktree := filepath.Join(t.TempDir(), "wt")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(worktree, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeJSON := func(path string, v any) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	store, err := db.Open(filepath.Join(t.TempDir(), "kanban.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	b := &db.Board{Name: "MCP", Slug: "mcp", RepoPath: repo, BaseBranch: "main"}
+	if err := store.CreateBoard(context.Background(), b); err != nil {
+		t.Fatal(err)
+	}
+	cols, err := store.ListColumns(context.Background(), b.ID)
+	if err != nil || len(cols) == 0 {
+		t.Fatalf("ListColumns: %v", err)
+	}
+	tk := &db.Ticket{BoardID: b.ID, ColumnID: cols[0].ID, Title: "test", Slug: "test", Position: 1}
+	if err := store.CreateTicket(context.Background(), tk); err != nil {
+		t.Fatal(err)
+	}
+	sess := &db.Session{
+		TicketID:     tk.ID,
+		WorktreePath: worktree,
+		BranchName:   "kanban/mcp/test",
+		Status:       db.SessionStatusIdle,
+	}
+	if err := store.UpsertSession(context.Background(), sess); err != nil {
+		t.Fatal(err)
+	}
+	sbID := "sbx-claude-mcp"
+	sess.ContainerID = &sbID
+	sb := &sandbox.Sandbox{
+		ID: sbID,
+		Spec: sandbox.Spec{
+			Dir: worktree,
+			Env: map[string]string{"CLAUDE_CONFIG_DIR": cfgDir},
+		},
+	}
+	m := &Manager{store: store, sandboxes: map[int64]*sandbox.Sandbox{sess.ID: sb}}
+
+	// 1. No .mcp.json: no --settings flag.
+	_, cmd, err := m.workerAgentContext(context.Background(), sess, "claude", []string{"claude"}, worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(cmd, "--settings") {
+		t.Fatalf("unexpected --settings with no .mcp.json: %q", cmd)
+	}
+
+	// 2. Unapproved and approved servers: only unapproved is disabled, and
+	// ConfigureAgent (used by director/staff) stays unchanged.
+	writeJSON(filepath.Join(worktree, ".mcp.json"), map[string]any{
+		"mcpServers": map[string]any{
+			"approved":   map[string]any{"command": "true"},
+			"unapproved": map[string]any{"command": "true"},
+		},
+	})
+	writeJSON(filepath.Join(cfgDir, ".claude.json"), map[string]any{
+		"projects": map[string]any{
+			repo: map[string]any{"enabledMcpjsonServers": []string{"approved"}},
+		},
+	})
+
+	_, cmd, err = m.workerAgentContext(context.Background(), sess, "claude", []string{"claude"}, worktree)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := slices.Index(cmd, "--settings")
+	if idx < 0 || idx+1 >= len(cmd) {
+		t.Fatalf("missing --settings in worker cmd: %q", cmd)
+	}
+	var got struct {
+		Disabled []string `json:"disabledMcpjsonServers"`
+	}
+	if err := json.Unmarshal([]byte(cmd[idx+1]), &got); err != nil {
+		t.Fatalf("invalid --settings %q: %v", cmd[idx+1], err)
+	}
+	if !slices.Equal(got.Disabled, []string{"unapproved"}) {
+		t.Fatalf("disabledMcpjsonServers = %q, want [unapproved]", got.Disabled)
+	}
+
+	_, dirCmd, err := ConfigureAgent(sb, "claude", []string{"claude"}, worktree, board.Director{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(dirCmd, "--settings") {
+		t.Fatalf("ConfigureAgent should not inject --settings for directors/staff: %q", dirCmd)
 	}
 }

@@ -37,6 +37,17 @@ the worktree.
   without a setup step. On NixOS a uvx-downloaded Linux binary such as ruff
   still cannot start: use the devShell's Nix-native `ruff` command rather
   than `uvx ruff`.
+- **No startup pause on unapproved `.mcp.json` servers (Claude Code).**
+  Claude worker launches read `.mcp.json` (in the launch directory and its
+  ancestors) and pass `--settings '{"disabledMcpjsonServers":[...]}'` for any
+  server the user has not already approved for that project — matching
+  "Continue without using this MCP server" for that session only. Servers
+  already approved in user settings, `.claude/settings.json`,
+  `.claude/settings.local.json`, or `.claude.json` (keyed by the main git
+  checkout for worktrees) stay usable; `~/.claude.json`,
+  `~/.claude/settings.json`, and `.mcp.json` are never modified, and
+  `enableAllProjectMcpServers` is never turned on. Director and staff launches
+  keep their existing flags.
 - **Installed `node_modules`.** Each tracked `package.json`'s ignored
   `node_modules` is linked to that worktree's store under
   `~/.bun/install/kanban-node-modules/<worktree-hash>`. On session start the
