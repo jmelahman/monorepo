@@ -28,5 +28,6 @@
       # WayVR only draws the skybox with passthrough off.
       use_skybox = true;
       use_passthrough = false;
+      grid_opacity = 0.0; # Hide the floor grid.
     };
 }
