@@ -23,5 +23,10 @@
       capture_method = "ScreenCopyCpu";
       # Match Amber's resized desktop overlay (2.2 / WayVR's 1.5 base screen scale).
       default_overlay_scale = 1.47;
+      # Relative to ~/.config/wayvr; the file itself is not managed here.
+      skybox_texture = "sky.dds";
+      # WayVR only draws the skybox with passthrough off.
+      use_skybox = true;
+      use_passthrough = false;
     };
 }
