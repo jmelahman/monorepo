@@ -1047,6 +1047,10 @@ def generate_trees(
     all_trees = _filter_all_clearances(
         all_trees, spec, sites, jade_tree, jade, extra_exclusions, city_polys
     )
+    if all_trees and "Verge" in grids:
+        xy = np.array([row[1:3] for row in all_trees]) / 100
+        dry = sample(grids["Verge"], xy)
+        all_trees = [row for row, w in zip(all_trees, dry, strict=True) if not w]
     # Deterministic visibility + patch pruning for 300 m peak cap (no straight ribbon cuts).
     all_trees = _prune_unseen_for_budget(all_trees, spec, road_tree, vis_grid, vis_stride)
     validate_budget(all_trees, spec)
@@ -1439,6 +1443,9 @@ def generate_ground_cover(
     cats = np.array([it["cat"] for it in items])
     min_rd = np.where(cats == "cay_oasis", ROAD_HALF + 2.8, ROAD_HALF + 0.55)
     keep = rd > min_rd
+    if "Verge" in grids:
+        # Managed sand has its own surveyed palms, marram and wet margins.
+        keep &= sample(grids["Verge"], xy) == 0
     keep &= _crater_distance_world(xy) > 2.5
     keep &= _build_exclusion_mask(xy, extra_exclusions)
     if city_polys:
@@ -1619,6 +1626,8 @@ def refine_layers(
     edge_band = smooth((t_end - dists[hit]) / np.maximum(t_end - g_end + 0.8, 0.6))
     edge_band *= 1.0 - smooth((data["Snow"][rows[hit], cols[hit]] - 120.0) / 80.0)
     edge_band *= 1.0 - smooth((data["Sand"][rows[hit], cols[hit]] - 120.0) / 70.0)
+    if "Verge" in data:
+        edge_band *= 1.0 - data["Verge"][rows[hit], cols[hit]] / 255.0
     dirt = np.zeros((SIZE, SIZE), dtype=np.float32)
     dirt[rows[hit], cols[hit]] = np.clip(edge_band, 0.0, 0.9) * 255.0
 

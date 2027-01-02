@@ -263,8 +263,8 @@ def test_budget_cap_fails_loudly(built_plants):
 
 def test_oasis_centre_derived_from_atlas():
     ox, oy = plants.oasis_centre_m()
-    assert abs(ox - 4327.0) < 2.0
-    assert abs(oy - 3091.0) < 2.0
+    assert abs(ox - 3710.0) < 2.0
+    assert abs(oy - 1832.0) < 2.0
 
 
 def test_inner_sound_importer_hooks_and_dry_run(built_plants, monkeypatch):

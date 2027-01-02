@@ -179,11 +179,11 @@ def main(out: Path):
     spec, sites = read("routes"), read("placements")
     bridges(out, spec, sites)
     city.write(out, spec)
-    cay.write(out, spec)
+    strand = cay.write(out, spec)
     jade = np.array(read("jade")["samples"])
     water(out, jade)
     shore_map(out, jade)
-    scatter(out, spec, sites, jade)
+    scatter(out, spec, sites, jade, exclusions=strand.exclusions())
     update_rides(info, spec)
     for name, data in [("ride_routes", spec), ("ride_info", info), ("sites", sites)]:
         (out / f"{name}.json").write_text(json.dumps(data, separators=(",", ":")))

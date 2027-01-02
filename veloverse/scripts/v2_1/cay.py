@@ -5,6 +5,7 @@ import math
 
 import numpy as np
 import rock_seat
+import shapely
 from make_features import _lay_slabs
 from v2_1 import city, shore
 from v2_1.city import axes, footprint, foundation
@@ -26,6 +27,24 @@ RUSH = "/Game/Megascans/shared/toad_rush/SM_toad_rush_Var"
 
 
 class Plan(city.Plan):
+    def exclusions(self):
+        """Managed planting beds and hardscape in world metres for plants.scatter."""
+        # Keep the entire frontage clear, including passages between the houses.
+        # The smaller strip follows the piled walk over both tidal passes.
+        zones = [lot.buffer(12) for lot in self.lots]
+        for key, start, end, width in (
+            ("CR", 0, 415, 45),
+            ("CK", 0, 250, 45),
+            ("CK", 238, 3361, 18),
+            ("CK", 850, 1453, 36),
+            ("KD", 250, 340, 47),
+            ("DK", -340, -250, 47),
+        ):
+            path = self.lines[key][start:end, :2] + self.origin
+            zones.append(shapely.LineString(path).buffer(width))
+        zones.append(shapely.Point(shore.WELL).buffer(96))
+        return zones
+
     def ground(self, xy):
         # Use the triangulated surface for shallow roots, seats and pool lip.
         return float(rock_seat.surface(self.h, STEP, *(xy + self.origin)))

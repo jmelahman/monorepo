@@ -80,18 +80,25 @@ def test_paint_and_water_at_saddle(survey):
         np.fromfile(out / "height.r16", "<u2").reshape(terrain.SIZE, terrain.SIZE).astype(float)
         - 32768
     ) * 0.04
-    layers = json.loads((out / "info.json").read_text())["layers"]
-    assert np.all(sum(plane(k).astype("u2") for k in layers) == 255)
+    info = json.loads((out / "info.json").read_text())
+    base = Path("base_layers") if "extra_layers" in info else Path()
+    assert np.all(sum(plane(base / k).astype("u2") for k in info["layers"]) == 255)
     for key in ("CR", "CK", "DK", "KD"):
         p = lines[key][:, :2]
         normal = np.gradient(p, axis=0)[:, ::-1] * [-1, 1]
         for side in (-1, 1):
             assert terrain.sample(plane("Verge"), p + side * 4 * normal).min() == 255
             if key == "CK":
-                run = slice(850, 3000, 10)
+                run = slice(850, 3000)
                 # Even through the village there is water within 85 m.
                 assert terrain.sample(h, p[run] + side * 85 * normal[run]).max() < 0
                 assert terrain.sample(plane("Verge"), p[run] + side * 21 * normal[run]).min() == 255
+                # Check the whole dressed cross-section for green seams, not
+                # just the terrain stage or a handful of shoulder probes.
+                for layer in ["Grass", "Forest", *info.get("extra_layers", [])]:
+                    for depth in range(0, 25, 2):
+                        xy = p[run] + side * depth * normal[run]
+                        assert not terrain.sample(plane(layer), xy).any()
     assert terrain.sample(h, shore.WELL[None, :])[0] < shore.LEVEL - 1
     assert terrain.sample(plane("Verge"), np.array([[4327, 3091]]))[0] == 255
 
@@ -104,9 +111,22 @@ def test_schedule_foundations_clearance_and_zones(survey, tmp_path):
     cay.write(tmp_path, spec)
     assert first == [(tmp_path / name).read_bytes() for name in ("cay.json", "Cay.gltf")]
     assert len(plan.lots) >= 40
+    exclusion = sh.STRtree(plan.exclusions())
     for lot in plan.lots:
+        assert exclusion.query(lot, predicate="within").size
         city.check_clear(plan.clear, lot)
         assert city.foundation(plan.h, lot) > 1
+    for key, station in (("CR", 200), ("CK", 610), ("CK", 1140), ("CK", 3240)):
+        xy, _, _ = plan.station(key, station, 4.5)
+        assert exclusion.query(sh.Point(xy + plan.origin), predicate="within").size
+    if (out / "ground_cover.json").exists():
+        cover = json.loads((out / "ground_cover.json").read_text())
+        trees = json.loads((out / "trees.json").read_text())
+        for rows in ([r["xyz_cm"][:2] for r in cover], [r[1:3] for r in trees]):
+            xy = np.array(rows) / 100
+            assert not exclusion.query(sh.points(xy), predicate="intersects").size
+            verge = np.memmap(out / "Verge.r8", dtype="u1", mode="r", shape=plan.h.shape)
+            assert not terrain.sample(verge, xy).any()
     # A level cap along the descending quay can hide the whole channel.
     # Check the eye-to-water ray over both the terrain and the stone steps.
     stone = np.array(plan.paving.parts["stone"].positions) / 100
