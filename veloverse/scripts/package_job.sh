@@ -218,6 +218,15 @@ contents() {
 				die "Content/Menu/$f missing or different"
 			grep -q "Content/Menu/$f\$" "$qa/tarball.txt" || die "$f not in the tarball"
 		done
+		local inner_audio inner_rel inner_count=0
+		inner_audio=$(bash "$here/inner_sound_audio.sh" files) ||
+			die "couldn't list Inner Sound audio files"
+		for inner_rel in $inner_audio; do
+			cmp -s "$pkg/Veloverse/Content/$inner_rel" "$ue/Veloverse/Content/$inner_rel" ||
+				die "Content/$inner_rel missing or different"
+			grep -q "Content/${inner_rel//./\\.}\$" "$qa/tarball.txt" || die "Content/$inner_rel not in the tarball"
+			inner_count=$((inner_count + 1))
+		done
 		for f in pakchunk11-Linux.pak pakchunk11-Linux.ucas pakchunk11-Linux.utoc; do
 			[ -s "$pkg/Veloverse/Content/Paks/$f" ] || die "$f missing from package"
 			grep -q "Content/Paks/$f\$" "$qa/tarball.txt" || die "$f not in the tarball"
@@ -226,7 +235,7 @@ contents() {
 			awk -F, -v pat="$f" 'index($0, pat) && index($0, "pakchunk11") { found = 1 } END { exit !found }' \
 				"$qa/containers.csv" || die "$f missing from pakchunk11"
 		done
-		say "contents: Inner Sound menu files and pakchunk11 assets present"
+		say "contents: Inner Sound menu files, $inner_count loose audio files, and pakchunk11 assets present"
 	fi
 }
 
@@ -321,7 +330,14 @@ rides() {
 		compgen -G "$qa/shots_inner_sound/*.png" >/dev/null || die "no still from inner_sound"
 		grep -a -q "RIDE route All coast of 21:" "$qa/ride_inner_sound.log" ||
 			die "the game didn't load Inner Sound's routes"
-		say "smoke: stills at inner_sound"
+		local inner_count
+		inner_count=$(bash "$here/inner_sound_audio.sh" recordings | wc -l)
+		[ "$inner_count" -gt 0 ] || die "couldn't list Inner Sound recordings"
+		grep -a -q "RIDE audio: .*sound_field=yes" "$qa/ride_inner_sound.log" ||
+			die "the game didn't load Inner Sound's sound field"
+		grep -a -q "RIDE inner: loaded ${inner_count}/${inner_count} recordings" "$qa/ride_inner_sound.log" ||
+			die "the game didn't load all $inner_count Inner Sound recordings"
+		say "smoke: stills at inner_sound ($inner_count/$inner_count recordings, sound field loaded)"
 	fi
 }
 

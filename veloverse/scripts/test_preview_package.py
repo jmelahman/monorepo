@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import pathlib
+import re
 import shlex
 import subprocess
 import sys
@@ -13,6 +14,10 @@ import pytest
 SCRIPTS = pathlib.Path(__file__).resolve().parent
 REPO = SCRIPTS.parent
 REAL_DEFAULT_GAME_INI = REPO / "Veloverse" / "Config" / "DefaultGame.ini"
+REAL_INNER_SOUND_HEADER = (
+    REPO / "Veloverse" / "Source" / "Veloverse" / "Public" / "InnerSoundAudio.h"
+)
+REAL_MAP_DEF_HEADER = REPO / "Veloverse" / "Source" / "Veloverse" / "Public" / "MapDef.h"
 
 sys.path.insert(0, str(SCRIPTS))
 import make_sound_field  # noqa: E402
@@ -32,16 +37,40 @@ def _make_world_fixture(ue: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
     return src, field
 
 
-def _add_inner_sound_files(proj: pathlib.Path) -> None:
+def _inner_sound_audio_files() -> tuple[str, list[str]]:
+    mapdef = REAL_MAP_DEF_HEADER.read_text(encoding="utf-8")
+    entry = re.search(r'"inner_sound",(.*?)^\s*\},?$', mapdef, re.S | re.M)
+    assert entry, "missing inner_sound entry in MapDef.h"
+    field_match = re.search(r'"([^"]+\.bin)"', entry.group(1))
+    assert field_match, "missing SoundField .bin in MapDef.h inner_sound entry"
+    field = field_match.group(1)
+    audio_dir = field.rsplit("/", 1)[0]
+
+    hdr = REAL_INNER_SOUND_HEADER.read_text(encoding="utf-8")
+    loops_block = re.search(r"Loops\{\{(.*?)\}\};", hdr, re.S)
+    calls_block = re.search(r"CallNames\{(.*?)\};", hdr, re.S)
+    assert loops_block and calls_block, "missing Loops or CallNames in InnerSoundAudio.h"
+    loops = re.findall(r'\{"([A-Za-z0-9_]+)"', loops_block.group(1))
+    calls = re.findall(r'"([A-Za-z0-9_]+)"', calls_block.group(1))
+    stems = [*loops, *calls]
+    assert stems and len(stems) == len(set(stems))
+    return field, [f"{audio_dir}/{stem}.wav" for stem in stems]
+
+
+def _add_inner_sound_files(proj: pathlib.Path) -> tuple[str, list[str]]:
+    field, recordings = _inner_sound_audio_files()
     for rel in (
         "Content/World_v2/L_World_v2.umap",
         "Content/World_v2/Ride/DA_RideTrack.uasset",
         "Content/Menu/inner_sound.json",
         "Content/Menu/inner_sound.jpg",
+        f"Content/{field}",
+        *(f"Content/{rec}" for rec in recordings),
     ):
         fp = proj / rel
         fp.parent.mkdir(parents=True, exist_ok=True)
         fp.write_bytes(b"data")
+    return field, recordings
 
 
 def _make_stub_engine(
@@ -135,7 +164,7 @@ def test_package_sh_dry_run_and_normal_vs_preview(tmp_path):
     base_text = REAL_DEFAULT_GAME_INI.read_text(encoding="utf-8")
     tracked_ini.write_text(base_text, encoding="utf-8")
     (proj / "Config" / "DefaultGame.ini").symlink_to(tracked_ini)
-    _add_inner_sound_files(proj)
+    field, recordings = _add_inner_sound_files(proj)
 
     marker = tmp_path / "uat_ran"
     captured_ini = tmp_path / "captured.ini"
@@ -206,6 +235,44 @@ def test_package_sh_dry_run_and_normal_vs_preview(tmp_path):
     assert not marker.exists()
     assert (out_dir / "keep").exists()
 
+    # Missing Inner Sound field or recording fails package.sh even on dry run.
+    field_path = proj / "Content" / field
+    field_path.unlink()
+    miss_field = subprocess.run(
+        ["bash", str(SCRIPTS / "package.sh")],
+        env={**base_env, "OC_DRY_RUN": "1", "OC_PKG_INNER_SOUND": "1"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert miss_field.returncode != 0
+    assert "inner_sound_field.bin" in miss_field.stderr
+
+    # Normal dry run still succeeds without Inner Sound audio.
+    dry_no_audio = subprocess.run(
+        ["bash", str(SCRIPTS / "package.sh")],
+        env={**base_env, "OC_DRY_RUN": "1"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert dry_no_audio.returncode == 0, dry_no_audio.stdout + dry_no_audio.stderr
+
+    field_path.write_bytes(b"data")
+    for missing_rel in (recordings[0], recordings[-1]):
+        rec_path = proj / "Content" / missing_rel
+        rec_path.unlink()
+        miss_rec = subprocess.run(
+            ["bash", str(SCRIPTS / "package.sh")],
+            env={**base_env, "OC_DRY_RUN": "1", "OC_PKG_INNER_SOUND": "1"},
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert miss_rec.returncode != 0
+        assert pathlib.Path(missing_rel).name in miss_rec.stderr
+        rec_path.write_bytes(b"data")
+
     # Invalid value rejected.
     bad = subprocess.run(
         ["bash", str(SCRIPTS / "package.sh")],
@@ -225,7 +292,7 @@ def test_package_snapshot_patches_only_snapshot_copy(tmp_path):
     (proj / "Veloverse.uproject").write_text("{}", encoding="utf-8")
     (proj / "Config").mkdir(parents=True, exist_ok=True)
     (proj / "Config" / "DefaultGame.ini").symlink_to(REAL_DEFAULT_GAME_INI)
-    _add_inner_sound_files(proj)
+    field, recordings = _add_inner_sound_files(proj)
 
     marker = tmp_path / "uat_ran"
     captured_ini = tmp_path / "captured.ini"
@@ -266,6 +333,44 @@ def test_package_snapshot_patches_only_snapshot_copy(tmp_path):
 
     # Restore and run snapshot-only preview; snapshot copy gets preview ini, repo stays untouched.
     missing_jpg.write_bytes(b"data")
+    field_path = proj / "Content" / field
+    field_path.unlink()
+    miss_field = subprocess.run(
+        ["bash", str(SCRIPTS / "package_snapshot.sh")],
+        env={**env, "OC_PKG_NAME": "preview_miss_field"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert miss_field.returncode != 0
+    assert "inner_sound_field.bin" in miss_field.stderr
+    assert REAL_DEFAULT_GAME_INI.read_text(encoding="utf-8") == base_text
+    field_path.write_bytes(b"data")
+
+    rec_path = proj / "Content" / recordings[0]
+    rec_path.unlink()
+    miss_rec = subprocess.run(
+        ["bash", str(SCRIPTS / "package_snapshot.sh")],
+        env={**env, "OC_PKG_NAME": "preview_miss_rec"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert miss_rec.returncode != 0
+    assert pathlib.Path(recordings[0]).name in miss_rec.stderr
+    assert REAL_DEFAULT_GAME_INI.read_text(encoding="utf-8") == base_text
+
+    # Normal snapshot still succeeds without Inner Sound audio.
+    norm_no_audio = subprocess.run(
+        ["bash", str(SCRIPTS / "package_snapshot.sh")],
+        env={**env, "OC_PKG_NAME": "normal_no_audio", "OC_PKG_INNER_SOUND": "0"},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert norm_no_audio.returncode == 0, norm_no_audio.stdout + norm_no_audio.stderr
+    rec_path.write_bytes(b"data")
+
     ok = subprocess.run(
         ["bash", str(SCRIPTS / "package_snapshot.sh")],
         env=env,
@@ -292,3 +397,17 @@ def test_package_snapshot_patches_only_snapshot_copy(tmp_path):
     norm_ini = ue / "snap" / "normal_test" / "Veloverse" / "Config" / "DefaultGame.ini"
     assert norm_ini.read_text(encoding="utf-8") == base_text
     assert not preview_game_ini.is_preview_ini(norm_ini.read_text(encoding="utf-8"))[0]
+
+
+def test_inner_sound_audio_helper_matches_headers():
+    field, recordings = _inner_sound_audio_files()
+    assert field == "Audio/inner_sound_field.bin"
+    assert len(recordings) == 28
+    out = subprocess.run(
+        ["bash", str(SCRIPTS / "inner_sound_audio.sh"), "files"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=15,
+    )
+    assert out.stdout.splitlines() == [field, *recordings]

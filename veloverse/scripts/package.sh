@@ -41,6 +41,7 @@ if [ "$inner_sound" = 1 ]; then
 			exit 1
 		}
 	done
+	bash "$here/inner_sound_audio.sh" check-project "$proj" || exit 1
 fi
 archive=()
 if [ -z "${OC_PKG_STAGE_ONLY:-}" ]; then

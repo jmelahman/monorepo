@@ -87,6 +87,7 @@ if [ "$inner_sound" = 1 ]; then
 			exit 1
 		}
 	done
+	bash "$here/inner_sound_audio.sh" check-project "$snap" || exit 1
 	python3 "$here/preview_game_ini.py" --write "$snap/Config/DefaultGame.ini"
 fi
 bash "$here/chart_content.sh" copy "$repo/Veloverse/Content/Charts" "$snap/Content/Charts"
