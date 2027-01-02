@@ -180,6 +180,48 @@ func TestSendOverClaudeSuggestion(t *testing.T) {
 	waitTyped(t, typed, pasted("carry on"))
 }
 
+// Captured agy 1.5.29 busy screens queue messages instead of being refused as
+// open dialogs, while a real captured agy permission prompt is still refused.
+func TestSendCapturedAgyScreens(t *testing.T) {
+	for _, tc := range []struct {
+		name, file, status string
+		wantCode           int
+		wantDelivery       string
+	}{
+		{"running command with background task", "../session/testdata/agy-running-command-with-bg-task.raw", db.SessionStatusWorking, http.StatusOK, session.DeliveryQueued},
+		{"running turn with bare composer", "../session/testdata/agy-running-turn-bare-prompt.raw", db.SessionStatusWorking, http.StatusOK, session.DeliveryQueued},
+		{"run command permission prompt", "../session/testdata/agy-run-command-prompt.raw", db.SessionStatusWorking, http.StatusConflict, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture, err := filepath.Abs(tc.file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			e := newEnv(t)
+			screen := `? for shortcuts\033[2J\033[H'; cat "` + fixture + `"; printf '`
+			sess, typed := startTUI(t, e, "agy", tc.status, screen, "")
+			code, report, body := sendTo(t, e, sess.ID, "carry on", false)
+			if code != tc.wantCode {
+				t.Fatalf("send = %d %s, want %d", code, body, tc.wantCode)
+			}
+			if tc.wantCode == http.StatusOK {
+				if report.Delivery != tc.wantDelivery {
+					t.Fatalf("delivery = %q, want %q (%s)", report.Delivery, tc.wantDelivery, body)
+				}
+				waitTyped(t, typed, pasted("carry on"))
+				return
+			}
+			if !strings.Contains(body, "permission prompt") || !strings.Contains(body, "--answer") {
+				t.Fatalf("refusal = %s, want permission prompt refusal", body)
+			}
+			time.Sleep(200 * time.Millisecond)
+			if got := typed(); got != "" {
+				t.Fatalf("typed %q into the dialog", got)
+			}
+		})
+	}
+}
+
 // --answer answers the prompt, and a message held for it follows once it
 // closes.
 func TestSendAnswerThenHeldMessage(t *testing.T) {

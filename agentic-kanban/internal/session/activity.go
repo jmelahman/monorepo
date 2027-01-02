@@ -224,9 +224,6 @@ const (
 	// a prompt. Escape sequences split a TUI's footer into many short pieces:
 	// agy's "Run this command?" sits 14 pieces above the bottom of its screen.
 	promptTailLines = 20
-	// agyFooterLines bounds the fallback search when no prompt line anchors
-	// the live footer, so old scrollback frames can't keep a worker working.
-	agyFooterLines = 5
 	// renderedPromptLines bounds the rendered screen lines searched for an
 	// idle prompt or busy status: enough to include OpenCode's input box
 	// above its footer and Codex's status line above its prompt, but not old

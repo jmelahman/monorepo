@@ -112,6 +112,7 @@ func dialogShown(harnessID string, lines []string) bool {
 	if harnessID == "codex" {
 		return codexPromptBlocked(lines[:min(len(lines), promptTailLines)])
 	}
+	full := lines
 	ready := -1
 	switch harnessID {
 	case "claude", "agy":
@@ -129,11 +130,65 @@ func dialogShown(harnessID string, lines []string) bool {
 	switch {
 	case harnessID == "opencode":
 		footer = dismissFooterRe
-	case harnessID == "agy" && slices.ContainsFunc(lines[:min(len(lines), agyFooterLines)], hasSpinner):
-		// agy shows "esc to cancel" over a running turn too.
+	case harnessID == "agy" && agyTurnSpinnerShown(full):
+		// agy shows "esc to cancel" over a running turn too, with its spinner
+		// above the composer box (and any background-task box below it).
 		return false
 	}
 	return slices.ContainsFunc(lines[:min(len(lines), renderedPromptLines)], footer.MatchString)
+}
+
+// agyTurnSpinnerShown reports whether an agy screen has a live turn spinner
+// immediately above its composer box (and any background-task box between the
+// composer and the "esc to cancel" footer). It scans the un-truncated screen so
+// a bare ">" composer does not hide the spinner, and stops at the first line
+// that is not agy bottom chrome so a spinner in scrollback or a dialog cannot
+// mask a real prompt.
+func agyTurnSpinnerShown(lines []string) bool {
+	if len(lines) == 0 || !cancelFooterRe.MatchString(lines[0]) {
+		return false
+	}
+	sawRule := false
+	for _, l := range lines[1:] {
+		if isPureBoxDrawingLine(l) {
+			sawRule = true
+			continue
+		}
+		if agyTaskStatusLineRe.MatchString(l) {
+			if sawRule {
+				continue
+			}
+			return false
+		}
+		if sawRule && isAgyEmptyOrPlaceholderLine(l) {
+			continue
+		}
+		return hasSpinner(l)
+	}
+	return false
+}
+
+// isAgyEmptyOrPlaceholderLine reports whether line is agy's empty composer
+// prompt or an idle/mode placeholder, never a dialog option such as
+// "> 1. Yes, run command".
+func isAgyEmptyOrPlaceholderLine(line string) bool {
+	if line == ">" || line == "❯" {
+		return true
+	}
+	after, ok := strings.CutPrefix(line, "> ")
+	if !ok {
+		return false
+	}
+	lower := strings.ToLower(strings.TrimSpace(after))
+	if lower == "" || strings.HasSuffix(lower, "(shift+tab to cycle)") {
+		return true
+	}
+	for _, pat := range readyPromptMarkers {
+		if strings.HasPrefix(lower, pat) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasSpinner(line string) bool {
@@ -152,7 +207,7 @@ func busyShown(harnessID string, lines []string) bool {
 	case "agy":
 		// Matches ClassifyActivitySize: running background tasks or a spinner
 		// outrank a stale awaiting_perm once no dialog is on screen.
-		return agyBackgroundTasksInLines(lines)
+		return agyBackgroundTasksInLines(lines) || agyTurnSpinnerShown(lines)
 	}
 	return false
 }
