@@ -2,7 +2,10 @@ package harness
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,9 +13,15 @@ import (
 	"syscall"
 )
 
-// maxMCPConfigBytes caps reads of .mcp.json and Claude settings files so a
-// malformed or unexpectedly large file cannot stall worker startup.
-const maxMCPConfigBytes = 1 << 20
+const (
+	// maxMCPConfigBytes caps reads of repo/worktree .mcp.json and .claude
+	// settings files so a malformed or unexpectedly large file cannot stall
+	// worker startup.
+	maxMCPConfigBytes = 1 << 20
+	// maxClaudeUserConfigBytes caps reads of the user's own .claude.json and
+	// settings.json. Real .claude.json files routinely exceed 1 MiB.
+	maxClaudeUserConfigBytes = 64 << 20
+)
 
 // ClaudeMCPCommand returns cmd with a per-session --settings override that
 // disables any .mcp.json servers not already approved for the project, matching
@@ -128,28 +137,28 @@ func claudeUnapprovedMCPServers(workDir, projectRoot, userSettings, userConfig s
 	// Lowest to highest precedence matching Claude Code 2.1.354:
 	// 1. User settings.json (may be a symlink into /nix/store on NixOS).
 	if userSettings != "" {
-		if a, ok := readClaudeMCPApproval(userSettings, false); ok {
+		if a, ok := readClaudeMCPApproval(userSettings, false, maxClaudeUserConfigBytes); ok {
 			apply(a)
 		}
 	}
 	// 2. Project .claude/settings.json at workDir (tracked; git worktree safe).
-	if a, ok := readClaudeMCPApproval(filepath.Join(workDir, ".claude", "settings.json"), true); ok {
+	if a, ok := readClaudeMCPApproval(filepath.Join(workDir, ".claude", "settings.json"), true, maxMCPConfigBytes); ok {
 		apply(a)
 	}
 	// 3. Local .claude/settings.local.json at workDir.
-	if a, ok := readClaudeMCPApproval(filepath.Join(workDir, ".claude", "settings.local.json"), true); ok {
+	if a, ok := readClaudeMCPApproval(filepath.Join(workDir, ".claude", "settings.local.json"), true, maxMCPConfigBytes); ok {
 		apply(a)
 	}
 	// 4. Main checkout .claude/settings.local.json when launching in a worktree
 	//    or subproject (Claude Code honors this across worktrees and subdirs).
 	if projectKey != workDir {
-		if a, ok := readClaudeMCPApproval(filepath.Join(projectKey, ".claude", "settings.local.json"), true); ok {
+		if a, ok := readClaudeMCPApproval(filepath.Join(projectKey, ".claude", "settings.local.json"), true, maxMCPConfigBytes); ok {
 			apply(a)
 		}
 	}
 	// 5. .claude.json projects[projectKey] (overrides user settings.json).
 	if userConfig != "" {
-		if a, ok := readClaudeProjectMCPApproval(userConfig, projectKey); ok {
+		if a, ok := readClaudeProjectMCPApproval(userConfig, projectKey, maxClaudeUserConfigBytes); ok {
 			apply(a)
 		}
 	}
@@ -166,12 +175,15 @@ func claudeUnapprovedMCPServers(workDir, projectRoot, userSettings, userConfig s
 func discoverClaudeMCPJSONServers(workDir string) []string {
 	names := map[string]bool{}
 	for current := filepath.Clean(workDir); filepath.IsAbs(current); current = filepath.Dir(current) {
-		data, ok := readRegularFile(filepath.Join(current, ".mcp.json"), true)
+		path := filepath.Join(current, ".mcp.json")
+		data, ok := readRegularFile(path, true, maxMCPConfigBytes)
 		if ok {
 			var doc struct {
 				MCPServers map[string]json.RawMessage `json:"mcpServers"`
 			}
-			if json.Unmarshal(data, &doc) == nil {
+			if err := json.Unmarshal(data, &doc); err != nil {
+				log.Printf("claude mcp: ignore %s: invalid JSON (%v)", path, err)
+			} else {
 				for name := range doc.MCPServers {
 					if name != "" {
 						names[name] = true
@@ -195,52 +207,72 @@ func discoverClaudeMCPJSONServers(workDir string) []string {
 	return out
 }
 
-func readClaudeMCPApproval(path string, noFollow bool) (claudeMCPApproval, bool) {
-	data, ok := readRegularFile(path, noFollow)
+func readClaudeMCPApproval(path string, noFollow bool, maxBytes int64) (claudeMCPApproval, bool) {
+	data, ok := readRegularFile(path, noFollow, maxBytes)
 	if !ok {
 		return claudeMCPApproval{}, false
 	}
 	var a claudeMCPApproval
-	if json.Unmarshal(data, &a) != nil {
+	if err := json.Unmarshal(data, &a); err != nil {
+		log.Printf("claude mcp: ignore %s: invalid JSON (%v)", path, err)
 		return claudeMCPApproval{}, false
 	}
 	return a, true
 }
 
-func readClaudeProjectMCPApproval(configPath, projectKey string) (claudeMCPApproval, bool) {
-	data, ok := readRegularFile(configPath, false)
+func readClaudeProjectMCPApproval(configPath, projectKey string, maxBytes int64) (claudeMCPApproval, bool) {
+	data, ok := readRegularFile(configPath, false, maxBytes)
 	if !ok {
 		return claudeMCPApproval{}, false
 	}
 	var doc struct {
 		Projects map[string]claudeMCPApproval `json:"projects"`
 	}
-	if json.Unmarshal(data, &doc) != nil {
+	if err := json.Unmarshal(data, &doc); err != nil {
+		log.Printf("claude mcp: ignore %s: invalid JSON (%v)", configPath, err)
 		return claudeMCPApproval{}, false
 	}
 	a, ok := doc.Projects[projectKey]
 	return a, ok
 }
 
-// readRegularFile reads up to maxMCPConfigBytes from a regular file without
-// blocking on FIFOs. When noFollow is true (for sandbox-writable worktree
-// paths), symlinks are refused via O_NOFOLLOW.
-func readRegularFile(path string, noFollow bool) ([]byte, bool) {
+// readRegularFile reads a regular file up to maxBytes without blocking on
+// FIFOs. Files larger than maxBytes are treated as unreadable (never returned
+// truncated). When noFollow is true (for sandbox-writable worktree paths),
+// symlinks are refused via O_NOFOLLOW.
+func readRegularFile(path string, noFollow bool, maxBytes int64) ([]byte, bool) {
 	flags := syscall.O_RDONLY | syscall.O_NONBLOCK
 	if noFollow {
 		flags |= syscall.O_NOFOLLOW
 	}
 	f, err := os.OpenFile(path, flags, 0)
 	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			log.Printf("claude mcp: ignore %s: %v", path, err)
+		}
 		return nil, false
 	}
 	defer f.Close()
 	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() {
+	if err != nil {
+		log.Printf("claude mcp: ignore %s: %v", path, err)
 		return nil, false
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxMCPConfigBytes))
+	if !fi.Mode().IsRegular() {
+		log.Printf("claude mcp: ignore %s: not a regular file", path)
+		return nil, false
+	}
+	if fi.Size() > maxBytes {
+		log.Printf("claude mcp: ignore %s: file size %d exceeds %d-byte limit", path, fi.Size(), maxBytes)
+		return nil, false
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {
+		log.Printf("claude mcp: ignore %s: %v", path, err)
+		return nil, false
+	}
+	if int64(len(data)) > maxBytes {
+		log.Printf("claude mcp: ignore %s: exceeds %d-byte limit", path, maxBytes)
 		return nil, false
 	}
 	return data, true

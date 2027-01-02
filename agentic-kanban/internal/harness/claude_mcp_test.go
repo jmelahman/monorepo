@@ -1,10 +1,13 @@
 package harness
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -418,6 +421,119 @@ func TestClaudeMCPCommand_RestrictedAndDirectAndMerge(t *testing.T) {
 		}
 		if !parsed.DisableBundledSkills || !slices.Equal(parsed.DisabledMcpjsonServers, []string{"srv-a", "srv-b"}) {
 			t.Fatalf("merged settings = %s", raw)
+		}
+	})
+}
+
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	orig := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(orig) })
+	return &buf
+}
+
+func TestClaudeMCPCommand_FileSizeLimitsAndLogging(t *testing.T) {
+	t.Run("claude.json over 1 MiB keeps approved server usable", func(t *testing.T) {
+		logs := captureLogs(t)
+		home := t.TempDir()
+		cfgDir := filepath.Join(home, ".claude")
+		repo := filepath.Join(t.TempDir(), "repo")
+		work := filepath.Join(t.TempDir(), "wt")
+		if err := os.MkdirAll(repo, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeJSONFile(t, filepath.Join(work, ".mcp.json"), map[string]any{
+			"mcpServers": map[string]any{"playwright": map[string]any{"command": "npx"}},
+		})
+		// Pad past the 1 MiB worktree cap so a regression to 1 MiB truncates
+		// the trailing project approval.
+		cfgPath := filepath.Join(cfgDir, ".claude.json")
+		raw := writeJSONFile(t, cfgPath, map[string]any{
+			"padding": strings.Repeat("x", maxMCPConfigBytes+128*1024),
+			"projects": map[string]any{
+				repo: map[string]any{"enabledMcpjsonServers": []string{"playwright"}},
+			},
+		})
+		if int64(len(raw)) <= maxMCPConfigBytes {
+			t.Fatalf("test fixture .claude.json is %d bytes, want > %d", len(raw), maxMCPConfigBytes)
+		}
+		t.Setenv("HOME", home)
+		env := map[string]string{"CLAUDE_CONFIG_DIR": cfgDir}
+
+		got := ClaudeMCPCommand([]string{"claude"}, work, repo, "", env, false)
+		assertDisabledServers(t, got, nil)
+		if logs.Len() != 0 {
+			t.Fatalf("unexpected log output: %s", logs.String())
+		}
+	})
+
+	t.Run("oversized worktree settings file is not read and logs path once", func(t *testing.T) {
+		logs := captureLogs(t)
+		home := t.TempDir()
+		cfgDir := filepath.Join(home, ".claude")
+		work := t.TempDir()
+		writeJSONFile(t, filepath.Join(work, ".mcp.json"), map[string]any{
+			"mcpServers": map[string]any{"srv": map[string]any{"command": "true"}},
+		})
+		secret := "super-secret-sentinel-value"
+		localSettings := filepath.Join(work, ".claude", "settings.local.json")
+		writeJSONFile(t, localSettings, map[string]any{
+			"enabledMcpjsonServers": []string{"srv"},
+			"padding":               secret + strings.Repeat("p", maxMCPConfigBytes),
+		})
+		if _, ok := readRegularFile(localSettings, true, maxMCPConfigBytes); ok {
+			t.Fatal("readRegularFile accepted oversized worktree file")
+		}
+		logs.Reset()
+		t.Setenv("HOME", home)
+		env := map[string]string{"CLAUDE_CONFIG_DIR": cfgDir}
+
+		got := ClaudeMCPCommand([]string{"claude"}, work, work, "", env, false)
+		assertDisabledServers(t, got, []string{"srv"})
+		out := logs.String()
+		if lines := strings.Split(strings.TrimSpace(out), "\n"); len(lines) != 1 {
+			t.Fatalf("expected 1 log line, got %d: %q", len(lines), out)
+		}
+		if !strings.Contains(out, localSettings) {
+			t.Fatalf("log line %q missing path %q", out, localSettings)
+		}
+		if strings.Contains(out, secret) {
+			t.Fatalf("log line leaked file contents: %q", out)
+		}
+	})
+
+	t.Run("invalid JSON logs path without file contents", func(t *testing.T) {
+		logs := captureLogs(t)
+		home := t.TempDir()
+		cfgDir := filepath.Join(home, ".claude")
+		work := t.TempDir()
+		writeJSONFile(t, filepath.Join(work, ".mcp.json"), map[string]any{
+			"mcpServers": map[string]any{"srv": map[string]any{"command": "true"}},
+		})
+		secret := "private-token-sentinel"
+		settingsPath := filepath.Join(cfgDir, "settings.json")
+		if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(settingsPath, []byte(`{`+secret), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		env := map[string]string{"CLAUDE_CONFIG_DIR": cfgDir}
+
+		got := ClaudeMCPCommand([]string{"claude"}, work, work, "", env, false)
+		assertDisabledServers(t, got, []string{"srv"})
+		out := logs.String()
+		if lines := strings.Split(strings.TrimSpace(out), "\n"); len(lines) != 1 {
+			t.Fatalf("expected 1 log line, got %d: %q", len(lines), out)
+		}
+		if !strings.Contains(out, settingsPath) {
+			t.Fatalf("log line %q missing path %q", out, settingsPath)
+		}
+		if strings.Contains(out, secret) {
+			t.Fatalf("log line leaked file contents: %q", out)
 		}
 	})
 }
