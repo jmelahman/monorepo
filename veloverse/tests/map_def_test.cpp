@@ -191,10 +191,32 @@ int main()
 
 	// LastMap fallback against available maps.
 	const auto PlayerMaps = Maps::AvailableMaps(false);
+	const auto PreviewMaps = Maps::AvailableMaps(false, true);
 	const auto DevMaps = Maps::AvailableMaps(true);
+	Check(PreviewMaps.size() == 2 && std::string_view(PreviewMaps[0]->Id) == "harbour_isle" &&
+	          std::string_view(PreviewMaps[1]->Id) == "inner_sound",
+	      "AvailableMaps(false, true) exposes only harbour_isle and inner_sound");
+	Check(Maps::AvailableMaps(true, true).size() == 4, "AvailableMaps(true, true) keeps all four maps");
+	Check(Maps::FindById("inner_sound", false, true) == Inner, "FindById exposes inner_sound in preview mode");
+	Check(Maps::FindById("central_park", false, true) == nullptr, "FindById still hides central_park in preview mode");
+	Check(Maps::FindById("coast_test", false, true) == nullptr, "FindById still hides coast_test in preview mode");
+	Check(Maps::FindByLevel("/Game/World_v2/L_World_v2", false, true) == Inner,
+	      "FindByLevel exposes inner_sound in preview mode");
+	Check(Maps::FindByLevel("/Game/World/L_World", false, true) == &Def,
+	      "FindByLevel preserves DefaultMap pointer identity in preview mode");
+	Check(Maps::FindById("harbour_isle", false, true) == &Def,
+	      "FindById preserves DefaultMap pointer identity in preview mode");
+	Check(Maps::FindByLevel("/Game/CentralPark/L_CentralPark", false, true) == nullptr,
+	      "FindByLevel still hides central_park in preview mode");
 	Check(&Maps::ResolveLastMap("", PlayerMaps) == &Def, "empty last_map falls back to default");
 	Check(&Maps::ResolveLastMap("missing_map", PlayerMaps) == &Def, "missing last_map falls back to default");
 	Check(&Maps::ResolveLastMap("coast_test", PlayerMaps) == &Def, "dev last_map falls back when dev maps are off");
+	Check(&Maps::ResolveLastMap("inner_sound", PlayerMaps) == &Def,
+	      "inner_sound last_map falls back in normal release");
+	Check(&Maps::ResolveLastMap("inner_sound", PreviewMaps) == Inner,
+	      "inner_sound last_map resolves in preview build");
+	Check(&Maps::ResolveLastMap("central_park", PreviewMaps) == &Def,
+	      "central_park last_map still falls back in preview build");
 	Check(&Maps::ResolveLastMap("coast_test", DevMaps) == DevMap, "dev last_map resolves when dev maps are on");
 
 	// NextRegionAfter: never repeat the current region name.

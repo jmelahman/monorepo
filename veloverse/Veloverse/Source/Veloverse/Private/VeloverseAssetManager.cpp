@@ -15,6 +15,16 @@ bool UVeloverseAssetManager::GetPackageChunkIds(FName PackageName,
 		}
 		return true;
 	}
+	// Inner Sound's soft-loaded tracks stay in chunk 11 rather than leaking into chunk 0.
+	if (PackageName.ToString().StartsWith(TEXT("/Game/World_v2/")))
+	{
+		OutChunkList.AddUnique(11);
+		if (OutOverrideChunkList)
+		{
+			OutOverrideChunkList->AddUnique(11);
+		}
+		return true;
+	}
 	return Super::GetPackageChunkIds(
 		PackageName, TargetPlatform, ExistingChunkList, OutChunkList, OutOverrideChunkList);
 }

@@ -229,6 +229,7 @@ public:
 	const Veloverse::FMapDef& CurrentMap() const { return MapDef ? *MapDef : Veloverse::Maps::DefaultMap(); }
 	FString CurrentMapId() const { return UTF8_TO_TCHAR(CurrentMap().Id); }
 	static bool DevMapsEnabled();
+	static bool PreviewInnerSoundEnabled();
 	static TArray<const Veloverse::FMapDef*> AvailableMaps();
 	// Clear the remembered route/start when switching to a different map.
 	static void ResetChoice();

@@ -9,6 +9,7 @@
 # the build stops if free space falls to OC_PKG_MIN_FREE_GB (20).
 # A failed build keeps the snapshot and its logs; the next run reuses it if Veloverse/ is unchanged.
 # OC_SNAP_FRESH=1 copies it again (after a fix in the shared Content, say).
+# OC_PKG_INNER_SOUND=1 packages Inner Sound (v2.1) in chunk 11 with its preview flag and smoke ride.
 set -u -o pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P) || exit 1
 cd "$here/.." || exit 1
@@ -26,6 +27,14 @@ pkg=$ue/out/$name/Linux
 pkg_in=/workspace/ue/out/$name/Linux
 link=${OC_SNAP_LINK-1}
 floor=${OC_PKG_MIN_FREE_GB:-20}
+inner_sound=${OC_PKG_INNER_SOUND:-0}
+case "$inner_sound" in
+0 | 1) ;;
+*)
+	echo "OC_PKG_INNER_SOUND must be 0 or 1 (got '$inner_sound')" >&2
+	exit 2
+	;;
+esac
 free_gb() { df -BG --output=avail "$ue" | tail -1 | tr -dc '0-9'; }
 
 vv() { nix run --offline . -- "$@"; }
@@ -66,7 +75,7 @@ end_group() {
 	sed -i "/^$1\$/d" "$groups"
 }
 
-say "commit $commit, phase ${OC_JOB_PHASE:-all}, logs $qa"
+say "commit $commit, phase ${OC_JOB_PHASE:-all}, inner_sound=$inner_sound, logs $qa"
 [ -z "$(git status --porcelain --untracked-files=no -- .)" ] || die "$PWD has uncommitted changes"
 vv python3 scripts/editor_slot.py --also Veloverse --wait 1200 || die "Unreal is still in use"
 
@@ -99,7 +108,7 @@ build() {
 
 	# UAT writes its logs under the engine by default, which a job's sandbox mounts read-only.
 	UE_LocalDataCachePath=$ddc uebp_LogFolder=$qa_in/uat uebp_EngineSavedFolder=$qa_in/uat OC_SNAP_REUSE=$reuse \
-		OC_SNAP_LINK=$link OC_PKG_NAME=$name OC_PKG_REPLACE=1 \
+		OC_SNAP_LINK=$link OC_PKG_NAME=$name OC_PKG_REPLACE=1 OC_PKG_INNER_SOUND=$inner_sound \
 		start_group "$qa/snapshot.log" nix run --offline . -- bash scripts/package_snapshot.sh
 	local run=$group size=0 seen=0 checked='' cook='' line='' now low=$free
 	while kill -0 "$run" 2>/dev/null; do
@@ -203,6 +212,22 @@ contents() {
 	done
 	grep -a -o "Content/Rider[A-Za-z0-9_/]*\.uasset" "$qa/containers.csv" | sort -u >"$qa/rider_assets.txt"
 	say "contents: $n picker bodies and folders present, $(wc -l <"$qa/rider_assets.txt") rider assets listed"
+	if [ "$inner_sound" = 1 ]; then
+		for f in inner_sound.json inner_sound.jpg; do
+			cmp -s "$pkg/Veloverse/Content/Menu/$f" "$ue/Veloverse/Content/Menu/$f" ||
+				die "Content/Menu/$f missing or different"
+			grep -q "Content/Menu/$f\$" "$qa/tarball.txt" || die "$f not in the tarball"
+		done
+		for f in pakchunk11-Linux.pak pakchunk11-Linux.ucas pakchunk11-Linux.utoc; do
+			[ -s "$pkg/Veloverse/Content/Paks/$f" ] || die "$f missing from package"
+			grep -q "Content/Paks/$f\$" "$qa/tarball.txt" || die "$f not in the tarball"
+		done
+		for f in Content/World_v2/L_World_v2.umap Content/World_v2/Ride/DA_RideTrack.uasset; do
+			awk -F, -v pat="$f" 'index($0, pat) && index($0, "pakchunk11") { found = 1 } END { exit !found }' \
+				"$qa/containers.csv" || die "$f missing from pakchunk11"
+		done
+		say "contents: Inner Sound menu files and pakchunk11 assets present"
+	fi
 }
 
 # What must not appear in the packaged game's log.
@@ -288,6 +313,16 @@ rides() {
 		compgen -G "$qa/shots_$place/*.png" >/dev/null || die "no still from $place"
 		say "smoke: stills at $place"
 	done
+	if [ "$inner_sound" = 1 ]; then
+		mkdir -p "$qa/shots_inner_sound"
+		game ride_inner_sound /Game/World_v2/L_World_v2 -RideNoMenu -RideRoute="All coast" \
+			-RideStart=1100 -RideWatts=220 -RideView=2 -RideTimeOfDay=2 -RideWeather=1 \
+			-RideShots=12,25 -RideShotDir="$qa/shots_inner_sound"
+		compgen -G "$qa/shots_inner_sound/*.png" >/dev/null || die "no still from inner_sound"
+		grep -a -q "RIDE route All coast of 21:" "$qa/ride_inner_sound.log" ||
+			die "the game didn't load Inner Sound's routes"
+		say "smoke: stills at inner_sound"
+	fi
 }
 
 tarball=''

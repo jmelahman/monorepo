@@ -288,14 +288,24 @@ inline constexpr std::array<FMapDef, 4> AllRegistry = {{
 
 inline std::span<const FMapDef> AllMaps() { return Detail::PlayerRegistry; }
 
-inline std::vector<const FMapDef*> AvailableMaps(bool bIncludeDev = false)
+inline bool IsMapIncluded(const FMapDef& M, bool bIncludeDev, bool bIncludeInnerSound)
+{
+	return !M.bDevOnly || bIncludeDev || (bIncludeInnerSound && EqualsIgnoreCase(M.Id, "inner_sound"));
+}
+
+inline const FMapDef* CanonicalMapPtr(const FMapDef& M)
+{
+	return &M == &Detail::AllRegistry[0] ? &Detail::PlayerRegistry[0] : &M;
+}
+
+inline std::vector<const FMapDef*> AvailableMaps(bool bIncludeDev = false, bool bIncludeInnerSound = false)
 {
 	std::vector<const FMapDef*> Out;
 	for (const FMapDef& M : Detail::AllRegistry)
 	{
-		if (!M.bDevOnly || bIncludeDev)
+		if (IsMapIncluded(M, bIncludeDev, bIncludeInnerSound))
 		{
-			Out.push_back(&M);
+			Out.push_back(CanonicalMapPtr(M));
 		}
 	}
 	return Out;
@@ -303,44 +313,40 @@ inline std::vector<const FMapDef*> AvailableMaps(bool bIncludeDev = false)
 
 inline const FMapDef& DefaultMap() { return Detail::PlayerRegistry[0]; }
 
-inline const FMapDef* FindById(std::string_view Id, bool bIncludeDev = false)
+inline const FMapDef* FindById(std::string_view Id, bool bIncludeDev = false, bool bIncludeInnerSound = false)
 {
 	if (Id.empty())
 	{
 		return nullptr;
 	}
-	const std::span<const FMapDef> List =
-	    bIncludeDev ? std::span<const FMapDef>(Detail::AllRegistry) : std::span<const FMapDef>(Detail::PlayerRegistry);
-	for (const FMapDef& M : List)
+	for (const FMapDef& M : Detail::AllRegistry)
 	{
-		if (EqualsIgnoreCase(M.Id, Id))
+		if (IsMapIncluded(M, bIncludeDev, bIncludeInnerSound) && EqualsIgnoreCase(M.Id, Id))
 		{
-			return &M;
+			return CanonicalMapPtr(M);
 		}
 	}
 	return nullptr;
 }
 
-inline const FMapDef& FindOrDefault(std::string_view Id, bool bIncludeDev = false)
+inline const FMapDef& FindOrDefault(std::string_view Id, bool bIncludeDev = false, bool bIncludeInnerSound = false)
 {
-	const FMapDef* Found = FindById(Id, bIncludeDev);
+	const FMapDef* Found = FindById(Id, bIncludeDev, bIncludeInnerSound);
 	return Found ? *Found : DefaultMap();
 }
 
-inline const FMapDef* FindByLevel(std::string_view LevelName, bool bIncludeDev = false)
+inline const FMapDef* FindByLevel(std::string_view LevelName, bool bIncludeDev = false, bool bIncludeInnerSound = false)
 {
 	if (LevelName.empty())
 	{
 		return nullptr;
 	}
 	const std::string Clean = StripPieAndSuffix(LevelName);
-	const std::span<const FMapDef> List =
-	    bIncludeDev ? std::span<const FMapDef>(Detail::AllRegistry) : std::span<const FMapDef>(Detail::PlayerRegistry);
-	for (const FMapDef& M : List)
+	for (const FMapDef& M : Detail::AllRegistry)
 	{
-		if (EqualsIgnoreCase(M.Level, Clean))
+		if (IsMapIncluded(M, bIncludeDev, bIncludeInnerSound) && EqualsIgnoreCase(M.Level, Clean))
 		{
-			return &M;
+			return CanonicalMapPtr(M);
 		}
 	}
 	return nullptr;

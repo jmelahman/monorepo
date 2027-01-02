@@ -61,8 +61,8 @@ void ARidePlayerController::OnPossess(APawn* InPawn)
 			// and active level directly instead of RiderPawn->Profile / CurrentMapId().
 			const FRideProfile SavedProfile = FRideProfile::Load();
 			const FString HerePkg = UWorld::RemovePIEPrefix(GetWorld()->GetOutermost()->GetName());
-			const Veloverse::FMapDef* HereMap =
-			    Veloverse::Maps::FindByLevel(TCHAR_TO_UTF8(*HerePkg), ARidePawn::DevMapsEnabled());
+			const Veloverse::FMapDef* HereMap = Veloverse::Maps::FindByLevel(
+			    TCHAR_TO_UTF8(*HerePkg), ARidePawn::DevMapsEnabled(), ARidePawn::PreviewInnerSoundEnabled());
 			const bool bOnDefault = HereMap == &Veloverse::Maps::DefaultMap();
 			if (bOnDefault && !SavedProfile.LastMap.IsEmpty())
 			{

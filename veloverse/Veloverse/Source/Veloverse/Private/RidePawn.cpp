@@ -2,6 +2,7 @@
 #include "PowerPanel.h"
 #include "Misc/Guid.h"
 #include "Misc/App.h"
+#include "Misc/ConfigCacheIni.h"
 #include "TrainingPlan.h"
 #include "UObject/Package.h"
 #include "Dom/JsonObject.h"
@@ -163,6 +164,7 @@ bool PatchCustomRouteWorkshopIdOnDisk(const Veloverse::WorkshopRules::FRouteKey&
 		return false;
 	}
 	const bool bDev = ARidePawn::DevMapsEnabled();
+	const bool bInner = ARidePawn::PreviewInnerSoundEnabled();
 	bool bUpdated = false;
 	for (TSharedPtr<FJsonValue>& Item : Items)
 	{
@@ -178,7 +180,7 @@ bool PatchCustomRouteWorkshopIdOnDisk(const Veloverse::WorkshopRules::FRouteKey&
 		(*Obj)->TryGetStringField(TEXT("world"), World);
 		if (!(*Obj)->TryGetStringField(TEXT("map"), MapId) || MapId.IsEmpty())
 		{
-			const Veloverse::FMapDef* FromWorld = Veloverse::Maps::FindByLevel(TCHAR_TO_UTF8(*World), bDev);
+			const Veloverse::FMapDef* FromWorld = Veloverse::Maps::FindByLevel(TCHAR_TO_UTF8(*World), bDev, bInner);
 			MapId = UTF8_TO_TCHAR(FromWorld ? FromWorld->Id : Veloverse::Maps::DefaultMap().Id);
 		}
 		TArray<FString> Stops;
@@ -591,11 +593,22 @@ bool ARidePawn::DevMapsEnabled()
 	return bEnabled;
 }
 
+bool ARidePawn::PreviewInnerSoundEnabled()
+{
+	static const bool bEnabled = []()
+	{
+		bool bValue = false;
+		return GConfig && GConfig->GetBool(TEXT("Veloverse.Preview"), TEXT("bInnerSound"), bValue, GGameIni) && bValue;
+	}();
+	return bEnabled;
+}
+
 TArray<const Veloverse::FMapDef*> ARidePawn::AvailableMaps()
 {
 	const bool bDev = DevMapsEnabled();
+	const bool bInner = PreviewInnerSoundEnabled();
 	TArray<const Veloverse::FMapDef*> Out;
-	for (const Veloverse::FMapDef* M : Veloverse::Maps::AvailableMaps(bDev))
+	for (const Veloverse::FMapDef* M : Veloverse::Maps::AvailableMaps(bDev, bInner))
 	{
 		if (M && M->Level && M->Level[0] && FPackageName::DoesPackageExist(UTF8_TO_TCHAR(M->Level)))
 		{
@@ -2786,6 +2799,7 @@ void ARidePawn::LoadCustomRoutes()
 	const FString Here = GetWorld() ? GetWorld()->GetOutermost()->GetName() : FString();
 	const FString HereMapId = CurrentMapId();
 	const bool bDev = DevMapsEnabled();
+	const bool bInner = PreviewInnerSoundEnabled();
 	for (const TSharedPtr<FJsonValue>& Item : Items)
 	{
 		const TSharedPtr<FJsonObject>* O;
@@ -2804,7 +2818,7 @@ void ARidePawn::LoadCustomRoutes()
 		}
 		if (!(*O)->TryGetStringField(TEXT("map"), R.MapId) || R.MapId.IsEmpty())
 		{
-			const Veloverse::FMapDef* FromWorld = Veloverse::Maps::FindByLevel(TCHAR_TO_UTF8(*R.World), bDev);
+			const Veloverse::FMapDef* FromWorld = Veloverse::Maps::FindByLevel(TCHAR_TO_UTF8(*R.World), bDev, bInner);
 			R.MapId = UTF8_TO_TCHAR(FromWorld ? FromWorld->Id : Veloverse::Maps::DefaultMap().Id);
 		}
 		const TArray<TSharedPtr<FJsonValue>>* Stops;

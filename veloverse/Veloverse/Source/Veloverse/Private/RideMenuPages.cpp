@@ -605,7 +605,10 @@ void URideMenu::PaintRoutes(FPaintContext& C) const
 			{
 				const FString Id = UTF8_TO_TCHAR(Maps[I]->Id);
 				MapIds.Add(Id);
-				MapLabelsList.Add(UTF8_TO_TCHAR(Maps[I]->DisplayName));
+				const FString Label = (Id.Equals(TEXT("inner_sound"), ESearchCase::IgnoreCase) && !ARidePawn::DevMapsEnabled())
+				                          ? FString(TEXT("Inner Sound (Preview)"))
+				                          : FString(UTF8_TO_TCHAR(Maps[I]->DisplayName));
+				MapLabelsList.Add(Label);
 				if (Id.Equals(ActiveId, ESearchCase::IgnoreCase))
 				{
 					ActiveMapIdx = I;
