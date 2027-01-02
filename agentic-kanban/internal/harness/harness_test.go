@@ -208,3 +208,15 @@ func TestWorkerStartCarriesInstruction(t *testing.T) {
 		}
 	}
 }
+
+// A Codex worker's non-TTY command can be killed under it, so only Codex is
+// told to ask for a TTY (see codexCommandInstruction).
+func TestWorkerStartTellsOnlyCodexToUseTTY(t *testing.T) {
+	for _, h := range Registry {
+		argv, prompt := h.WorkerStart(nil, "do the ticket")
+		got := strings.Contains(strings.Join(argv, " ")+prompt, "tty: true")
+		if want := h.ID == "codex"; got != want {
+			t.Errorf("%s: told to use tty = %v, want %v", h.ID, got, want)
+		}
+	}
+}
