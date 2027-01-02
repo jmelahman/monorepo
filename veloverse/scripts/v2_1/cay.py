@@ -4,10 +4,11 @@ import json
 import math
 
 import numpy as np
+import rock_seat
 from make_features import _lay_slabs
 from v2_1 import city, shore
 from v2_1.city import axes, footprint, foundation
-from v2_1.terrain import SIZE
+from v2_1.terrain import SIZE, STEP
 
 # Include projecting porches, outside stairs and the offset shed on the D cottage.
 HOUSES = {
@@ -16,7 +17,7 @@ HOUSES = {
     "harbour_house_c": ("ff18172ed4", 14.1, 11.4),
     "harbour_house_d": ("762fdebc57", 14.2, 7.2),
 }
-KIT = city.KIT | HOUSES
+KIT = city.KIT | HOUSES | {"stone_milestone": ("847e3d0089", 0.72, 0.56)}
 PALM = "/Game/Megascans/coast/tropical_palm/SM_tropical_palm_Var"
 FAN = "/Game/Megascans/coast/alexandra_palm/SM_alexandra_palm_Var"
 REED = "/Game/Megascans/shared/giant_reed/SM_giant_reed_Var"
@@ -25,6 +26,10 @@ RUSH = "/Game/Megascans/shared/toad_rush/SM_toad_rush_Var"
 
 
 class Plan(city.Plan):
+    def ground(self, xy):
+        # Use the triangulated surface for shallow roots, seats and pool lip.
+        return float(rock_seat.surface(self.h, STEP, *(xy + self.origin)))
+
     def kilns(self):
         # First the wind-shaped pine belt, then low stone terrace returns
         # and pollarded orchard rows. No olive mesh in the local inventory:
@@ -103,6 +108,13 @@ class Plan(city.Plan):
         # Keep the eastern lip low and open to the three incoming roads.
         for x, y, height in [
             (-22, -15, 8),
+            (-19, -18, 4),
+            (-26, -12, 6),
+            (-25, 3, 6),
+            (-16, 8, 5),
+            (-24, 10, 7),
+            (7, 22, 4),
+            (12, -18, 5),
             (-15, -24, 9),
             (-11, -21, 6),
             (-21, 7, 10),
@@ -112,11 +124,25 @@ class Plan(city.Plan):
             (10, -24, 7),
         ]:
             self.palm(centre + np.array([x, y]), height, self.rng.uniform(0, 360))
-        for _ in range(360):
+        marker = centre + np.array([15, 15])
+        self.add(
+            "stone_milestone",
+            marker,
+            self.ground(marker) - 0.08,
+            65,
+            span=KIT["stone_milestone"][1:],
+        )
+        # Short layered fans in the shade, not a ring of equally tall palms.
+        for _ in range(58):
+            delta = self.rng.uniform([-27, -23], [-8, 24])
+            p = centre + delta
+            if np.linalg.norm(delta) < 32 and self.ground(p) > shore.LEVEL + 0.24:
+                self.fan(p)
+        for _ in range(1450):
             delta = self.rng.uniform([-17, -23], [17, 23])
             p = centre + delta
             z = self.ground(p)
-            if -0.10 < z - shore.LEVEL < 0.36:
+            if -0.10 < z - shore.LEVEL < 0.36 and (delta[0] < 0 or abs(delta[1]) > 8):
                 mesh = (
                     RUSH + self.rng.choice(["G", "H"])
                     if delta[0] > 0
@@ -130,7 +156,7 @@ class Plan(city.Plan):
                     self.rng.uniform(0.78, 1.15),
                     (1.7, 1.7),
                 )
-        for _ in range(630):
+        for _ in range(2600):
             dist = self.rng.uniform(35, 95)
             if self.rng.random() > (95 - dist) / 60:
                 continue
@@ -149,10 +175,10 @@ class Plan(city.Plan):
             for i in range(
                 410 if key == "KD" else 130,
                 len(self.lines[key]) - (140 if key == "KD" else 420),
-                37,
+                23,
             ):
                 side = self.rng.choice([-1, 1])
-                depth = self.rng.uniform(9, 38)
+                depth = self.rng.uniform(7, 30)
                 for _ in range(self.rng.integers(3, 10)):
                     p, _, _ = self.station(
                         key, i + self.rng.integers(-4, 5), side * (depth + self.rng.uniform(-2, 2))
@@ -188,6 +214,16 @@ class Plan(city.Plan):
         z = foundation(self.h, lot)
         self.add(name, xy, z, yaw, scale, span)
 
+    def fan(self, xy):
+        self.add(
+            FAN + self.rng.choice(["A", "C", "D"]),
+            xy,
+            self.ground(xy) - 0.09,
+            self.rng.uniform(0, 360),
+            self.rng.uniform(0.72, 1.42),
+            (1.9, 1.9),
+        )
+
     def palm(self, xy, height, yaw):
         # The scanned palms are 1-1.6 m high juveniles, not street trees.
         # Use their fronds on a tapered stem with the licensed palm bark.
@@ -207,7 +243,8 @@ class Plan(city.Plan):
                 if j and k:
                     part.quad(idx - segments - 2, idx - segments - 1, idx, idx - 1)
         head = centre
-        self.add(PALM + self.rng.choice(["A", "C"]), head, z + height - 0.52, yaw, 1.74, (3.6, 3.6))
+        self.add(PALM + self.rng.choice(["A", "C"]), head, z + height - 0.52, yaw, 1.95, (3.6, 3.6))
+        self.add(PALM + "B", head, z + height - 0.68, yaw + 151, 2.02, (2.6, 2.6))
         self.add(FAN + "B", head, z + height - 0.44, yaw + 105, 1.65, (1.8, 1.8))
 
     def market(self):
@@ -275,6 +312,28 @@ class Plan(city.Plan):
                 self.slab(q, z - 0.28, 0.68, 0.68, z + 6, yaw, "concrete")
                 self.slab(q, z - 0.26, 0.74, 2.8, 0.53, yaw, "concrete")
 
+    def court(self, i, kind):
+        # One bay per frontage. Recess the tables from the through walk,
+        # leaving the door and passage to the sand lane free.
+        p, z, yaw = self.station("CK", i, -9.4)
+        along, normal = axes(yaw)
+        self.slab(p, z - 0.045, 12.6, 7.8, 0.55, yaw, "promenade")
+        self.slab(p + along * 6, z + 0.49, 0.34, 7, 0.92, yaw, "plaster")
+        self.slab(p + along * 6, z + 0.56, 0.42, 7.1, 0.08, yaw, "clay")
+        if kind in "bc":
+            self.cafe(p - along * 3.5, z - 0.045, yaw)
+            self.cafe(p + along * 0.7, z - 0.045, yaw)
+        elif kind == "d":
+            self.add("harbour_market_stall", p - along * 2, z - 0.045, yaw + 180)
+            self.add("harbour_cargo", p + along * 2.4, z - 0.045, yaw, 0.64)
+        else:
+            self.add(city.PROPS + "Bench", p + along * 1.3, z - 0.045, yaw, span=(3.2, 1.1))
+            self.lamp(p - along * 4.2, z - 0.045, yaw)
+        # Low palms grow in sand gaps between the plaster returns.
+        for delta in (7.5, 9):
+            q = p + along * delta + normal * self.rng.uniform(-0.7, 2.5)
+            self.fan(q)
+
     def boardwalk(self):
         # Two headlands and the middle strand; the existing paved tempo
         # line carries riders over the water, never a sand lane.
@@ -284,30 +343,45 @@ class Plan(city.Plan):
         self.walk("CK", 852, 1452, -1)
         for i in range(890, 1421, 90):
             for j, (delta, depth) in enumerate([(0, 18), (17, 20), (36, 18), (54, 20)]):
-                self.house("CK", i + delta, -1, depth, "bdca"[(i // 90 + j) % 4])
+                kind = "bdca"[(i // 90 + j) % 4]
+                self.house("CK", i + delta, -1, depth, kind)
+                self.court(i + delta, kind)
             # A sand lane bounded by paired low plaster walls opens each
             # courtyard to the water. The road stays paved throughout.
             for offset in (66, 72):
                 p, z, yaw = self.station("CK", i + offset, -16)
                 self.slab(p, z + 0.46, 0.36, 20, 1.2, yaw, "plaster")
                 self.slab(p, z + 0.53, 0.45, 20.1, 0.1, yaw, "clay")
-        for i in range(767, 3050, 16):
-            p, z, yaw = self.station("CK", i, self.rng.uniform(8.0, 9.6))
-            self.palm(p, self.rng.uniform(5.5, 9), yaw + 90 + self.rng.uniform(-45, 45))
-            if i % 64 == 63:
-                q, _, _ = self.station("CK", i, 4.65)
-                self.add(city.PROPS + "Bench", q, z + 0.04, yaw, span=(3.2, 1.1))
-            if 865 < i < 1450 or i % 48 == 47:
-                q, _, _ = self.station("CK", i + 6, -8.5)
+        # Irregular groves alternate with uncluttered sea windows. Seat
+        # benches on the promenade, with low fans and marram behind.
+        i = 775
+        while i < 3025:
+            p, z, yaw = self.station("CK", i, 8.25)
+            self.palm(p, self.rng.uniform(6.4, 9.6), yaw + 90 + self.rng.uniform(-48, 48))
+            for offset in self.rng.choice([(-5, 6), (-4, 10), (5, 9)]):
+                q, _, _ = self.station("CK", i + offset, self.rng.uniform(8, 11))
+                self.palm(q, self.rng.uniform(3.3, 6.4), yaw + self.rng.uniform(15, 160))
+            for _ in range(5):
+                q, _, _ = self.station("CK", i + self.rng.integers(-6, 7), self.rng.uniform(7, 11))
+                self.fan(q)
+            q, _, _ = self.station("CK", i, 4.66)
+            self.add(city.PROPS + "Bench", q, z + 0.04, yaw, span=(3.2, 1.1))
+            if i > 1470:
+                q, _, _ = self.station("CK", i + 16, -8.7)
                 self.palm(q, self.rng.uniform(5, 8), yaw - 90)
+            i += self.rng.integers(27, 52)
+        for i in range(890, 1421, 90):
+            for offset in (9, 46, 79):
+                q, _, yaw = self.station("CK", i + offset, -8.3)
+                self.palm(q, self.rng.uniform(5.2, 8.5), yaw - 90)
         for i in (45, 64):
             p, _, yaw = self.station("CK", i, 10.7)
             self.palm(p, 7, yaw + 90)
-        for i in range(800, 3040, 23):
+        for i in range(800, 3040, 14):
             side = self.rng.choice([-1, 1]) if i > 1470 else 1
-            for _ in range(7):
+            for _ in range(12):
                 p, _, _ = self.station(
-                    "CK", i + self.rng.integers(-6, 7), side * self.rng.uniform(12, 23)
+                    "CK", i + self.rng.integers(-6, 7), side * self.rng.uniform(6.7, 14)
                 )
                 self.tuft(p)
 

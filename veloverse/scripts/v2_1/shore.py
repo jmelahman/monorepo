@@ -5,7 +5,7 @@ from scipy.spatial import cKDTree
 from v2_1.roads import metres
 
 WELL = np.array([3710, 1832])
-LEVEL = 42.5
+LEVEL = 43.18
 K = metres([487, 458])
 
 
@@ -51,7 +51,7 @@ def cut(h, lines, step, half):
     # D opens east. West of the western curb (x=3735) keep the last
     # 7 m intact, not the entire 25 m circle around the node.
     fan = np.linalg.norm(xy - lines["DK"][0, :2], axis=1)
-    safe *= np.maximum(fade((fan - 25) / 6), fade((3728 - x) / 5))
+    safe *= np.maximum(fade((fan - 25) / 6), fade((3728 - x) / 1.5))
 
     def survey(key):
         line = lines[key]
@@ -110,9 +110,18 @@ def cut(h, lines, step, half):
     soil = fade((0.48 - np.hypot(gx[j, i], gy[j, i])) / 0.14)
     relief = soil * sand * fade((dry - 9) / 46) * fade((spring - 46) / 65)
     blend(ground + ridges(x, y), relief)
+    # A high crescent behind the water frames the reveal from DK. The
+    # steep inside face dies out before either of the crossing approaches.
+    crest = 55 - 0.0028 * (y - WELL[1]) ** 2
+    lee = WELL[0] - x - crest
+    rim = np.maximum(0, np.minimum(10 + lee * 0.58, 10 - lee * 0.18))
+    blend(ground + rim, fade((91 - abs(y - WELL[1])) / 48))
     r = radius(x, y)
-    blend(LEVEL + np.clip((r - 1) * 1.95, -1.3, 2.5), fade((3.3 - r) / 1.45))
-    bare = np.maximum(bare, sand * np.maximum(soil, fade((22 - road) / 8)))
+    bank = np.where(r < 1, 1.95, np.where(x > WELL[0], 0.69, 1.55))
+    blend(LEVEL + np.clip((r - 1) * bank, -1.3, 2.5), fade((2.95 - r) / 1.38))
+    bare = np.maximum(
+        bare, sand * np.maximum.reduce([soil, fade((22 - road) / 8), fade((110 - spring) / 15)])
+    )
     # The shared world's road-fold texture is not this network. Reserve a
     # bare shoulder even through the pine apron (including the K fan).
     apron = fade((500 - kiln) / 80)
