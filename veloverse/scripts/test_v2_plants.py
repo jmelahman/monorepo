@@ -53,7 +53,14 @@ def _synthetic_world(tmp_path: Path):
     heath = np.clip(terrain.smooth((h - 110.0) / 80.0) * 180, 0, 255).astype("u1")
     desert = np.clip(terrain.dune_pocket(east, east.T, 0.0) * 255, 0, 255).astype("u1")
     forest = np.clip(
-        terrain.smooth((wet - 0.42) / 0.36) * terrain.smooth((h - 5.0) / 12.0) * 255, 0, 255
+        terrain.smooth((wet - 0.42) / 0.36)
+        * terrain.smooth((h - 5.0) / 12.0)
+        * (1.0 - rock.astype(np.float32) / 255.0)
+        * (1.0 - snow.astype(np.float32) / 255.0)
+        * (1.0 - heath.astype(np.float32) / 255.0)
+        * 255,
+        0,
+        255,
     ).astype("u1")
     grass = np.clip(
         255 - np.minimum(255, rock.astype(int) + snow + sand + heath + desert + forest), 0, 255
@@ -250,6 +257,26 @@ def test_forest_paint_150m_targets(built_plants):
             )
 
 
+def test_bare_forest_paint_under_10_pct(built_plants):
+    _out, _spec, _sites, _river, _trees, _cover, report = built_plants
+    bare = report["forest_bare_15m_pct"]
+    assert set(bare) == set(plants.FOREST_DRIVEN_REGIONS)
+    for rname, pct in bare.items():
+        assert pct < 10.0, f"{rname} has {pct}% Forest>100 without a stem within 15 m (>= 10%)"
+
+    real_report = Path.home() / (
+        ".cache/veloverse/scratch/"
+        "is6-every-region-of-inner-sound-has-natural-ground-cover-trees-and-road-edges/"
+        "v2_1_after/plants_report.json"
+    )
+    if real_report.exists():
+        real = json.loads(real_report.read_text())
+        for rname, pct in real["forest_bare_15m_pct"].items():
+            assert pct < 10.0, (
+                f"v2_1_after {rname} has {pct}% Forest>100 without a stem within 15 m (>= 10%)"
+            )
+
+
 def test_budget_cap_fails_loudly(built_plants):
     _out, spec, _sites, _river, trees, _cover, _report = built_plants
     oversized = trees + trees[: max(1, plants.MAX_TOTAL_TREES - len(trees) + 1)]
@@ -290,13 +317,69 @@ def test_inner_sound_importer_hooks_and_dry_run(built_plants, monkeypatch):
     assert rmat["name"] == "MI_WorldRoad_v2"
     assert rmat["scalars"]["road half"] == pytest.approx(2.25)
 
-    maps = inner_sound.import_maps(None, out, dry_run=True)
-    assert "/Game/World_v2/Road/road_dist" in maps
-    assert "/Game/World_v2/Road/canopy" in maps
+    maps = inner_sound.asset_maps(out)
+    assert "road_dist.png" not in maps
+    assert "canopy.png" not in maps
+    assert "ground_cover.json" in maps
+    assert not hasattr(inner_sound, "import_maps")
 
     placed = inner_sound.place_ground_cover(None, out, dry_run=True)
     assert sum(placed.values()) > 0
     assert any("palm" in k for k in placed)
+
+
+def test_place_ground_cover_raises_with_all_missing_folders(tmp_path, monkeypatch):
+    class FakeMesh:
+        pass
+
+    class FakeAssetLib:
+        @staticmethod
+        def list_assets(folder, recursive=True):
+            return [f"{folder}/SM_Ok"] if folder.endswith("/ok_slug") else []
+
+    stub = types.SimpleNamespace(
+        StaticMesh=FakeMesh,
+        EditorAssetLibrary=FakeAssetLib,
+        load_asset=lambda _p: FakeMesh(),
+        log=lambda _m: None,
+    )
+    monkeypatch.setitem(sys.modules, "unreal", stub)
+    for mod in (
+        "import_jade_falls",
+        "inner_baths",
+        "inner_city",
+        "world_bridges",
+        "world_landmarks",
+    ):
+        monkeypatch.setitem(sys.modules, mod, types.SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "import_cliff_arch", types.SimpleNamespace(kit=None))
+    monkeypatch.setitem(sys.modules, "import_stone_river", types.SimpleNamespace(kit=None))
+    sys.modules.pop("inner_sound", None)
+    import inner_sound
+
+    (tmp_path / "ground_cover.json").write_text(
+        json.dumps(
+            [
+                {"biome": "shared", "slug": "ok_slug", "xyz_cm": [0, 0, 0], "yaw": 0, "scale": 1},
+                {"biome": "coast", "slug": "miss_a", "xyz_cm": [0, 0, 0], "yaw": 0, "scale": 1},
+                {"biome": "forest", "slug": "miss_b", "xyz_cm": [0, 0, 0], "yaw": 0, "scale": 1},
+            ]
+        )
+    )
+    called = []
+
+    class FakeLib:
+        def Instances(self, name):
+            called.append(name)
+            raise AssertionError("Should not create Instances when any folder is missing")
+
+    with pytest.raises(RuntimeError) as exc:
+        inner_sound.place_ground_cover(FakeLib(), tmp_path, dry_run=False)
+    msg = str(exc.value)
+    assert "/Game/Megascans/coast/miss_a" in msg
+    assert "/Game/Megascans/forest/miss_b" in msg
+    assert "/Game/Megascans/shared/ok_slug" not in msg
+    assert not called
 
 
 def test_exclusion_hook_for_cay_sites(world_fixture):
